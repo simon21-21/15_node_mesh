@@ -1,0 +1,1612 @@
+
+--- PAGE 1 ---
+CrossAD: Time Series Anomaly Detection with
+Cross-scale Associations and Cross-window Modeling
+Beibu Li1∗, Qichao Shentu1∗, Yang Shu1, Hui Zhang2, Ming Li2, Ning Jin2
+Bin Yang1, Chenjuan Guo1
+1East China Normal University, 2Shandong Inspur Database Technology Co., Ltd.
+{beibul,qcshentu}@stu.ecnu.edu.cn,{yshu,cjguo,byang}@dase.ecnu.edu.cn,
+{zhanghui,liming2017,jinning}@inspur.com
+Abstract
+Time series anomaly detection plays a crucial role in a wide range of real-world
+applications. Given that time series data can exhibit different patterns at different
+sampling granularities, multi-scale modeling has proven beneficial for uncovering
+latent anomaly patterns that may not be apparent at a single scale. However,
+existing methods often model multi-scale information independently or rely on
+simple feature fusion strategies, neglecting the dynamic changes in cross-scale
+associations that occur during anomalies. Moreover, most approaches perform
+multi-scale modeling based on fixed sliding windows, which limits their ability to
+capture comprehensive contextual information. In this work, we propose CrossAD,
+a novel framework for time seriesAnomalyDetection that takesCross-scale
+associations andCross-window modeling into account. We propose a cross-scale
+reconstruction that reconstructs fine-grained series from coarser series, explicitly
+capturing cross-scale associations. Furthermore, we design a query library and
+incorporate global multi-scale context to overcome the limitations imposed by fixed
+window sizes. Extensive experiments conducted on multiple real-world datasets
+using nine evaluation metrics validate the effectiveness of CrossAD, demonstrating
+state-of-the-art performance in anomaly detection. The code is made available at
+https://github.com/decisionintelligence/CrossAD.
+1 Introduction
+As society becomes increasingly digitized, time series analysis is assuming a progressively more
+important function [1–3]. From fluctuations in financial markets to changes in meteorological data,
+time series data is ubiquitous [4–7]. Timely detection of anomalies in time series data is crucial for
+identifying potential issues and taking action before they escalate into severe crises [8]. For example,
+early identification of anomalous patterns in the financial sector enables timely corrective measures,
+preventing significant economic losses. In manufacturing, anomaly detection can significantly reduce
+costs by minimizing downtime and optimizing maintenance schedules.
+Anomalies in various time series exhibit significant differences in both duration and characteristics,
+such as the difference between a sudden spike in temperature readings and a gradual drift in voltage
+levels that indicates equipment failure [ 9]. These differences motivate the need for multi-scale
+modeling [10] that effectively detects anomalies across different temporal granularities. Specifically,
+fine-grained modeling facilitates the identification of point anomalies, where individual or a few time
+points significantly deviate from expected patterns; whereas coarse-grained series modeling is more
+suitable for revealing sub-series anomalies, where a continuous segment of data collectively behaves
+inconsistently with normal patterns.
+∗Equal contribution.
+39th Conference on Neural Information Processing Systems (NeurIPS 2025).
+
+
+--- PAGE 2 ---
+Scale1 Time
+Value
+Normal associationAbnormal associationNormal sub-series Abnormal sub-series
+Scale2
+Scale3
+Figure 1: Example of cross-scale associations. Scales 1, 2, and 3 represent three series obtained by
+downsampling from the same original series, ranging from fine to coarse. The blue arrows indicate
+the associations between coarse-grained and fine-grained series under normal conditions, while the
+red arrows highlight the associations that are disrupted during anomaly occurrences.
+However, existing multi-scale modeling methods for anomaly detection still face two major challenges:
+(1) Existing multi-scale methods overlook the association among different scales.Coarse-grained
+series highlight overall trends in time series data and serve as the foundation for fine-grained series,
+while the fine-grained series offer richer local details and represent a further refinement of the
+coarse-grained series. Fine-grained series can be reconstructed from coarse-grained series through
+a mapping process. We refer to this multi-scale mapping relationship as cross-scale association, as
+shown in Figure 1, where the cross-scale association of normal sub-series (blue part) differs from
+that of abnormal sub-series (red part). We learn to model the normal associations. When an anomaly
+occurs, the abnormal sub-series at the coarse-grained (scale 3) cannot reconstruct the corresponding
+anomalous sub-series at the fine-grained (scales 1, 2) via the normal association, thereby enabling
+anomaly detection. Existing multi-scale methods often independently model each scale [ 11, 12]
+or apply feature fusion strategies to integrate multi-scale information [ 13, 14], but overlook this
+important cross-scale mapping relationships for anomaly detection.(2) The limitation of window size
+hinders existing methods from capturing multi-scale information.Existing methods typically perform
+multi-scale modeling either by downsampling [10] or by dividing the series into patches of varying
+sizes [15]. Regardless of the method used, they both employ a sliding window to segment the series.
+However, due to the fixed size of sliding windows, data sampling cannot exceed the boundaries
+of the sliding windows, leading to limited sampling that fails to obtain global information. These
+methods essentially make the series of each window independent of the overall time series. Although
+it can efficiently model the information within the window, it cannot flexibly associate the multi-scale
+information of the current window with the global context of the time series, which weakens the
+detection performance.
+To address these challenges, we propose CrossAD, a novel framework for time seriesAnomaly
+Detection that takesCross-scale associations andCross-window modeling into account.For the first
+challenge,we innovatively propose the cross-scale reconstruction to explicitly model the association
+across different scales, which consists of three stages: multi-scale generation and embedding, scale-
+independent encoding, and next-scale generation. In the first two stages, multi-scale series are
+generated from the original time series, and temporal association within each scale is independently
+modeled through a scale-independence masking mechanism. The third stage, next-scale generation,
+reconstructs fine-grained series based on coarser information with a Cross-scale Mask, thereby
+explicitly learning cross-scale association.For the second challenge,we introduce a novel cross-
+window modeling. We innovatively construct a query library to help model various sub-series patterns
+that can be shared across different sliding windows. We use sub-series queries in the query library
+to flexibly extract the sub-series representations from multi-scale information. During training,
+sub-series representations dynamically update to a global multi-scale context. In the decoding
+stage, the global multi-scale context is incorporated into the next-scale generation process of cross-
+scale reconstruction, enabling the model to transcend individual window boundaries and facilitate
+global context sharing across windows to enhance our model’s detection performance. Our main
+contributions are summarized as follows:
+• We propose the cross-scale reconstruction, which innovatively detects time series anomalies
+from the perspective of cross-scale association. It explicitly models the association among
+multiple scales by reconstructing fine-grained series from coarser series.
+2
+
+
+--- PAGE 3 ---
+• We innovatively propose the cross-window modeling, which models sub-series from multi-
+scale information using sub-series queries in the query library. The window size limitation
+is transcended by integrating global multi-scale information during the decoding.
+• Our method achieves consistently superior performance on multiple metrics of various
+datasets compared with state-of-the-art models.
+2 Related work
+Unsupervised time series anomaly detectionRecently, unsupervised time series anomaly detec-
+tion has been widely explored [16–21]. Traditional unsupervised methods can be categorized into
+clustering-based and density-estimation methods. Among these, clustering-based methods include
+LOF [22], COF [23], and DAGMM [24], while density-estimation methods include SVDD [25] and
+THOC [26]. Unsupervised time series anomaly detection methods based on deep learning can gener-
+ally be divided into three categories: forecasting-based [27], reconstruction-based [8, 28, 29], and
+contrastive-based approaches [30]. Forecasting-based methods, like GDN [27], predict the current
+value using historical series and use the prediction error as the anomaly criterion. Reconstruction-
+based methods encode the input data into a compressed representation and then decode it back to
+reconstruct the original series, with the reconstruction error serving as the anomaly criterion [ 31].
+Classic methods include [ 29, 32–34]. Contrastive-based methods aim to capture the intrinsic differ-
+ences between normal and anomalous series. For instance, Anomaly Transformer [35] simultaneously
+models prior associations and series associations to highlight association discrepancies, while DCde-
+tector [30] learns a permutation-invariant representation that enhances the representational differences
+between normal points and anomalies.
+Multi-scale modeling for time series analysisIn the real world, time series exhibit varied changes
+and fluctuations at different time scales, making multi-scale modeling essential for accurately cap-
+turing these characteristics [ 10–13, 36, 37]. TimesNet [ 14] divides time series into multiple 2D
+tensors based on the varying sizes of their periods. Pyraformer [38] introduces a pyramid attention to
+capture feature attention at different scales. Pathformer [15] selects different patch sizes based on
+seasonality and trend decomposition. TimeMixer [10] proposes a novel perspective of multi-scale
+mixing. MODEM [39] integrates multi-scale series using a diffusion model and a frequency-enhanced
+decomposable network to adeptly navigate the intricacies of non-stationarity. MAD-TS [40] captures
+different scales through its various model layers. These methods fuse information from different
+scales or use separate models to handle each scale independently. Different from previous methods,
+CrossAD performs time series anomaly detection by explicitly modeling the cross-scale associations
+and detects anomalies at each scale to detect anomalies at different granularities.
+3 Method
+Given a multivariate time seriesX= (x 1, x2, ..., xT )∈R T×C containing T successive observations,
+where C is the data dimensions. Time series anomaly detection can be defined as given input time
+series sequence X , for another unknown test time series Xtest of length T ′ with the same modality as
+the training sequence, we aim to output ˆYtest = (y1, y2, ..., yT ′). Here yt ∈ {0,1} denotes whether
+the observationx t at timetin the test time series is an anomaly or not.
+3.1 Overall architecture
+The overall architecture of CrossAD is shown in Figure 2. We first generate multiple series of
+different scales byMulti-scale Generation. The generated series then undergoesPatch Embedding.
+Subsequently, these series are fed into the encoder withScale-Independent Mask, which performs
+independent encoding on series of each scale. After the output of the encoder goes through an
+Interpolation, it is then input into the decoder withCross-scale Maskto generate finer-grained series.
+During the inference stage, after obtaining the reconstruction scores for each scale, we aggregate
+the final anomaly score throughAnomaly Score Interpolation. Additionally, we introduce the cross-
+window modeling. ThePeriod-aware Routerselects appropriateSub-series QueriesinQuery Library
+for the current window, and these queries are then fused with the multi-scale information of the
+current window through cross-attention. TheGlobal Multi-scale Contextis dynamically updated
+3
+
+
+--- PAGE 4 ---
+Input X!
+g"
+g#…Cross-Attention
+K, V
+K
+MaskMask
+Q
+ KQMask
+Up-interpolation
+Multi-ScaleGeneration
+MaskAttention
+FeedForward
+x L
+𝐡𝟎∈ℝ𝐏𝟎×𝐝
+𝐳𝟎∈ℝ𝑷𝟏×𝐝
+DownSample
+Scale-IndependentMaskM𝟏 CrossScaleMask M𝟐
+Encoder
+q#q$q%… update
+123
+1212
+Attention
+FeedForward
+MaskAttention
+KVQ
+x N
+3
+MaskMatrixMaskMatrix
+Head
+AnomalyScoreInterpolation1Multi-ScaleGeneration2 Up-interpolation3 4 5
+PatchEmbedding
+X&
+X$
+X#
+{X',…,X!(#} H) Z'
+𝐡𝟏∈ℝ𝑷𝟏×𝐝
+𝐳𝟏∈ℝ𝑷𝟐×𝐝
+𝐁𝐢 B𝒊
+Query library Q Global Multi-scale Context G
++X={+X#,…,+X!}
+Decoder
+AnoamlyScore(X))=1𝑚8*+,
+)interpolation((X*−𝑓(X-,…,X*.,;𝜃))/)𝜃∗=arg𝑚𝑖𝑛18*+,
+)X*−BX*//,BX*=𝑓(X-,…,X*.,;𝜃)
+… …H'
+𝐡𝟎𝐥𝐡𝟏𝐥𝐡𝟐𝐥 𝐙𝟎𝐥𝐙𝟏𝐥𝐙𝟐𝐥
+𝐡𝟎𝐥𝐡𝟏𝐥
+𝐡𝟐𝐥
+𝐙𝟎𝐥
+𝐙𝟏𝐥
+𝐙𝟐𝐥
+t
+q*Period-awareRouter Sub-seriesrepresentation
++X#
++X$
++X&
+X'
+Figure 2: The architecture of CrossAD, which takes scale numberm=3 as an example.
+based on the sub-series representation and integrates global multi-scale information into the next-scale
+generation process of the decoder. CrossAD is trained using a channel-independent method that has
+been widely adopted in the time series domain [41, 30, 31, 33].
+3.2 Cross-scale reconstruction
+As mentioned before, we emphasize the importance of modeling the cross-scale association, and
+therefore, we innovatively define the cross-scale reconstruction from this perspective. During
+training, the model captures the cross-scale associations from normal time series byreconstructing
+finer-grained series from coarser series. When anomalies occur during inference, the cross-scale
+association is disrupted because of the differing sensitivities of coarse-grained and fine-grained series
+to local and global variations. This leads to a failure in reconstructing the fine-grained series, which
+enables us to detect anomalies successfully through reconstruction error.
+To ease our description, we denote the original series X as Xm, from which we generate m multi-
+scale series {X0,X 1,· · ·,X m−1}. We use Xi ∈R Ti to denote the i-th scale series of Xm, where
+Ti < T i+1 indicating the temporal granularity becomes finer. We reconstruct each scale’s series to
+model the associations among different scales, which facilitates the detection of anomalies across
+different temporal granularities. Specifically, given any series Xi and its corresponding coarser
+series {X0,X 1,· · ·,X i−1}, the training process aims to minimize the reconstruction error of Xi.
+We calculate the reconstruction error across all scales, and the overall optimization objective of the
+parameterθfor the cross-scale reconstruction modelf(·;θ)can be formalized as:
+θ∗ = arg min
+θ
+mX
+i=1
+Xi − ˆXi
+
+2
+2
+, ˆXi =f({X 0,· · ·,X i−1};θ). (1)
+To implement the cross-scale reconstruction model, we design three stages and elaborate blow:
+multi-scale generation and embedding, scale-independent encoding, and next-scale generation.
+Multi-scale generation and embeddingThis stage aims to generate multi-scale time series data
+with different temporal resolutions and obtain their embedded representations. As shown in Figure 2
+①, given the original series Xm, we first apply average pooling with m different size pooling
+kernels to downsample Xm, generating m multi-scale series {X0,X 1, . . . ,Xm−1}, where each series
+Xi ∈R Ti and the length Ti satisfies Ti < T i+1. Subsequently, we individually perform the patch
+embedding operation on each series Xi following [33], which divides Xi into a total of Pi patches and
+maps them into a representation space of dimensionality d using a Multi-Layer Perceptron (MLP).
+Positional encodings are also added to preserve temporal information. We denote the embedding
+of the i-th series as h0
+i ∈R Pi×d. The embeddings of all m series are then concatenated along the
+4
+
+
+--- PAGE 5 ---
+patch dimension to form the input to the encoder, denoted as H0 ={h 0
+0,· · ·,h 0
+m−1} ∈R P×d , where
+P= Pm−1
+i=0 Pi and superscript 0 indicates the number of layers passed through the encoder.
+Scale-independent encodingThis stage aims to explore the temporal dependencies at each scale.
+In implementation, we employ a Transformer encoder to model the temporal patterns. We define the
+mask-attention mechanism as follows:
+MaskAttn(Q,K,V,M) =softmax
+(QWq)(KWk)⊤
+√
+d
++M
+
+(VWv),(2)
+where M denotes the mask matrix. To fully capture the temporal dependencies within each individual
+scale while avoiding interference among different scales, we introduce a scale-independent mask
+matrix, denoted as M1 ∈R P×P (see Figure 2 ②). In M1, all off-diagonal elements are set to −∞,
+representing masked positions. The diagonal blocks are defined as Bi =0 Pi×Pi, which are zero
+matrices of size Pi ×P i, indicating the unmasked regions corresponding to each scale. Then, for the
+representation Hl ∈R P×d at the l-th layer, the modeling process of the l-th layer of Encoder can be
+expressed as:
+ˆHl =LayerNorm(H l−1 +MaskAttn(H l−1,H l−1,H l−1,M 1)),
+Hl =LayerNorm( ˆHl +Feedforward( ˆHl)),
+(3)
+where the scale-independent mask M1 ensures only attention scores within the same scale are
+retained. We represent the output of the L-layer Encoder as HL ={h L
+0 ,· · ·,h L
+m−1} ∈R P×d , where
+hL
+i ∈R Pi×d is the representation ofi-th multi-scale series.
+Next-scale generationIn the decoder stage, we model the cross-scale associations by performing
+reconstruction on fine-grained series using coarser series information. As shown in Figure 2 ③, we
+first use interpolation to match the representation hL
+i ∈R Pi×d of each scale in the encoder output
+with its next scale representation hL
+i+1 ∈R Pi+1×d in the patch dimension. This process can be
+formalized as follows:
+z0
+i =interpolation i(hL
+i ), i= 0,· · ·, m−1,(4)
+where z0
+i ∈R Pi+1×d, superscript 0 indicates the number of layers passed through the decoder,
+and subscript i indicates the scale number. Subsequently, we decode the multi-scale representation
+Z0 ={z 0
+0,· · ·,z 0
+m−1}. Take the reconstruction of the i-th scale series as an example. We take coarser
+series representations {z0
+0,· · ·,z 0
+i−1} as the reconstruction condition. As shown in Figure 2 ④, we
+achieve this by designing a cross-scale mask M2, whose diagonal elements Bi =0 Pi+1×Pi+1 are
+zero matrices of size Pi+1 ×P i+1, and its lower triangular elements are all zero. Cross-scale mask
+ensures that each scale to be reconstructed can only focus on its coarser series.
+Additionally, to overcome the limitations imposed by the local window size, we integrate the global
+multi-scale context G′ with the information from the current window. More implementation details
+aboutG ′ will be introduced in Section 3.3. The process of decoding can be summarized as:
+˜Zl =LayerNorm(Z l−1 +MaskAttn(Z l−1,Z l−1,Z l−1,M 2)).(5)
+ˆZl =LayerNorm( ˜Zl +Attention( ˜Zl,G ′,G ′)),
+Zl =LayerNorm( ˆZl +FeedForward( ˆZl)).
+(6)
+Finally, the model maps the output of the decoder back to the original input space through a linear
+layer, generating the reconstruction results{ ˆX1, ˆX2, . . . , ˆXm}.
+3.3 Cross-window modeling
+Multi-scale modeling within local windows is insufficient due to the limitation of sliding window size,
+which results in the model’s failure to fully capture the complete context across different windows.
+We attempt to share information across different windows and propose a query library and a global
+multi-scale context for long-range multi-scale association modeling. Sub-series queries in the query
+library are used to flexibly extract the sub-series representations, which are then updated to the global
+multi-scale context. For a clear description, we add a window identifier t, which will be used in the
+following sections. For example, we denote Xt
+m as the series Xm at the t-th window, and HL,t is its
+multi-scale representation generated by the encoder.
+5
+
+
+--- PAGE 6 ---
+q!q" q#…
+Sub-seriesSlidingwindow
+Figure 3: Sub-series of the same
+color have similar contexts.
+Sub-series representationThe sliding window restricts the
+model to accessing only the series within the current window,
+preventing it from accessing external context. However, as
+shown in Figure 3, the sub-series within a window possess com-
+plete context, and sub-series across different windows exhibit
+a certain degree of contextual similarity, e.g., sub-series of the
+same color. Based on this observation, we propose to model
+these sub-series that can more effectively capture the temporal
+dependencies in time series data. Therefore, we innovatively
+build a query library, denoted asQ={q 1, . . . ,qn}. It contains
+n sub-series queries qi ∈R S×d, which is randomly initialized
+and learnable, and S denotes the length of the sub-series query.
+To establish the correspondence between the time series Xt
+m
+and the sub-series queries, we design a period-aware router.
+The period-aware router first maps the input series Xt
+m into the
+frequency domain via the Fourier transform, and retains only the k largest amplitude components
+to suppress noise. Then, the periodic pattern is reconstructed back in the time domain through the
+inverse Fourier transformF −1 [42]. This process can be formulated as:
+Xt
+period =F −1(At
+top-k,Φ),(7)
+where At
+top-k is the matrix of the top-k largest amplitude components from the Fourier spectrum, and
+Φ represents the phase spectrum. Subsequently, we input Xt
+period into an MLP to generate a routing
+decision vector u∈R n. The Gumbel-Softmax gating mechanism is then employed to dynamically
+activate the sub-series queries qt for the current window. Given the independently sampled gumbel
+noiseg i ∼Gumbel(0,1)and temperature coefficientτ, this process can be formulated as:
+qt =Pn
+i=1
+exp ((ui +g i)/τ)Pn
+j=1 exp ((uj +g j)/τ) qi,u=MLP(X period).(8)
+Naturally, since different sub-series need to focus on different scale information over the entire
+window, we extract multi-scale information from the encoder output representation HL,t to construct
+a cross-scale sub-series representationR t ∈R S×d that can be shared across windows:
+Rt =Cross-Attention(q t,H L,t,H L,t).(9)
+Global multi-scale contextTo utilize these representations across windows, we construct a global
+multi-scale context G={g 1,· · ·,g K}, consisting of K randomly initialized prototypes gi ∈R S×d.
+By continuously updating the prototypes in G with sub-series representations during training, the
+context is able to capture global multi-scale information across windows. Specifically, we first
+compute the distances between Rt and the K prototypes in G, getting a distance vector dt =
+[dt
+1,· · ·, d t
+K]∈R K. Then, the cross-scale sub-series representation Rt is assigned to the nearest
+prototype, and the corresponding prototype is updated using an exponential moving average (EMA):
+dt
+i =distance(R t,g i), i= 1,· · ·, K(10)
+gi ←EMA(g i,R), i= argmin[d t
+1,· · ·, d t
+K](11)
+where distance(·) is the function for computing the Euclidean distance. The corresponding pseu-
+docode of EMA is summarized in Algorithm 1 in Appendix A. We concatenate the prototype in G to
+obtain G′ ∈R (K∗S)×d , and then incorporate G′ into the next-scale generation process to transcend
+the limitations imposed by window size, as shown in Eq. 6.
+3.4 Anomaly criterion
+We use the reconstruction error as the anomaly score for each scale. To detect anomalies at different
+granularities, as shown in Figure 2 ⑤, we aggregate the anomaly scores from all different scale series
+into a final anomaly score through interpolation. The final anomaly score of origin series Xm can be
+denoted as:
+AnomalyScore(Xm) = 1
+m
+mX
+i=1
+interpolate
+
+(Xi −f({X 0 · · ·,X i−1};θ)) 2
+
+(12)
+6
+
+
+--- PAGE 7 ---
+where Xi denotes the time series at scalesi, and AnomalyScore(Xm)∈R Tm. Interpolation is applied
+to align the anomaly scores of varying lengths from all scales to a unified length Tm. Following
+existing works [31, 32, 43], after obtaining the anomaly score, we run SPOT [44] to automatically
+compute the thresholdδ, and a point is marked as an anomaly if its anomaly score is larger thanδ.
+4 Experiments
+4.1 Experimental settings
+DatasetsWe evaluate our model on various datasets. Here is the description of these datasets: (1)
+SMD(Server Machine Dataset) captures resource utilization data from computer clusters belonging
+to an Internet company [ 43]. (2)MSL(Mars Science Laboratory Dataset), collected by NASA,
+includes telemetry data that reflects the operational status of sensors and actuators on the Martian
+rover [45]. (3)SMAP(Soil Moisture Active Passive Dataset), also gathered by NASA, provides soil
+moisture data obtained from spacecraft monitoring systems [45]. (4)SWaT(Secure Water Treatment)
+contains sensor data from a continuously operating water treatment infrastructure [ 46]. (5)PSM
+(Pooled Server Metrics Dataset) is sourced from eBay server machines, capturing metrics related
+to their performance [47]. (6)NeurIPS-TS(NeurIPS 2021 Time Series Benchmark) is a dataset
+introduced by [48], and we utilize the sub-datasets GECCO and SW AN, which encompass a variety
+of anomaly scenarios. For the MSL and SMAP datasets, only the first continuous dimension is
+retained [31, 32], as discrete variables inherently lack the smooth and structured latent space required
+for effective reconstruction. The statistical details about the datasets are available in Appendix B.
+BaselinesWe extensively compare CrossAD against 18 baselines, including the latest state-of-
+the-art (SOTA) anomaly detection models. These baselines include the linear transformation-
+based methods: OCSVM [ 49], PCA[ 50]; the outlier-based methods: IForest [ 51], LODA [ 52];
+the density estimation-based methods: HBOS [ 53], LOF [ 54]; the neural network-based meth-
+ods: AutoEncoder (AE) [ 55], DAGMM [ 24], LSTM [ 45], CAE-Ensemble (CAE) [ 29], Omni-
+Anomaly (Omni) [43], Anomaly Transformer (AT) [35], DCdetector (DC) [30], ModernTCN [56],
+GPT4TS [57], MtsCID [11], TimeMixer [10], TimesNet [14]. Among them, MtsCID, TimeMixer,
+and TimesNet are SOTA time series anomaly detection methods that employ a multi-scale strategy.
+MetricsRecent works have shown that even random methods using point adjustment, which is
+widely used in time series anomaly detection [30, 35], can achieve state-of-the-art results. To address
+this limitation, some methods have adopted Affiliation-F1 [58], which considers the average directed
+distance between predicted anomaly events and ground truth events for precision, as well as the
+average directed distance between ground truth events and predicted anomaly events to determine
+recall. The latest research, TSB-AD [59], demonstrates through case studies and quantitative analyses
+that VUS-PR [60] is the most robust (insensitive to lag), accurate (unbiased and effective across
+scenarios), and fair (consistent in similar situations) evaluation metric, while other metrics have
+inevitable defects. Therefore, in our main results, we compare detection results using VUS-PR and
+VUS-ROC metrics. Meanwhile, to ensure a comprehensive comparison, we also utilize commonly
+employed metrics such as AUC-ROC, AUC-PR, Standard-F1, Affiliation-F1, Range-AUC-ROC, and
+Range-AUC-PR [60]. Implement details are shown in Appendix C
+4.2 Detection results
+Main resultsWe extensively evaluate our model on seven real-world datasets with 18 competitive
+baselines as shown in Table 1. It can be seen that our proposed method, CrossAD, achieves superior
+performance under the VUS-PR and VUS-AUC metrics across all datasets, indicating that it can
+effectively distinguish between normal and abnormal samples and maintain high detection accuracy
+and stability even under various pre-selected thresholds, which is important for real-world applications.
+These results substantiate the effectiveness of our proposed cross-scale reconstruction and cross-
+window modeling, which offer new perspectives for time series anomaly detection by effectively
+modeling association across different scales and taking time series cross sliding windows into account.
+The Affiliation metric results are available in Table 9 in Appendix E.1.
+7
+
+
+--- PAGE 8 ---
+Table 1: Results in the seven real-world datasets. The V-R and V-P are the VUS-ROC and VUS-PR,
+that higher indicate better performance. The best ones are in bold, and the second ones are underlined.
+Dataset SMD MSL SMAP SWaT PSM GECCO SW AN
+Metric V-R V-P V-R V-P V-R V-P V-R V-P V-R V-P V-R V-P V-R V-P
+OCSVM0.6451 0.11310.5798 0.17530.4185 0.11330.5903 0.43960.5993 0.42520.7533 0.12070.9088 0.9004
+PCA 0.7174 0.15290.6108 0.18890.4090 0.11440.6149 0.44590.6331 0.47060.5366 0.04430.9290 0.9123
+IForest 0.7224 0.13040.5638 0.16310.4960 0.13150.3677 0.10110.6009 0.39640.7083 0.09430.8835 0.8793
+LODA 0.6745 0.12130.5375 0.16890.3973 0.10170.6358 0.35310.6089 0.44230.5749 0.03390.9170 0.9107
+HBOS 0.6670 0.11020.6265 0.17900.5620 0.13880.70840.46020.70560.50610.5440 0.04530.9056 0.8894
+LOF 0.6893 0.10760.6081 0.17150.56730.14090.6667 0.41870.6628 0.46150.7817 0.09190.9095 0.9007
+AE 0.7560 0.15420.6047 0.18900.4687 0.13660.5903 0.41440.6339 0.44900.6124 0.04480.6982 0.0201
+DAGMM0.6988 0.14960.6069 0.18030.5599 0.13490.5746 0.47310.5598 0.45220.5099 0.03960.8951 0.8697
+LSTM 0.7001 0.13950.6163 0.16810.5329 0.13990.5482 0.22000.5571 0.45920.6450 0.06680.9082 0.8862
+CAE 0.7174 0.13760.5382 0.16390.4212 0.11400.5939 0.41040.6113 0.43950.5524 0.05280.9042 0.9022
+Omni 0.7080 0.13400.5490 0.19730.4743 0.12390.6187 0.44750.6340 0.44720.5386 0.05170.9041 0.9022
+AT 0.5117 0.07960.3890 0.10410.4571 0.12390.5561 0.26790.5186 0.33090.4751 0.02780.8046 0.7943
+DC 0.5145 0.08140.3900 0.09480.4444 0.11490.5191 0.14950.5235 0.33660.5454 0.03610.8429 0.8338
+GPT4TS0.7679 0.17450.7697 0.27690.5449 0.12890.2537 0.08460.6466 0.45990.9776 0.41810.9340 0.8924
+ModernTCN0.7707 0.15960.7747 0.30100.5470 0.13950.2735 0.09410.6480 0.46680.9694 0.48190.9027 0.8962
+MtsCID 0.5162 0.08150.4686 0.11810.4260 0.11770.5021 0.12830.5194 0.32960.5315 0.03810.8128 0.8375
+TimeMixer0.7711 0.13910.7858 0.24610.5552 0.13710.2673 0.09180.5974 0.38070.98990.46060.9290 0.8721
+TimesNet0.84200.20400.78800.27310.5495 0.13520.2974 0.11580.6344 0.43730.9834 0.45780.95150.9160
+CrossAD0.8580 0.23440.8091 0.31440.5779 0.14430.7865 0.47670.7302 0.55960.9948 0.62110.94990.9171
+Table 2: Multi-metrics results in the three real-world datasets. The higher values for all metrics
+represent better performance. The best ones are in bold, and the second ones are underlined.
+Dataset Method Acc Std-F1 Aff-F1 AUC-R AUC-P R-A-R R-A-P V-R V-P
+SMD
+ModernTCN0.9074 0.1967 0.8316 0.7021 0.1401 0.7754 0.1628 0.7707 0.1596
+TimeMixer0.9091 0.1772 0.8408 0.6795 0.1215 0.7549 0.1580 0.7711 0.1390
+TimesNet 0.9066 0.2146 0.8397 0.7603 0.1627 0.8300 0.2320 0.8420 0.2040
+CrossAD 0.9095 0.2412 0.8531 0.7823 0.1864 0.8421 0.2589 0.8580 0.2344
+PSM
+ModernTCN0.3016 0.4345 0.7959 0.5846 0.3843 0.6550 0.4748 0.6480 0.4689
+TimeMixer0.2774 0.4341 0.7499 0.5522 0.3447 0.6140 0.4089 0.5974 0.3807
+TimesNet 0.2773 0.4342 0.7970 0.5755 0.3701 0.6617 0.4827 0.6344 0.4373
+CrossAD 0.6847 0.4974 0.8603 0.6810 0.4906 0.7564 0.6032 0.7302 0.5596
+GECCO
+ModernTCN0.9882 0.5510 0.9018 0.9595 0.4325 0.9733 0.5036 0.9694 0.4819
+TimeMixer0.9832 0.4806 0.8989 0.9620 0.3559 0.9803 0.5106 0.9899 0.4106
+TimesNet 0.9860 0.4618 0.8906 0.9173 0.3431 0.9327 0.3593 0.9834 0.4578
+CrossAD 0.9883 0.5700 0.9226 0.9867 0.5514 0.9889 0.6386 0.9948 0.6211
+Multi-metricsFor a comprehensive comparison, we also evaluate our proposed method, CrossAD,
+using more metrics. To ensure a comprehensive comparison, we evaluate the models on the Accuracy
+(Acc), Standard F1 (Std-F1), Affiliation-F1 (Aff-F1), AUC-ROC (AUC-R), AUC-PR (AUC-P), Range-
+AUC-ROC (R-A-R), Range-AUC-PR (R-A-P), VUS-ROC (V-R), and VUS-PR (V-P). Specifically,
+we compare CrossAD with three recognized advanced methods: ModernTCN, TimeMixer, and
+TimesNet. It is shown that CrossAD achieves consistently superior results across multiple metrics,
+demonstrating its excellent anomaly detection capabilities.
+4.3 Model analysis
+Abaltion studiesAs shown in Table 3, to evaluate the property of our proposed CrossAD, we
+conduct detailed ablations. Row 2 introduces multi-scale reconstruction based on Row 1 and
+reconstructs each scale by itself. Compared to Row 1, Row 2’s average VUS-PR increases 8.13%,
+indicating the importance of multi-scale modeling for time series anomaly detection. Based on Row
+2, Row 3 further employs cross-scale reconstruction, where coarser series are used to reconstruct their
+corresponding fine-grained series and calculate the reconstruction error for each scale. It brings 2.47%
+and 9.18% improvements on VUS-ROC and VUS-PR, which highlights the importance of modeling
+the associations between multi-scale series. Row 4 has a global multi-scale context compared with
+Row 3. Different from Row 6 (CrossAD), the update of the global multi-scale context in Row 4 is
+directly based on the multi-scale representation generated by the encoder instead of the sub-series
+representation. The results show that introducing the global multi-scale context helps the model
+8
+
+
+--- PAGE 9 ---
+Table 3: Ablation studies for CrossAD. The V-R and V-P are the VUS-ROC and VUS-PR, that higher
+indicate better performance. The best ones are in bold.
+Dataset PSM MSL GECCO Avg.
+Multi-Scale Cross-Scale Sub-series GlobalV-R V-P V-R V-P V-R V-P V-R V-PModeling Reconstruction Representation Context
+1% % % % 0.6783 0.44670.7388 0.23830.9344 0.41450.7838 0.3665
+2! % % % 0.6889 0.47390.7513 0.24790.9542 0.46680.7981 0.3962
+3! ! % % 0.7125 0.48740.7782 0.29840.9628 0.51210.8178 0.4326
+4! ! % ! 0.7211 0.54910.7790 0.30000.9581 0.52990.8194 0.4597
+5% % ! ! 0.6991 0.46000.7696 0.28690.9577 0.46790.8088 0.4049
+6! ! ! ! 0.7302 0.55960.8091 0.31440.9948 0.62110.8447 0.4984
+break through the limitation of window size, thereby further improving the performance of anomaly
+detection. Additionally, the result of Row 4 shows a decline compared to Row 6 (CrossAD). It
+indicates the importance of cross-scale sub-series representation, rather than directly using multi-
+scale representations with limited context. The results in Row 5 further illustrate the importance of
+global multi-scale context and cross-scale sub-series representation, which brings 3.18% and 10.4%
+improvements on VUS-ROC and VUS-PR.
+Model efficiencyWe provide a comparison of various time series anomaly detection methods,
+including transformer-based method (AnomalyTransformer), MLP-based method (TimeMixer), and
+CNN-based methods (ModernTCN, TimesNet), in terms of efficiency on the GECCO dataset. As
+shown in Table 4, the CNN-based method ModernTCN and the MLP-based method TimeMixer are
+more efficient than the transformer-based method, which is determined by the nature of the models
+themselves. Compared with the Transformer-based method AnomalyTransformer, CrossAD has
+advantages in inference time because we perform downsampling and patching on the input series.
+CrossAD employs the continuous update of global multi-scale context throughout the training process
+to ensure the comprehensiveness of contextual information, and this optimization for performance
+entails a corresponding time cost in training.
+Table 4: Comparison of various methods with respect to training time, inference time, total parameters,
+and VUS-PR metric result. Training time represents the time cost to train the model for5 epochs with
+the same batch size 128, while inference time indicates the duration required to process the entire test
+dataset. Total params represents the total number of trainable parameters of the model.
+Method Training Time (s)Inference Time (s)Total Params (M) VUS-PR
+ModernTCN 22.75 0.57 0.05 0.4819
+TimesNet 342.79 1.68 4.68 0.4578
+TimeMixer 57.20 0.87 0.10 0.4606
+AnomalyTransformer 270.49 15.05 4.74 0.0278
+CrossAD 270.75 0.80 0.93 0.6211
+VisualizationWe conduct a comparative visualization analysis of the cross-scale reconstruction
+criterion and the traditional reconstruction criterion to demonstrate the effectiveness of cross-scale
+reconstruction. As shown in Figure 4, we select five different types of anomalies and display the
+anomaly scores produced by both criteria in the figure, with successful detection highlighted by green
+boxes. The results show that while both criteria exhibit similar sensitivity to point anomaly, and can
+effectively detect simple anomaly patterns. The traditional reconstruction criterion demonstrates
+significant instability when faced with more complex anomaly patterns, such as shapelet, seasonal,
+and trend. This instability leads to a higher incidence of false positives and false negatives. In contrast,
+due to its ability to model cross-scale associations, the cross-scale reconstruction criterion accurately
+identifies anomalous series across various complex anomaly patterns, achieving superior anomaly
+detection performance.
+To further illustrate the effectiveness of the cross-scale reconstruction, we visualize the reconstruction
+results across different scales on GECCO. As shown in Figure 5, the blue line is the input time series,
+the orange lines are the reconstructed series at each scale, and the green lines are the corresponding
+anomaly scores. Figure 5(f) presents the final anomaly score, with red regions marking the actual
+9
+
+
+--- PAGE 10 ---
+Global PointContextual PointShapeletSeasonalTrend
+InputTime SeriesReconstructionCriterionCross-ScaleReconstructionCriterion
+-0.50.51
+-1-0.50.51
+-1 -0.50.51
+-1 -0.50.51
+-1 012
+-1
+0.10.30.50.7
+TimeTimeTimeTimeTime
+0.50.3
+0.70.9
+0.050.100.150.20
+0.100.150.200.25
+0.30.1
+0.50.7
+0.20.40.60.8
+0 0.3
+0.4
+0.5
+0.6
+3
+0.1
+0.2
+0.3
+0.4
+0.20.40.60.8
+0
+0.5
+1.0
+1.5
+Figure 4: Visualization of the traditional reconstruction criterion and cross-scale reconstruction
+criterion across five anomaly patterns. The first row shows the original series. The second and
+third rows display anomaly scores based on the traditional reconstruction criterion and cross-scale
+reconstruction criterion, respectively. Red areas indicate anomalies.
+anomaly events. By reconstructing fine-grained series from coarser ones, our model captures the
+association between different scales. As illustrated in the figure, when an anomaly occurs, the
+cross-scale associations are disrupted, leading to reconstruction failures across multiple scales. We
+observe that for the subtle pattern anomalies shown in the figure, combining anomaly scores across
+multiple scales yields better detection performance than relying on any single scale alone.
+-0.2
+-0.4
+-0.6
+-0.8
+-1.0
+-1.2
+-1.4
+0.0
+0 1 2 3 4 5 6 7
+-0.2
+-0.4
+-0.6
+-0.8
+-1.0
+-1.2
+-1.4
+0.0
+0.2
+0.00
+-0.25
+-0.50
+-0.75
+-1.00
+-1.25
+-1.50
+0.25
+0 2 4 6 8 10 12 14 0 5 10 15 20 25 30
+0.00
+-0.25
+-0.50
+-0.75
+-1.00
+-1.25
+-1.50
+0.25
+0 10 20 30 40 50 60
+0.00
+-0.25
+-0.50
+-0.75
+-1.00
+-1.25
+-1.50
+0 20 40 60 80 100 120
+0.3
+0.2
+0.1
+0
+0.4
+0 20 40 60 80 100 120
+Value
+Value
+Value
+Value
+Value
+Value
+Time Time Time
+Time Time Time
+(a) Scale 1 (b) Scale 2 (c) Scale 3
+(d) Scale 4 (e) Scale 5 (f) Anomaly Score
+Figure 5: Visualization of cross-scale reconstruction results. (a)-(e) represent the five scales ranging
+from coarse to fine, where the blue line indicates the input series, the orange lines depict the
+reconstructed series at each scale, and the green lines show the corresponding anomaly scores. (f)
+illustrates the final anomaly score obtained by fusing the anomaly scores from all five scales, with
+red regions marking the actual anomaly events.
+5 Conclusion
+This paper studies the multi-scale modeling problem in time series anomaly detection. Unlike
+previous works, we consider anomaly detection from the perspective of cross-scale association and
+propose cross-scale reconstruction. We explicitly model the association among multi-scales by
+reconstructing fine-grained series from coarser series. We also take time series cross sliding windows
+into account and propose a global multi-scale context to model the context of similar sub-series
+with multi-scale information. The window size limitation is transcended by integrating the global
+multi-scale context during the next-scale generation process. Extensive experiments prove that
+CrossAD achieves superior results compared with state-of-the-art models on multiple metrics.
+10
+
+
+--- PAGE 11 ---
+Acknowledgments
+This work was supported by National Natural Science Foundation of China (62372179, 62406112).
+References
+[1] Andrew A. Cook, Goksel Misirli, and Zhong Fan. Anomaly detection for iot time-series data:
+A survey.IEEE Internet Things J., 2020.
+[2] Xingjian Wu, Xiangfei Qiu, Hanyin Cheng, Zhengyu Li, Jilin Hu, Chenjuan Guo, and Bin Yang.
+Enhancing time series forecasting through selective representation spaces: A patch perspective.
+InNeurIPS, 2025.
+[3] Xiangfei Qiu, Xingjian Wu, Hanyin Cheng, Xvyuan Liu, Chenjuan Guo, Jilin Hu, and Bin Yang.
+DBLoss: Decomposition-based loss function for time series forecasting. InNeurIPS, 2025.
+[4] Razvan-Gabriel Cirstea, Chenjuan Guo, and Bin Yang. Graph attention recurrent neural
+networks for correlated time series forecasting. InKDD, 2019.
+[5] Yunyao Cheng, Peng Chen, Chenjuan Guo, Kai Zhao, Qingsong Wen, Bin Yang, and Christian S
+Jensen. Weakly guided adaptation for robust time series forecasting.Proceedings of the VLDB
+Endowment, 17(4):766–779, 2023.
+[6] Huiping Liu, Cheqing Jin, Bin Yang, and Aoying Zhou. Finding top-koptimal sequenced routes.
+InICDE, 2018.
+[7] Xinle Wu, Dalin Zhang, Miao Zhang, Chenjuan Guo, Bin Yang, and Christian S Jensen. Au-
+tocts+: Joint neural architecture and hyperparameter search for correlated time series forecasting.
+Proceedings of the ACM on Management of Data, 1(1):1–26, 2023.
+[8] Xingjian Wu, Xiangfei Qiu, Zhengyu Li, Yihang Wang, Jilin Hu, Chenjuan Guo, Hui Xiong,
+and Bin Yang. Catch: Channel-aware multivariate time series anomaly detection via frequency
+patching. 2025.
+[9] Bryan Lim and Stefan Zohren. Time-series forecasting with deep learning: a survey.Philosoph-
+ical Transactions of the Royal Society A, 379(2194):20200209, 2021.
+[10] Shiyu Wang, Haixu Wu, Xiaoming Shi, Tengge Hu, Huakun Luo, Lintao Ma, James Y Zhang,
+and Jun Zhou. Timemixer: Decomposable multiscale mixing for time series forecasting.arXiv
+preprint arXiv:2405.14616, 2024.
+[11] Yongzheng Xie, Hongyu Zhang, and Muhammad Ali Babar. Multivariate time series anomaly
+detection by capturing coarse-grained intra-and inter-variate dependencies. InProceedings of
+the ACM on Web Conference 2025, pages 697–705, 2025.
+[12] Ke-Yuan Shen. Learn hybrid prototypes for multivariate time series anomaly detection. InThe
+Thirteenth International Conference on Learning Representations.
+[13] Zhicheng Pan, Yihang Wang, Yingying Zhang, Sean Bin Yang, Yunyao Cheng, Peng Chen,
+Chenjuan Guo, Qingsong Wen, Xiduo Tian, Yunliang Dou, et al. Magicscaler: Uncertainty-
+aware, predictive autoscaling.Proceedings of the VLDB Endowment, 16(12):3808–3821, 2023.
+[14] Haixu Wu, Tengge Hu, Yong Liu, Hang Zhou, Jianmin Wang, and Mingsheng Long. Times-
+net: Temporal 2d-variation modeling for general time series analysis.arXiv preprint
+arXiv:2210.02186, 2022.
+[15] Peng Chen, Yingying Zhang, Yunyao Cheng, Yang Shu, Yihang Wang, Qingsong Wen, Bin
+Yang, and Chenjuan Guo. Pathformer: Multi-scale transformers with adaptive pathways for
+time series forecasting.ICLR, 2024.
+[16] Sebastian Schmidl, Felix Naumann, and Thorsten Papenbrock. Autotsad: Unsupervised holistic
+anomaly detection for time series data.VLDB, 17(11):2987–3002, 2024.
+11
+
+
+--- PAGE 12 ---
+[17] Yan Zhao, Liwei Deng, Xuanhao Chen, Chenjuan Guo, Bin Yang, Tung Kieu, Feiteng Huang,
+Torben Bach Pedersen, Kai Zheng, and Christian S. Jensen. A comparative study on unsuper-
+vised anomaly detection for time series: Experiments and analysis.CoRR, 2022.
+[18] M Saquib Sarfraz, Mei-Yen Chen, Lukas Layer, Kunyu Peng, and Marios Koulakis. Position
+paper: Quo vadis, unsupervised time series anomaly detection?arXiv e-prints, pages arXiv–
+2405, 2024.
+[19] Yuxin Li, Wenchao Chen, Bo Chen, Dongsheng Wang, Long Tian, and Mingyuan Zhou.
+Prototype-oriented unsupervised anomaly detection for multivariate time series. InInternational
+Conference on Machine Learning, pages 19407–19424. PMLR, 2023.
+[20] Eleftheriadis Emmanouil.An End-to-End Benchmark Suite for Time-Series Change Point
+Detection. PhD thesis, ARISTOTLE UNIVERSITY OF THESSALONIKI.
+[21] Xiangfei Qiu, Zhe Li, Wanghui Qiu, Shiyan Hu, Lekui Zhou, Xingjian Wu, Zhengyu Li,
+Chenjuan Guo, Aoying Zhou, Zhenli Sheng, Jilin Hu, Christian S. Jensen, and Bin Yang. Tab:
+Unified benchmarking of time series anomaly detection methods. InProc. VLDB Endow., pages
+2775–2789, 2025.
+[22] Markus M. Breunig, Hans-Peter Kriegel, Raymond T. Ng, and Jörg Sander. LOF: identifying
+density-based local outliers. InSIGMOD, 2000.
+[23] Jian Tang, Zhixiang Chen, Ada Wai-Chee Fu, and David W Cheung. Enhancing effectiveness
+of outlier detections for low density patterns. InAdvances in knowledge discovery and data
+mining: 6th Pacific-Asia conference, PAKDD 2002 Taipei, Taiwan, May 6–8, 2002 proceedings
+6, pages 535–548. Springer, 2002.
+[24] Bo Zong, Qi Song, Martin Renqiang Min, Wei Cheng, Cristian Lumezanu, Daeki Cho, and
+Haifeng Chen. Deep autoencoding gaussian mixture model for unsupervised anomaly detection.
+InInternational conference on learning representations, 2018.
+[25] David MJ Tax and Robert PW Duin. Support vector data description.Machine learning, 54:
+45–66, 2004.
+[26] Lifeng Shen, Zhuocong Li, and James Kwok. Timeseries anomaly detection using temporal
+hierarchical one-class network.Advances in neural information processing systems, 33:13016–
+13026, 2020.
+[27] Ailin Deng and Bryan Hooi. Graph neural network-based anomaly detection in multivariate
+time series. InProceedings of the AAAI conference on artificial intelligence, volume 35, pages
+4027–4035, 2021.
+[28] Junho Song, Keonwoo Kim, Jeonglyul Oh, and Sungzoon Cho. Memto: Memory-guided
+transformer for multivariate time series anomaly detection.NeurIPS, 36, 2024.
+[29] David Campos, Tung Kieu, Chenjuan Guo, Feiteng Huang, Kai Zheng, Bin Yang, and Chris-
+tian S. Jensen. Unsupervised time series outlier detection with diversity-driven convolutional
+ensembles.PVLDB, 15(3):611–623, 2022.
+[30] Yiyuan Yang, Chaoli Zhang, Tian Zhou, Qingsong Wen, and Liang Sun. Dcdetector: Dual
+attention contrastive representation learning for time series anomaly detection. InKDD, 2023.
+[31] Qichao Shentu, Beibu Li, Kai Zhao, Yang Shu, Zhongwen Rao, Lujia Pan, Bin Yang, and
+Chenjuan Guo. Towards a general time series anomaly detector with adaptive bottlenecks and
+dual adversarial decoders. InICLR, 2025.
+[32] Chengsen Wang, Zirui Zhuang, Qi Qi, Jingyu Wang, Xingyu Wang, Haifeng Sun, and Jianxin
+Liao. Drift doesn’t matter: Dynamic decomposition with diffusion reconstruction for unstable
+multivariate time series anomaly detection. InNeurIPS, 2023.
+[33] Yuqi Nie, Nam H. Nguyen, Phanwadee Sinthong, and Jayant Kalagnanam. A time series is
+worth 64 words: Long-term forecasting with transformers. InICLR, 2023.
+12
+
+
+--- PAGE 13 ---
+[34] Zhihao Dai, Ligang He, Shuanghua Yang, and Matthew Leeke. Sarad: Spatial association-aware
+anomaly detection and diagnosis for multivariate time series.Advances in Neural Information
+Processing Systems, 37:48371–48410, 2024.
+[35] Jiehui Xu, Haixu Wu, Jianmin Wang, and Mingsheng Long. Anomaly transformer: Time series
+anomaly detection with association discrepancy. InICLR, 2022.
+[36] Lifeng Shen, Weiyu Chen, and James Kwok. Multi-resolution diffusion models for time series
+forecasting. InThe Twelfth International Conference on Learning Representations, 2024.
+[37] Xinyao Fan, Yueying Wu, Chang Xu, Yuhao Huang, Weiqing Liu, and Jiang Bian. Mg-tsd:
+Multi-granularity time series diffusion models with guided learning process.arXiv preprint
+arXiv:2403.05751, 2024.
+[38] Shizhan Liu, Hang Yu, Cong Liao, Jianguo Li, Weiyao Lin, Alex X Liu, and Schahram Dustdar.
+Pyraformer: Low-complexity pyramidal attention for long-range time series modeling and
+forecasting. InICLR, 2022.
+[39] Guojin Zhong, Jin Yuan, Zhiyong Li, Long Chen, et al. Multi-resolution decomposable diffusion
+model for non-stationary time series anomaly detection. InThe Thirteenth International
+Conference on Learning Representations.
+[40] Qingning Lu, Wenzhong Li, Chuanze Zhu, Yizhou Chen, Yinke Wang, Zhijie Zhang, Linshan
+Shen, and Sanglu Lu. Multi-scale anomaly detection for time series with attention-based
+recurrent autoencoders. InACML, volume 189 ofProceedings of Machine Learning Research,
+pages 674–689. PMLR, 2022.
+[41] Mononito Goswami, Konrad Szafer, Arjun Choudhry, Yifu Cai, Shuo Li, and Artur Dubrawski.
+Moment: A family of open time-series foundation models.arXiv preprint arXiv:2402.03885,
+2024.
+[42] James W Cooly. An algorithm for the machine calculation of complex fourier series.Math.
+Comput., 19:297, 1965.
+[43] Ya Su, Youjian Zhao, Chenhao Niu, Rong Liu, Wei Sun, and Dan Pei. Robust anomaly detection
+for multivariate time series through stochastic recurrent neural network. InKDD, 2019.
+[44] Alban Siffer, Pierre-Alain Fouque, Alexandre Termier, and Christine Largouët. Anomaly
+detection in streams with extreme value theory. InKDD, 2017.
+[45] Kyle Hundman, Valentino Constantinou, Christopher Laporte, Ian Colwell, and Tom Söderström.
+Detecting spacecraft anomalies using lstms and nonparametric dynamic thresholding. InKDD,
+2018.
+[46] Aditya P. Mathur and Nils Ole Tippenhauer. Swat: a water treatment testbed for research and
+training on ICS security. InCySWATER@CPSWeek, 2016.
+[47] Ahmed Abdulaal, Zhuanghua Liu, and Tomer Lancewicki. Practical approach to asynchronous
+multivariate time series anomaly detection and localization. InKDD, 2021.
+[48] Kwei-Herng Lai, Daochen Zha, Junjie Xu, Yue Zhao, Guanchu Wang, and Xia Ben Hu.
+Revisiting time series outlier detection: Definitions and benchmarks. InNeurIPS Datasets and
+Benchmarks, 2021.
+[49] Bernhard Schölkopf, Robert C. Williamson, Alexander J. Smola, John Shawe-Taylor, and
+John C. Platt. Support vector method for novelty detection. InNeurIPS, 1999.
+[50] Mei-Ling Shyu, Shu-Ching Chen, Kanoksri Sarinnapakorn, and Liwu Chang. A novel anomaly
+detection scheme based on principal component classifier. InProceedings of International
+Conference on Data Mining, 2003.
+[51] Fei Tony Liu, Kai Ming Ting, and Zhi-Hua Zhou. Isolation forest. InICDM, 2008.
+[52] Tomás Pevný. Loda: Lightweight on-line detector of anomalies.Mach. Learn., 2016.
+13
+
+
+--- PAGE 14 ---
+[53] Markus Goldstein and Andreas Dengel. Histogram-based outlier score (hbos): A fast unsuper-
+vised anomaly detection algorithm.KI-2012: poster and demo track, 2012.
+[54] Markus M. Breunig, Hans-Peter Kriegel, Raymond T. Ng, and Jörg Sander. LOF: identifying
+density-based local outliers. InSIGMOD, 2000.
+[55] Mayu Sakurada and Takehisa Yairi. Anomaly detection using autoencoders with nonlinear
+dimensionality reduction. InMLSDA@PRICAI, 2014.
+[56] Luo donghao and wang xue. ModernTCN: A modern pure convolution structure for general
+time series analysis. InICLR, 2024.
+[57] Tian Zhou, Peisong Niu, Xue Wang, Liang Sun, and Rong Jin. One fits all: Power general time
+series analysis by pretrained LM. InNeurIPS, 2023.
+[58] Alexis Huet, José Manuel Navarro, and Dario Rossi. Local evaluation of time series anomaly
+detection algorithms. InKDD, 2022.
+[59] Qinghua Liu and John Paparrizos. The elephant in the room: Towards a reliable time-series
+anomaly detection benchmark.Advances in Neural Information Processing Systems, 37:108231–
+108261, 2024.
+[60] John Paparrizos, Paul Boniol, Themis Palpanas, Ruey S Tsay, Aaron Elmore, and Michael J
+Franklin. V olume under the surface: a new accuracy evaluation measure for time-series anomaly
+detection.VLDB, 15(11):2774–2787, 2022.
+[61] Renjie Wu and Eamonn J. Keogh. Current time series anomaly detection benchmarks are flawed
+and are creating the illusion of progress.TKDE, 2023.
+[62] Xiangfei Qiu, Jilin Hu, Lekui Zhou, Xingjian Wu, Junyang Du, Buang Zhang, Chenjuan Guo,
+Aoying Zhou, Christian S. Jensen, Zhenli Sheng, and Bin Yang. Tfb: Towards comprehensive
+and fair benchmarking of time series forecasting methods.VLDB, 17(9):2363–2377, 2024.
+[63] Yong Liu, Haoran Zhang, Chenyu Li, Xiangdong Huang, Jianmin Wang, and Mingsheng Long.
+Timer: Transformers for time series analysis at scale.arXiv e-prints, pages arXiv–2402, 2024.
+NeurIPS Paper Checklist
+1.Claims
+Question: Do the main claims made in the abstract and introduction accurately reflect the
+paper’s contributions and scope?
+Answer: [Yes]
+Justification: The main claims made in the abstract and introduction accurately reflect the
+paper’s contributions and scope.
+Guidelines:
+• The answer NA means that the abstract and introduction do not include the claims
+made in the paper.
+• The abstract and/or introduction should clearly state the claims made, including the
+contributions made in the paper and important assumptions and limitations. A No or
+NA answer to this question will not be perceived well by the reviewers.
+• The claims made should match theoretical and experimental results, and reflect how
+much the results can be expected to generalize to other settings.
+• It is fine to include aspirational goals as motivation as long as it is clear that these goals
+are not attained by the paper.
+2.Limitations
+Question: Does the paper discuss the limitations of the work performed by the authors?
+Answer: [Yes]
+Justification: We discuss the limitations of our method in Appendix G.
+14
+
+
+--- PAGE 15 ---
+Guidelines:
+• The answer NA means that the paper has no limitation while the answer No means that
+the paper has limitations, but those are not discussed in the paper.
+• The authors are encouraged to create a separate "Limitations" section in their paper.
+• The paper should point out any strong assumptions and how robust the results are to
+violations of these assumptions (e.g., independence assumptions, noiseless settings,
+model well-specification, asymptotic approximations only holding locally). The authors
+should reflect on how these assumptions might be violated in practice and what the
+implications would be.
+• The authors should reflect on the scope of the claims made, e.g., if the approach was
+only tested on a few datasets or with a few runs. In general, empirical results often
+depend on implicit assumptions, which should be articulated.
+• The authors should reflect on the factors that influence the performance of the approach.
+For example, a facial recognition algorithm may perform poorly when image resolution
+is low or images are taken in low lighting. Or a speech-to-text system might not be
+used reliably to provide closed captions for online lectures because it fails to handle
+technical jargon.
+• The authors should discuss the computational efficiency of the proposed algorithms
+and how they scale with dataset size.
+• If applicable, the authors should discuss possible limitations of their approach to
+address problems of privacy and fairness.
+• While the authors might fear that complete honesty about limitations might be used by
+reviewers as grounds for rejection, a worse outcome might be that reviewers discover
+limitations that aren’t acknowledged in the paper. The authors should use their best
+judgment and recognize that individual actions in favor of transparency play an impor-
+tant role in developing norms that preserve the integrity of the community. Reviewers
+will be specifically instructed to not penalize honesty concerning limitations.
+3.Theory assumptions and proofs
+Question: For each theoretical result, does the paper provide the full set of assumptions and
+a complete (and correct) proof?
+Answer: [NA]
+Justification: The paper does not include therotical results.
+Guidelines:
+• The answer NA means that the paper does not include theoretical results.
+• All the theorems, formulas, and proofs in the paper should be numbered and cross-
+referenced.
+• All assumptions should be clearly stated or referenced in the statement of any theorems.
+• The proofs can either appear in the main paper or the supplemental material, but if
+they appear in the supplemental material, the authors are encouraged to provide a short
+proof sketch to provide intuition.
+• Inversely, any informal proof provided in the core of the paper should be complemented
+by formal proofs provided in appendix or supplemental material.
+• Theorems and Lemmas that the proof relies upon should be properly referenced.
+4.Experimental result reproducibility
+Question: Does the paper fully disclose all the information needed to reproduce the main ex-
+perimental results of the paper to the extent that it affects the main claims and/or conclusions
+of the paper (regardless of whether the code and data are provided or not)?
+Answer: [Yes]
+Justification: In the conclusion (section 5), we make our code available through an anony-
+mous repository (https://github.com/decisionintelligence/CrossAD). In Appendix C, we fully
+disclose all the parameters needed to reproduce the main experimental results, including the
+dmodel, the number of multi-head, the number of sub-series, and so on.
+Guidelines:
+15
+
+
+--- PAGE 16 ---
+• The answer NA means that the paper does not include experiments.
+• If the paper includes experiments, a No answer to this question will not be perceived
+well by the reviewers: Making the paper reproducible is important, regardless of
+whether the code and data are provided or not.
+• If the contribution is a dataset and/or model, the authors should describe the steps taken
+to make their results reproducible or verifiable.
+• Depending on the contribution, reproducibility can be accomplished in various ways.
+For example, if the contribution is a novel architecture, describing the architecture fully
+might suffice, or if the contribution is a specific model and empirical evaluation, it may
+be necessary to either make it possible for others to replicate the model with the same
+dataset, or provide access to the model. In general. releasing code and data is often
+one good way to accomplish this, but reproducibility can also be provided via detailed
+instructions for how to replicate the results, access to a hosted model (e.g., in the case
+of a large language model), releasing of a model checkpoint, or other means that are
+appropriate to the research performed.
+• While NeurIPS does not require releasing code, the conference does require all submis-
+sions to provide some reasonable avenue for reproducibility, which may depend on the
+nature of the contribution. For example
+(a) If the contribution is primarily a new algorithm, the paper should make it clear how
+to reproduce that algorithm.
+(b) If the contribution is primarily a new model architecture, the paper should describe
+the architecture clearly and fully.
+(c) If the contribution is a new model (e.g., a large language model), then there should
+either be a way to access this model for reproducing the results or a way to reproduce
+the model (e.g., with an open-source dataset or instructions for how to construct
+the dataset).
+(d) We recognize that reproducibility may be tricky in some cases, in which case
+authors are welcome to describe the particular way they provide for reproducibility.
+In the case of closed-source models, it may be that access to the model is limited in
+some way (e.g., to registered users), but it should be possible for other researchers
+to have some path to reproducing or verifying the results.
+5.Open access to data and code
+Question: Does the paper provide open access to the data and code, with sufficient instruc-
+tions to faithfully reproduce the main experimental results, as described in supplemental
+material?
+Answer: [Yes]
+Justification: In section 4.1, we disclose the datasets, baselines, and metrics.
+Guidelines:
+• The answer NA means that paper does not include experiments requiring code.
+• Please see the NeurIPS code and data submission guidelines ( https://nips.cc/
+public/guides/CodeSubmissionPolicy) for more details.
+• While we encourage the release of code and data, we understand that this might not be
+possible, so “No” is an acceptable answer. Papers cannot be rejected simply for not
+including code, unless this is central to the contribution (e.g., for a new open-source
+benchmark).
+• The instructions should contain the exact command and environment needed to run to
+reproduce the results. See the NeurIPS code and data submission guidelines (https:
+//nips.cc/public/guides/CodeSubmissionPolicy) for more details.
+• The authors should provide instructions on data access and preparation, including how
+to access the raw data, preprocessed data, intermediate data, and generated data, etc.
+• The authors should provide scripts to reproduce all experimental results for the new
+proposed method and baselines. If only a subset of experiments are reproducible, they
+should state which ones are omitted from the script and why.
+• At submission time, to preserve anonymity, the authors should release anonymized
+versions (if applicable).
+16
+
+
+--- PAGE 17 ---
+• Providing as much information as possible in supplemental material (appended to the
+paper) is recommended, but including URLs to data and code is permitted.
+6.Experimental setting/details
+Question: Does the paper specify all the training and test details (e.g., data splits, hyper-
+parameters, how they were chosen, type of optimizer, etc.) necessary to understand the
+results?
+Answer: [Yes]
+Justification: In Appendix C, we fully disclose all the information needed to re-
+produce the main experimental results, including the dmodel, the number of multi-
+head, the number of sub-series, and so on. It is also provided in our code in:
+https://github.com/decisionintelligence/CrossAD
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The experimental setting should be presented in the core of the paper to a level of detail
+that is necessary to appreciate the results and make sense of them.
+• The full details can be provided either with the code, in appendix, or as supplemental
+material.
+7.Experiment statistical significance
+Question: Does the paper report error bars suitably and correctly defined or other appropriate
+information about the statistical significance of the experiments?
+Answer: [Yes]
+Justification: In Appendix D, we report and explain the error bars.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The authors should answer "Yes" if the results are accompanied by error bars, confi-
+dence intervals, or statistical significance tests, at least for the experiments that support
+the main claims of the paper.
+• The factors of variability that the error bars are capturing should be clearly stated (for
+example, train/test split, initialization, random drawing of some parameter, or overall
+run with given experimental conditions).
+• The method for calculating the error bars should be explained (closed form formula,
+call to a library function, bootstrap, etc.)
+• The assumptions made should be given (e.g., Normally distributed errors).
+• It should be clear whether the error bar is the standard deviation or the standard error
+of the mean.
+• It is OK to report 1-sigma error bars, but one should state it. The authors should
+preferably report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis
+of Normality of errors is not verified.
+• For asymmetric distributions, the authors should be careful not to show in tables or
+figures symmetric error bars that would yield results that are out of range (e.g. negative
+error rates).
+• If error bars are reported in tables or plots, The authors should explain in the text how
+they were calculated and reference the corresponding figures or tables in the text.
+8.Experiments compute resources
+Question: For each experiment, does the paper provide sufficient information on the com-
+puter resources (type of compute workers, memory, time of execution) needed to reproduce
+the experiments?
+Answer: [Yes]
+Justification: In Appendix 4.3, we analyze the model efficiency, including training time,
+inference time, parameters and detection results. In Appendix.C, we provide the computer
+resources. We conduct all of our experiments using Pytorch with an NVIDIA Tesla-A800-
+80GB GPU and do not require more compute.
+17
+
+
+--- PAGE 18 ---
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The paper should indicate the type of compute workers CPU or GPU, internal cluster,
+or cloud provider, including relevant memory and storage.
+• The paper should provide the amount of compute required for each of the individual
+experimental runs as well as estimate the total compute.
+• The paper should disclose whether the full research project required more compute
+than the experiments reported in the paper (e.g., preliminary or failed experiments that
+didn’t make it into the paper).
+9.Code of ethics
+Question: Does the research conducted in the paper conform, in every respect, with the
+NeurIPS Code of Ethicshttps://neurips.cc/public/EthicsGuidelines?
+Answer: [Yes]
+Justification: The research conducted in the paper conform, in every respect, with the
+NeurIPS Code of Ethics.
+Guidelines:
+• The answer NA means that the authors have not reviewed the NeurIPS Code of Ethics.
+• If the authors answer No, they should explain the special circumstances that require a
+deviation from the Code of Ethics.
+• The authors should make sure to preserve anonymity (e.g., if there is a special consid-
+eration due to laws or regulations in their jurisdiction).
+10.Broader impacts
+Question: Does the paper discuss both potential positive societal impacts and negative
+societal impacts of the work performed?
+Answer: [Yes]
+Justification: We discuss both potential positive societal impacts and negative societal
+impacts of this work in Appendix. F.
+Guidelines:
+• The answer NA means that there is no societal impact of the work performed.
+• If the authors answer NA or No, they should explain why their work has no societal
+impact or why the paper does not address societal impact.
+• Examples of negative societal impacts include potential malicious or unintended uses
+(e.g., disinformation, generating fake profiles, surveillance), fairness considerations
+(e.g., deployment of technologies that could make decisions that unfairly impact specific
+groups), privacy considerations, and security considerations.
+• The conference expects that many papers will be foundational research and not tied
+to particular applications, let alone deployments. However, if there is a direct path to
+any negative applications, the authors should point it out. For example, it is legitimate
+to point out that an improvement in the quality of generative models could be used to
+generate deepfakes for disinformation. On the other hand, it is not needed to point out
+that a generic algorithm for optimizing neural networks could enable people to train
+models that generate Deepfakes faster.
+• The authors should consider possible harms that could arise when the technology is
+being used as intended and functioning correctly, harms that could arise when the
+technology is being used as intended but gives incorrect results, and harms following
+from (intentional or unintentional) misuse of the technology.
+• If there are negative societal impacts, the authors could also discuss possible mitigation
+strategies (e.g., gated release of models, providing defenses in addition to attacks,
+mechanisms for monitoring misuse, mechanisms to monitor how a system learns from
+feedback over time, improving the efficiency and accessibility of ML).
+11.Safeguards
+18
+
+
+--- PAGE 19 ---
+Question: Does the paper describe safeguards that have been put in place for responsible
+release of data or models that have a high risk for misuse (e.g., pretrained language models,
+image generators, or scraped datasets)?
+Answer: [NA]
+Justification: In this work, we propose CrossAD, a novel framework for time series Anomaly
+Detection that takes Cross-scale associations and Cross-window multi-scale modeling into
+account. It poses no such risks.
+Guidelines:
+• The answer NA means that the paper poses no such risks.
+• Released models that have a high risk for misuse or dual-use should be released with
+necessary safeguards to allow for controlled use of the model, for example by requiring
+that users adhere to usage guidelines or restrictions to access the model or implementing
+safety filters.
+• Datasets that have been scraped from the Internet could pose safety risks. The authors
+should describe how they avoided releasing unsafe images.
+• We recognize that providing effective safeguards is challenging, and many papers do
+not require this, but we encourage authors to take this into account and make a best
+faith effort.
+12.Licenses for existing assets
+Question: Are the creators or original owners of assets (e.g., code, data, models), used in
+the paper, properly credited and are the license and terms of use explicitly mentioned and
+properly respected?
+Answer: [Yes]
+Justification: We cite the original paper that produced the dataset.
+Guidelines:
+• The answer NA means that the paper does not use existing assets.
+• The authors should cite the original paper that produced the code package or dataset.
+• The authors should state which version of the asset is used and, if possible, include a
+URL.
+• The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+• For scraped data from a particular source (e.g., website), the copyright and terms of
+service of that source should be provided.
+• If assets are released, the license, copyright information, and terms of use in the
+package should be provided. For popular datasets, paperswithcode.com/datasets
+has curated licenses for some datasets. Their licensing guide can help determine the
+license of a dataset.
+• For existing datasets that are re-packaged, both the original license and the license of
+the derived asset (if it has changed) should be provided.
+• If this information is not available online, the authors are encouraged to reach out to
+the asset’s creators.
+13.New assets
+Question: Are new assets introduced in the paper well documented and is the documentation
+provided alongside the assets?
+Answer: [Yes]
+Justification: We provide our code in https://github.com/decisionintelligence/CrossAD. We
+communicate the details of the code via a file "readme.md".
+Guidelines:
+• The answer NA means that the paper does not release new assets.
+• Researchers should communicate the details of the dataset/code/model as part of their
+submissions via structured templates. This includes details about training, license,
+limitations, etc.
+19
+
+
+--- PAGE 20 ---
+• The paper should discuss whether and how consent was obtained from people whose
+asset is used.
+• At submission time, remember to anonymize your assets (if applicable). You can either
+create an anonymized URL or include an anonymized zip file.
+14.Crowdsourcing and research with human subjects
+Question: For crowdsourcing experiments and research with human subjects, does the paper
+include the full text of instructions given to participants and screenshots, if applicable, as
+well as details about compensation (if any)?
+Answer: [NA]
+Justification: This paper does not involve crowsourcing nor research with human subjects.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research with
+human subjects.
+• Including this information in the supplemental material is fine, but if the main contribu-
+tion of the paper involves human subjects, then as much detail as possible should be
+included in the main paper.
+• According to the NeurIPS Code of Ethics, workers involved in data collection, curation,
+or other labor should be paid at least the minimum wage in the country of the data
+collector.
+15. Institutional review board (IRB) approvals or equivalent for research with human
+subjects
+Question: Does the paper describe potential risks incurred by study participants, whether
+such risks were disclosed to the subjects, and whether Institutional Review Board (IRB)
+approvals (or an equivalent approval/review based on the requirements of your country or
+institution) were obtained?
+Answer: [NA]
+Justification: This paper does not involve crowdsourcing nor research with human subjects.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research with
+human subjects.
+• Depending on the country in which research is conducted, IRB approval (or equivalent)
+may be required for any human subjects research. If you obtained IRB approval, you
+should clearly state this in the paper.
+• We recognize that the procedures for this may vary significantly between institutions
+and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the
+guidelines for their institution.
+• For initial submissions, do not include any information that would break anonymity (if
+applicable), such as the institution conducting the review.
+16.Declaration of LLM usage
+Question: Does the paper describe the usage of LLMs if it is an important, original, or
+non-standard component of the core methods in this research? Note that if the LLM is used
+only for writing, editing, or formatting purposes and does not impact the core methodology,
+scientific rigorousness, or originality of the research, declaration is not required.
+Answer: [NA]
+Justification: THe core method development in this research does not involve LLMs as any
+important, original, or non-standard components.
+Guidelines:
+• The answer NA means that the core method development in this research does not
+involve LLMs as any important, original, or non-standard components.
+• Please refer to our LLM policy ( https://neurips.cc/Conferences/2025/LLM)
+for what should or should not be described.
+20
+
+
+--- PAGE 21 ---
+A Algorithm
+We present the procedures for updating the global multi-scale context in Algorithm 1.
+Algorithm 1Global Multi-scale Context Update
+Input:Sub-series representationR t for windowt
+Hyperparameters:Number of prototypesK, decay rateα= 0.95
+1:Initialize:{G i}K
+i=1 ∼ N(0, I)▷Random initialization G i ∈R S×d
+2:for eachnew windowtdo
+3:Compute distances:[d 1, . . . , dK]←[D(R t,G i)]K
+i=1 ▷We use the Euclidean distance
+4:Find index:j←arg min i∈[1,K] di ▷Nearest prototype selection
+5:Update prototype:G j ←αG j + (1−α)R t
+6:end for
+7:returnUpdated global prototypes{G i}K
+i=1
+B Datasets
+To validate the effectiveness of our model, we conducted extensive experiments on multiple publicly
+available datasets, including SMD (Server Machine Dataset) [43], MSL (Mars Science Laboratory
+Dataset) [45], SMAP (Soil Moisture Active Passive Dataset) [ 45], SWaT (Secure Water Treat-
+ment) [46], PSM (Pooled Server Metrics Dataset), GECCO and SW AN from NeurIPS-TS (NeurIPS
+2021 Time Series Benchmark) [48], and UCR [61]. These datasets are chosen for their diversity in
+terms of data characteristics and anomaly types, offering a comprehensive evaluation framework.
+More statistical details are in Table 5.
+Table 5: Statistics of the datasets. AR (anomaly ratio) represents the abnormal proportion of the
+whole dataset.
+Dataset Domain Dimension Window Training Validation Test (labeled) AR (%)
+MSL Spacecraft 1 96 46,653 11,664 73,729 10.5
+PSM Server Machine 25 192 105,984 26,497 87,841 27.8
+SMAP Spacecraft 1 192 108,146 27,037 427,617 12.8
+SMD Server Machine 38 192 566,724 141,681 708,420 4.2
+SWaT Water treatment 31 192 396,000 99,000 449,919 12.1
+GECCO Water treatment 9 128 55,408 13,852 69,261 1.25
+SW AN Space Weather 38 192 48,000 12,000 60,000 23.8
+UCR Natural 1 - 1,790,680 447,670 6,143,541 0.6
+C Implement details
+In our experiments, we set the dimension of hidden states as 128, the dimension of attention as 32, the
+number of attention heads as 4, the dropout as 0.1, the encoder layer as 2, the decoder layer as 2, the
+number of sub-series queries as 5, and the size of global multi-scale context as 32. We run a sliding
+window to process the series and conduct the anomaly detection using non-overlapping windows.
+The various window sizes for different datasets can be seen in Table 5. The average pooling kernel
+sizes for multi-scale generation are selected from {32, 16, 8, 4, 2}. We use the Adam optimizer with
+an initial learning rate of 10−4 and set the batch size to 128. To ensure a fair comparison, we do not
+use a drop last trick in the inference stage [62]. After obtaining the anomaly scores, we use the widely
+adopted SPOT [44] method to determine the threshold [31, 43]. We conduct all of our experiments
+using Pytorch with an NVIDIA Tesla-A800-80GB GPU.
+21
+
+
+--- PAGE 22 ---
+D Parameter sensitive
+The hyperparameter that significantly affects the anomaly detection performance are the patch size, the
+window size, and the hidden state dimension. The hyperparameters that may affect the performance
+of CrossAD are the multi-scale series numbers, the sub-series query numbers, and the size of global
+multi-scale contexts. To analyze their influence on anomaly detection, based on the main results
+in Table 1, we analyze the performance of the model under different parameters through extensive
+experiments.
+Figure 6 shows the model performance under different patch sizes, different window sizes, and
+different hidden state dimensions. It shows that CrossAD is insensitive to these hyperparameters.
+Patch size is a very important parameter for time series analysis. In a time series, a single point does
+not contain any information, so the performance declines significantly when the patch size is set to 1.
+0.55
+0.59
+0.63
+0.67
+128 192 256 320
+d_model
+0.45
+0.53
+0.61
+0.69
+1 2 4 6 8
+patch size
+0.55
+0.59
+0.63
+0.67
+96 128 160 192 224
+window size
+Figure 6: Results of the parameter sensitivity analysis for the patch size, the window size, and
+the hidden state dimension dmodel on the GECCO dataset. The dark line represents the mean of 5
+experiments, and the light area represents the range.
+Analysis of the number of scales.The cross-scale reconstruction helps uncover the association
+between different scales. In Table 6, we present the model’s performance under different scale
+numbers m and observe that increasing the number of scales generally leads to improved model
+performance. After having a certain number of scales, the performance improvement of the model
+tends to be stable.
+Table 6: Parameter sensitive analysis on scale numbers m. The V-R and V-P are the VUS-ROC and
+VUS-PR, that higher indicate better performance. The best ones are in Bold.
+Dataset MSL PSM SMAP GECCO SW AN
+Metrics V-R V-P V-R V-P V-R V-P V-R V-P V-R V-P
+m = 1 0.8052 0.3044 0.6677 0.4764 0.5608 0.1388 0.9893 0.6089 0.9408 0.8906
+m = 2 0.8088 0.3103 0.6723 0.4748 0.5695 0.1433 0.9842 0.6050 0.9490 0.9047
+m = 3 0.8111 0.3133 0.6947 0.5163 0.5779 0.1443 0.9946 0.6113 0.9501 0.9076
+m = 4 0.80910.3144 0.7147 0.5409 0.5739 0.1435 0.9948 0.6211 0.95060.9094
+m = 5 0.81020.3137 0.7302 0.5596 0.5748 0.1441 0.9942 0.6174 0.94990.9171
+Analysis of the number of sub-series queries.In Table 7, we present the performance of models
+with different numbers of sub-series queries in query library. The results show that as the number
+of queries increases, the model performance gradually improves. After reaching a certain threshold,
+however, further improvements become difficult, and there may even be a decline in performance.
+This indicates that increasing the number of queries can help uncover richer sub-series patterns within
+the data, thereby enhancing the effectiveness of anomaly detection. Meanwhile, it also suggests that
+the sub-series patterns covered by the data are limited; too many queries might introduce noise, which
+could degrade the model’s performance.
+Analysis of the number of prototypes in global multi-scale context.The global multi-scale
+context contains K prototypes, with each prototype corresponding to a specific sub-series pattern with
+multi-scale information. Table 8 demonstrates the model’s performance for the global multi-scale
+context having varying numbers of prototypes. The results in the table indicate that the best number
+22
+
+
+--- PAGE 23 ---
+Table 7: Parameter sensitive analysis on the number n of sub-series queries. The V-R and V-P are the
+VUS-ROC and VUS-PR, that higher indicate better performance. The best ones are in Bold.
+Dataset MSL PSM SMAP GECCO SW AN
+Metrics V-R V-P V-R V-P V-R V-P V-R V-P V-R V-P
+n = 1 0.7854 0.2748 0.7016 0.5128 0.5604 0.1331 0.9840 0.6022 0.9301 0.9177
+n = 2 0.7890 0.2735 0.7017 0.5155 0.5669 0.1411 0.9914 0.6031 0.9474 0.9171
+n = 3 0.7986 0.2933 0.7181 0.5443 0.5673 0.1426 0.9938 0.6136 0.9458 0.9170
+n = 5 0.8091 0.3144 0.7302 0.5596 0.57790.1443 0.9948 0.6211 0.9499 0.9171
+n = 7 0.8090 0.3141 0.7325 0.5614 0.57560.1446 0.9980 0.6218 0.9427 0.9165
+of prototype in global multi-scale context differs for each dataset. A number that is too small leads to
+suboptimal model performance, while a number that is too large will introduce unnecessary noise
+and cause side effects.
+Table 8: Parameter sensitive analysis on the size K of global multi-scale context. The V-R and V-P
+are the VUS-ROC and VUS-PR, that higher indicate better performance. The best ones are in Bold.
+Dataset MSL PSM SMAP GECCO SW AN
+Metrics V-R V-P V-R V-P V-R V-P V-R V-P V-R V-P
+K = 8 0.7889 0.2934 0.7027 0.5287 0.5729 0.1408 0.9894 0.6108 0.94050.9184
+K = 16 0.8066 0.3224 0.7188 0.5412 0.5779 0.1435 0.9980 0.6215 0.95020.9177
+K = 32 0.8091 0.3144 0.7302 0.5596 0.5779 0.1443 0.9948 0.6211 0.9499 0.9171
+K = 64 0.8093 0.3144 0.7266 0.5551 0.5797 0.1450 0.9941 0.6119 0.9400 0.9102
+E Additional experiments
+E.1 Affiliation metric results
+Table 9: Affiliation metric results in the five real-world datasets. We use the widely adopted SPOT [44]
+method to determine the threshold [31, 43]. All results are in %. The best ones are in bold and the
+second ones are underlined.
+Dataset SMD MSL SMAP SWaT PSM
+Metric Aff-P Aff-R Aff-F1Aff-P Aff-R Aff-F1Aff-P Aff-R Aff-F1Aff-P Aff-R Aff-F1Aff-P Aff-R Aff-F1
+OCSVM66.98 82.03 73.7550.26 99.86 66.8741.05 69.37 51.5856.80 98.72 72.1157.51 58.11 57.81
+PCA 64.92 86.06 74.0152.69 98.33 68.6150.62 98.48 66.8762.32 82.96 71.1877.44 63.68 69.89
+IForest 71.94 94.27 81.6153.87 94.58 68.6541.12 68.91 51.5153.03 99.95 69.3069.66 88.79 78.07
+LODA 66.09 84.37 74.1257.79 95.65 72.0551.51 100.00 68.0056.30 70.34 62.5462.22 87.38 72.69
+HBOS 60.34 64.11 62.1759.25 83.32 69.2541.54 66.17 51.0454.49 91.35 68.2678.45 29.82 43.21
+LOF 57.69 99.10 72.9249.89 72.18 59.0047.92 82.86 60.7253.20 96.73 68.6553.90 99.91 70.02
+AE 69.22 98.48 81.3055.75 96.66 70.7239.42 70.31 50.5254.92 98.20 70.4560.67 98.24 75.01
+DAGMM63.57 70.83 67.0054.07 92.11 68.1450.75 96.38 66.4959.42 92.36 72.3268.22 70.50 69.34
+LSTM 60.12 84.77 70.3558.82 14.68 23.4955.25 27.70 36.9049.99 82.11 62.1557.06 95.92 71.55
+CAE 73.05 83.61 77.9754.99 93.93 69.3762.32 64.72 63.5062.10 82.90 71.0173.17 73.66 73.42
+Omni 79.09 75.77 77.4051.23 99.40 67.6152.74 98.51 68.7062.76 82.82 71.4169.20 80.79 74.55
+A.T. 54.08 97.07 69.4651.04 95.36 66.4956.91 96.69 71.6553.63 98.27 69.3954.26 82.18 65.37
+DC 50.93 95.57 66.4555.94 95.53 70.5653.12 98.37 68.9953.25 98.12 69.0354.72 86.36 66.99
+GPT4TS73.33 95.97 83.1464.86 95.43 77.2363.52 90.56 74.6756.84 91.46 70.1173.61 91.13 81.44
+ModernTCN74.07 94.79 83.1665.94 93.00 77.1769.50 65.45 67.4159.14 89.22 71.1373.47 86.83 79.59
+MtsCID 67.96 78.10 72.6856.45 94.41 70.6555.50 98.65 71.0353.13 98.24 68.9652.79 82.13 64.27
+TimeMixer74.94 95.75 84.0874.24 75.41 74.8264.57 77.02 70.2560.56 89.72 72.3160.31 99.09 74.98
+TimesNet72.73 94.16 82.0767.47 90.40 77.2765.74 89.39 75.7773.82 75.10 74.4666.41 99.66 79.70
+CrossAD75.70 97.7185.3167.65 90.4477.4066.20 90.3576.41 65.33 90.9976.0577.43 96.7786.03
+To make the result more persuasive, we present results using the affiliation F1 (Aff-F1) metric [58] in
+Table 9 across all baselines. This metric takes into account the average directed distance between
+predicted anomalies and ground truth anomaly events to calculate affiliation precision (Aff-P) and
+recall (Aff-R). Since the precision and recall are significantly influenced by thresholds, focusing
+solely on one of them fails to provide a comprehensive evaluation of the model, and thus, we pay
+more attention to the F1 score, which is the harmonic mean of precision and recall and has gained
+23
+
+
+--- PAGE 24 ---
+Random query Learnable sub-series query
+Query ID1 Query ID2 Query ID3 Query ID4 Query ID5
+Figure 7: The t-SNE visualization of sub-series representation of the PSM dataset using (left) random
+queries and (right) learnable sub-series queries respectively.
+widespread adoption recently [ 30–32]. It is evident that another multi-scale method, TimesNet,
+achieves great detection performance. However, CrossAD benefits from cross-scale reconstruction
+and the construction of global multi-scale context, outperforms TimesNet across all datasets.
+E.2 Visualization of sub-series representations
+We perform t-SNE visualization on sub-series representations. Specifically, in Figure 7 (right),
+sub-series representations extracted by learnable sub-series queries show a distinct clustering trend,
+indicating that this method can effectively capture the internal structure of the sub-series and generate
+discriminatory feature representations. For comparison, we perform the same random initialization
+for the queries in the sub-series library. The corresponding visualization result is shown in Figure 7
+(left), presenting a relatively mixed distribution state, and the boundaries between various samples
+became blurred. This discovery provides us with new research ideas and a practical basis for applying
+this model in more complex time series applications in the future, that is, to further enhance the
+model’s ability to capture key features and generalization performance by optimizing the query
+mechanism.
+E.3 TSB benchmark
+TSB-AD benchmark [59] comprises 40 diverse, publicly available datasets. We provide a comparison
+with the state-of-the-art methods from TSB-AD. In Table 10, we present a comparison of the accuracy
+between CrossAD and other detection algorithms on TSB-AD-U and TSB-AD-M. Additionally, in
+Figure 8, we provide the critical diagram and the score distribution for VUS-PR. From the results, it
+can be found that CrossAD demonstrates excellent detection performance across all metrics, whether
+in TSB-AD-U or TSB-AD-M. More details about the baselines and metrics can be seen in TSB-AD
+benchmark.
+E.4 UCR benchmark
+UCR Dataset, compiled by [ 61], consists of 250 sub-datasets. Each sub-dataset contains one-
+dimensional data with a single anomaly segment. We evaluate CrossAD on the UCR Anomaly
+Archive, where the task is to find the position of an anomaly within the test set. To achieve this,
+we compute the anomaly scores for each time step in the test set and subsequently rank them in
+descending order. Following the approach of Timer [63] and DADA [31], if the time step with the
+α quantile hits the labeled anomaly interval in the test set, the anomaly detection is accomplished.
+Figure 9 presents the results of our evaluation. The left figure displays the number of datasets in
+which the model successfully detects anomalies at quantile levels of 3% and 10%; a higher count
+indicates a stronger detection capability of the model. The right figure shows the quantile distribution
+and the average quantile across all UCR datasets. CrossAD has a lower average quantile compared to
+Timer and DADA, which indicates better performance of anomaly detection. In addition, as shown
+24
+
+
+--- PAGE 25 ---
+in Figure 10 to Figure 14, we also visualize the detection results of CrossAD to further illustrate its
+powerful anomaly detection capability.
+F Broader impacts
+Time series anomaly detection plays a critical role in real-world applications. Early detection
+of anomalies helps prevent potential risks and reduce economic losses. However, since existing
+anomaly detection methods cannot achieve 100% precision and recall, false positives may lead to
+unnecessary costs in terms of both human effort and resources, while false negatives could result in
+hidden dangers. Improving the performance of time series anomaly detection models is therefore an
+important direction for future research, which is a goal that current approaches are actively striving
+toward.
+G Limitations
+In this work, we propose CrossAD, a novel framework for time series Anomaly Detection that takes
+Cross-scale associations and Cross-window modeling into account. We propose the cross-scale
+reconstruction to model cross-scale associations to capture more complex anomaly patterns and build
+a global multi-scale context to overcome the limitations of window size. Our experiments show
+that the optimal number of sub-series queries and prototypes in the global multi-scale context varies
+across datasets. Currently, we use a unified set of parameters across all datasets. If these parameters
+could be automatically adjusted based on the characteristics of each dataset, it would further improve
+the detection performance. We will address this as part of our future work.
+Table 10: Comparison of results on TSB-AD-U and TSB-AD-M under different metrics. The best
+ones are in bold and the second ones are underlined.
+Method AUC-PR AUC-ROC VUS-PR VUS-ROC Standard-F1 PA-F1 Event-based-F1 R-based-F1 Affiliation-F1TSB-AD-U
+CrossAD0.44 0.78 0.45 0.84 0.47 0.81 0.68 0.41 0.89Sub-PCA 0.37 0.71 0.42 0.76 0.42 0.56 0.49 0.41 0.85SubShapeAD 0.35 0.74 0.40 0.76 0.39 0.58 0.46 0.40 0.83POLY 0.31 0.73 0.39 0.76 0.37 0.53 0.45 0.35 0.85Series2Graph (FT) 0.33 0.79 0.39 0.80 0.38 0.65 0.50 0.35 0.85MOMENTAD (ZS) 0.30 0.68 0.38 0.75 0.35 0.61 0.49 0.36 0.86KMeansAD 0.32 0.74 0.37 0.76 0.37 0.56 0.44 0.38 0.82USAD 0.32 0.66 0.36 0.71 0.37 0.50 0.43 0.40 0.84Sub-KNN 0.27 0.76 0.35 0.79 0.34 0.61 0.43 0.32 0.84MatrixProfile 0.26 0.73 0.35 0.76 0.33 0.63 0.44 0.32 0.84SAND 0.29 0.73 0.34 0.76 0.35 0.56 0.42 0.36 0.81CNN 0.33 0.71 0.34 0.79 0.38 0.78 0.66 0.35 0.88LSTMAD 0.31 0.68 0.33 0.76 0.37 0.71 0.59 0.34 0.86SR 0.32 0.74 0.32 0.81 0.38 0.87 0.67 0.35 0.89TimesFM 0.28 0.67 0.30 0.74 0.34 0.84 0.63 0.34 0.89IForest 0.29 0.71 0.30 0.78 0.35 0.73 0.56 0.30 0.84OmniAnomaly 0.27 0.65 0.29 0.72 0.31 0.59 0.46 0.29 0.83Lag-Llama 0.25 0.65 0.27 0.72 0.30 0.77 0.59 0.31 0.88Chronos 0.26 0.66 0.27 0.73 0.32 0.83 0.61 0.33 0.88TimesNet 0.18 0.61 0.26 0.72 0.24 0.67 0.47 0.21 0.86AutoEncoder 0.19 0.63 0.26 0.69 0.25 0.54 0.36 0.28 0.82TranAD 0.20 0.57 0.26 0.68 0.25 0.58 0.43 0.25 0.83FITS 0.17 0.61 0.26 0.73 0.23 0.65 0.42 0.20 0.86Sub-LOF 0.16 0.68 0.25 0.73 0.24 0.57 0.35 0.25 0.82OFA 0.16 0.59 0.24 0.71 0.22 0.67 0.45 0.20 0.86Sub-MCD 0.15 0.67 0.24 0.72 0.23 0.54 0.32 0.24 0.81Sub-HBOS 0.18 0.61 0.23 0.67 0.23 0.60 0.35 0.27 0.79Sub-OCSVM 0.16 0.65 0.23 0.73 0.22 0.55 0.32 0.23 0.79Sub-IForest 0.16 0.63 0.22 0.72 0.22 0.63 0.34 0.23 0.80Donut 0.14 0.56 0.20 0.68 0.20 0.57 0.38 0.20 0.82LOF 0.14 0.58 0.17 0.68 0.21 0.62 0.41 0.22 0.79AnomalyTransformer 0.08 0.50 0.12 0.56 0.12 0.53 0.34 0.14 0.77TSB-AD-M
+CrossAD0.34 0.74 0.33 0.77 0.38 0.820.64 0.37 0.86CNN 0.32 0.73 0.31 0.76 0.37 0.780.650.37 0.87OmniAnomaly 0.27 0.65 0.31 0.69 0.32 0.55 0.41 0.37 0.81PCA 0.31 0.70 0.31 0.74 0.37 0.79 0.59 0.29 0.85LSTMAD 0.31 0.70 0.31 0.74 0.36 0.79 0.640.38 0.87USAD 0.26 0.64 0.30 0.68 0.31 0.53 0.40 0.37 0.80AutoEncoder 0.30 0.67 0.30 0.69 0.34 0.60 0.44 0.28 0.80KMeansAD 0.25 0.69 0.29 0.73 0.31 0.68 0.49 0.33 0.82CBLOF 0.28 0.67 0.27 0.70 0.32 0.65 0.45 0.31 0.81MCD 0.27 0.65 0.27 0.69 0.33 0.46 0.33 0.20 0.76OCSVM 0.23 0.61 0.26 0.67 0.28 0.48 0.41 0.30 0.80Donut 0.20 0.64 0.26 0.71 0.28 0.52 0.36 0.21 0.81RobustPCA 0.24 0.58 0.24 0.61 0.29 0.60 0.42 0.33 0.81FITS 0.15 0.58 0.21 0.66 0.22 0.72 0.32 0.16 0.81OFA 0.15 0.55 0.21 0.63 0.21 0.72 0.41 0.17 0.83EIF 0.19 0.67 0.21 0.71 0.26 0.74 0.44 0.26 0.81COPOD 0.20 0.65 0.20 0.69 0.27 0.72 0.41 0.24 0.80IForest 0.19 0.66 0.20 0.69 0.26 0.68 0.41 0.24 0.80HBOS 0.16 0.63 0.19 0.67 0.24 0.67 0.40 0.24 0.80TimesNet 0.13 0.56 0.19 0.64 0.20 0.68 0.32 0.17 0.82KNN 0.14 0.51 0.18 0.59 0.19 0.69 0.45 0.21 0.79TranAD 0.14 0.59 0.18 0.65 0.21 0.68 0.40 0.21 0.79LOF 0.10 0.53 0.14 0.60 0.15 0.57 0.32 0.14 0.76AnomalyTransformer 0.07 0.52 0.12 0.57 0.12 0.53 0.33 0.14 0.74
+25
+
+
+--- PAGE 26 ---
+(a) TSB-AD-U (b) TSB-AD-M
+Figure 8: The critical diagram and the score distribution for VUS-PR on TSB-AD-U and TSB-AD-M.
+For the score distribution plot, the dashed line represents the mean, and the solid line represents the
+median.
+186
+220
+166
+204
+110
+172
+50
+100
+150
+200
+250
+3% 10%
+Datasets Count (Accomplished)
+α Quantile
+CrossAD DADA Timer
+0%
+20%
+40%
+60%
+80%
+100%
+0 50 100 150 200 250
+α Quantile Distribution
+Datasets Count
+ Timer Avg: 12.5%
+ DADA Avg: 7.60%
+ CrossAD Avg: 4.40%
+Figure 9: Anomaly detection results for UCR benchmark. The left figure displays the number of
+datasets in which the model successfully detects anomalies at quantile levels of 3% and 10%, and a
+higher count indicates a stronger detection capability. The right figure shows the quantile distribution
+and the average quantile across all UCR datasets, and a lower average quantile indicates a stronger
+detection capability.
+26
+
+
+--- PAGE 27 ---
+0 2500 5000 7500 10000 12500 15000 17500 20000
+4
+2
+0
+2
+4
+6
+Series value
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Anomaly score
+series
+anomlay score
+anomaly interval
+Figure 10: Visualization of 011_UCR_Anomaly_DISTORTEDECG1_10000_11800_12100.txt.
+0 500 1000 1500 2000 2500 3000 3500
+6
+4
+2
+0
+2
+Series value
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Anomaly score
+series
+anomlay score
+anomaly interval
+Figure 11: Visualization of 054_UCR_Anomaly_DISTORTEDWalkingAceleration5_2700_5920_5979.txt.
+0 5000 10000 15000 20000 25000 30000
+15
+10
+5
+0
+5
+Series value
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Anomaly score
+series
+anomlay score
+anomaly interval
+Figure 12: Visualization of 071_UCR_Anomaly_DISTORTEDltstdbs30791AS_23000_52600_52800.txt.
+0 2500 5000 7500 10000 12500 15000 17500 20000
+4
+2
+0
+2
+4
+6
+Series value
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Anomaly score
+series
+anomlay score
+anomaly interval
+Figure 13: Visualization of 119_UCR_Anomaly_ECG1_10000_11800_12100.txt.
+0 5000 10000 15000 20000 25000
+8
+6
+4
+2
+0
+2
+4
+Series value
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Anomaly score
+series
+anomlay score
+anomaly interval
+Figure 14: Visualization of 145_UCR_Anomaly_Lab2Cmac011215EPG1_5000_17210_17260.txt.
+27

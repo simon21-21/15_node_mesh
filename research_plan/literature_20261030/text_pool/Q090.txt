@@ -1,0 +1,1493 @@
+
+--- PAGE 1 ---
+GreenScatter: Through-Canopy Soil Moisture Sensing with
+UAV-Mounted Radar
+Luke Jacobs
+University of Illinois
+Urbana-Champaign
+Illinois, USA
+lukedj2@illinois.edu
+Ishfaq Aziz
+University of Illinois
+Urbana-Champaign
+Illinois, USA
+ishfaqa2@illinois.edu
+Benhao Lu
+University of Illinois
+Urbana-Champaign
+Illinois, USA
+benhaol2@illinois.edu
+Alireza Tabatabaeenejad
+The Aerospace Corporation
+El Segundo, California, USA
+alirezat@aero.org
+Mohamad Alipour
+University of Illinois
+Urbana-Champaign
+Illinois, USA
+alipour@illinois.edu
+Elahe Soltanaghai
+University of Illinois
+Urbana-Champaign
+Illinois, USA
+elahe@illinois.edu
+Abstract
+Soil moisture is a critical variable for managing irrigation, improv-
+ing crop yield, and understanding field-scale hydrology. Radars
+mounted on unmanned aerial vehicles (UAVs) offer a promising
+means to monitor soil moisture over large fields with flexible, high-
+resolution coverage. However, during the growing season, canopy
+scattering and soil reflections become strongly coupled in the radar
+measurement. These coupled effects vary with crop structure or
+flight altitude, complicating the retrieval of soil moisture. To over-
+come this challenge, we present GreenScatter, a physics-based soil
+moisture retrieval framework for nadir-looking wideband UAV
+radars. GreenScatter introduces a microwave radiative transfer
+model that explicitly captures the dominant electromagnetic inter-
+actions between vegetation and soil, enabling accurate modeling of
+coherent ground backscatter through canopy. In parallel, it devel-
+ops a radar cross-section (RCS) estimation method that transforms
+time-domain radar signals into calibrated wideband RCS spectra,
+isolating soil reflections while compensating for hardware and
+waveform effects. Together, these components enable robust soil
+moisture estimation through vegetation across varying canopy con-
+ditions and UAV configurations. Field experiments across multiple
+corn and soybean sites demonstrate consistent retrieval with an
+average volumetric water content (VWC) error of 4.49%.
+Keywords
+Radar, Soil Moisture, Canopy, Radiative Transfer, LiDAR, Dielectric
+Permittivity, UAV
+ACM Reference Format:
+Luke Jacobs, Ishfaq Aziz, Benhao Lu, Alireza Tabatabaeenejad, Mohamad
+Alipour, and Elahe Soltanaghai. 2026. GreenScatter: Through-Canopy Soil
+Moisture Sensing with UAV-Mounted Radar. In.ACM, New York, NY, USA,
+14 pages. https://doi.org/10.1145/nnnnnnn.nnnnnnn
+1 Introduction
+Many agricultural decisions throughout the growing season rely on
+soil moisture monitoring, from scheduling irrigation to determining
+the best times for fertilizer and pesticide application. Yet, obtaining
+Conference’17, Washington, DC, USA
+2026. ACM ISBN 978-x-xxxx-xxxx-x/YYYY/MM
+https://doi.org/10.1145/nnnnnnn.nnnnnnn
+Figure 1: GreenScatter offers robust soil moisture sensing
+through canopy using UA V-mounted radar
+soil moisture data across large fields remains challenging. Man-
+ual in situ sampling is labor-intensive, and dense sensor networks
+are costly, limiting widespread adoption of data-driven farming.
+Drone-based remote sensing technologies using optical or radio fre-
+quency (RF) sensors offer farmers high-resolution mapping of fields
+and crop canopies, but estimating soil moisture beneath vegetation
+remains difficult, especially as crop structure evolves throughout
+the growing season. The challenge is that optical sensors capture
+only the uppermost surface information and cannot sense soil mois-
+ture through the canopy. RF systems such as synthetic aperture
+radar (SAR) and ground-penetrating radar (GPR) can penetrate veg-
+etation, but canopy-induced scattering and attenuation distort the
+soil reflection, complicating the separation of vegetation and soil
+contributions. Moreover, UAV altitude fluctuations and platform
+vibrations introduce additional variability in signal attenuation,
+further degrading the reliability of soil reflection measurements.
+Previous microwave remote sensing studies have attempted to
+address these challenges using calibrated polarimetric SAR systems
+in side-looking configurations [ 25]. In such systems, vegetation
+volume scattering mainly appears in the cross-polarized channels,
+while soil backscatter is primarily observed in the co-polarized chan-
+nels, allowing partial separation of canopy and soil contributions.
+However, at side-looking incidence angles, specular reflections from
+the soil surface are directed away from the radar, causing canopy
+scattering to dominate the received signal and reducing the sensi-
+tivity to soil moisture. More recent research has explored the use of
+ground-penetrating radar in nadir-looking configurations, which
+arXiv:2604.09363v1  [eess.SP]  10 Apr 2026
+
+
+--- PAGE 2 ---
+Conference’17, July 2017, Washington, DC, USA Jacobs et al.
+provide stronger soil reflections at the cost of losing the polari-
+metric data. These methods typically estimate soil moisture using
+surface reflection characteristics such as amplitude [32], time-of-
+flight [2, 20], or relative phase across antennas [22]. However, all of
+these parameters are simultaneously influenced by drone altitude,
+platform motion, canopy scattering, and soil properties, which com-
+plicates their direct use in UAV-based sensing. Consequently, most
+existing approaches are either tested in fixed experimental setups
+[22] or rely on manual canopy characterization [32], limiting their
+practicality for large-scale field deployment.
+To overcome these limitations, we introduce GreenScatter, a
+new soil moisture retrieval framework that fuses data from a nadir-
+looking wideband radar and LiDAR to jointly characterize soil and
+vegetation properties. GreenScatter’s key insight lies in the radar’s
+geometry: when viewed from nadir, the radar captures strong spec-
+ular reflections from the ground instead of losing them off to the
+side. This dramatically boosts the signal-to-clutter ratio and allows
+soil reflections to emerge more clearly even through the canopy.
+Building on this geometry, we develop a radiative transfer–based
+retrieval algorithm that models how wideband, nadir-looking radar
+signals are scattered, absorbed, and transmitted through vegeta-
+tion before reflecting from the soil surface. The model jointly ac-
+counts for canopy–soil interactions and variations in drone altitude,
+ensuring a physically consistent representation of the observed
+radar signal. To support the radiative transfer model, we compute
+a hardware-independent ground radar cross section (RCS) that re-
+flects soil permittivity. Higher moisture content produces stronger
+reflections due to increased dielectric contrast at the air–soil inter-
+face. LiDAR data is then used to derive canopy structural parameters
+such as height and density, providing the contextual information
+needed to model and invert canopy attenuation effects. As such,
+GreenScatter consists of three main modules:
+Radiative Transfer Model for Downward-Facing Radar:We
+adapt a microwave radiative transfer model proposed by [ 7] to
+nadir-looking, wideband radars. Unlike side-looking radar config-
+urations where vegetation volume scattering and surface–trunk
+interactions dominate, the nadir-looking configuration introduces
+a strong coherent component associated with the specular ground
+reflection. We extend an existing soil scattering model [37] to ex-
+plicitly incorporate this coherent term, enabling accurate modeling
+of the surface backscatter at nadir incidence. Furthermore, the low
+altitude and wide beamwidth of UAV-mounted radar systems illu-
+minate the ground over a broad range of incidence angles, each
+exhibiting varying soil backscatter strengths and canopy attenu-
+ation. GreenScatter addresses this complexity by computing an
+effective radar footprint that integrates both coherent and incoher-
+ent backscatter contributions. The resulting model establishes the
+relationship between soil moisture, canopy permittivity, and the
+resulting RCS. We then use this model together with measured RCS
+values to invert for soil moisture.
+Radar Frequency Response & Ground RCS Estimation:A ma-
+jor challenge in linking raw radar data to the radiative transfer
+model lies in the mismatch between what radars measure and what
+the model represents. Commercial wideband radars record time-
+domain reflections that include the transmitted pulse waveform and
+overlapping returns from multiple scatterers such as vegetation,
+ground, and nearby objects. In contrast, radiative transfer mod-
+els operate in the frequency domain, using Maxwell’s equations
+to describe how vegetation, soil, and other targets contribute to
+the ground radar cross section (RCS) at each frequency. Bridging
+these representations is challenging, because of radar’s frequency-
+varying transmit power and mixed time-domain responses. To over-
+come this, GreenScatter introduces a signal processing pipeline that
+first isolates the ground reflection in the time domain using the
+radar’s high range resolution, then suppresses clutter, and trans-
+forms the gated segment into the frequency domain. A reference
+target with known RCS is then used to remove antenna pattern
+effects, waveform shaping, and other hardware-related biases. The
+resulting calibrated RCS spectrum represents the coherent ground
+backscatter attenuated by the canopy and serves as the observation
+for inversion.
+LiDAR-Based Canopy Structure Extraction:GreenScatter uti-
+lizes LiDAR data to extract key canopy structural parameters re-
+quired by the radiative transfer model. Although LiDAR can, in
+principle, capture detailed canopy geometry, agricultural canopies
+often produce sparse and incomplete point clouds due to occlu-
+sion and limited sampling density, making it difficult to recover
+fine-scale structural details needed for accurate canopy attenuation
+modeling. GreenScatter overcomes this limitation by exploiting
+the inherent row-based organization of crop fields and incorpo-
+rating prior knowledge of crop morphology (e.g., thick central
+stems in corn versus denser, shorter structures in soybeans) to ro-
+bustly estimate plant count and height. For leaf-related parameters,
+GreenScatter introduces a voxel-based estimation of the leaf area
+index (LAI) and integrates it with crop-specific allometric relation-
+ships to derive leaf density, enabling a physically-grounded yet
+computationally-efficient canopy representation.
+We evaluate the proposed approach using a commercial UAV-
+mounted ground-penetrating radar (GPR) system operating in the
+200–900 MHz frequency range [34] across six different agricultural
+fields cultivated with corn and soybean at varying densities and
+growth stages. Our results show that the method achieves an av-
+erage error of 4.49% in estimating soil volumetric water content,
+which is sufficient for practical farming decision-making. We fur-
+ther validate the robustness of the system through a 9-day longitudi-
+nal experiment that included two rainfall events causing substantial
+variations in soil permittivity, as well as tests conducted at multiple
+drone flight altitudes. As such, our contributions are as follows:
+• We develop a physics-driven radiative transfer model for
+nadir-looking wideband radar configuration. This model
+serves as the forward model of an inversion-based retrieval
+algorithm that decouples canopy, soil, and drone location
+contributions in radar measurements, enabling accurate UAV-
+based soil moisture estimation through vegetation.
+• We develop a signal transformation framework that con-
+verts time-domain radar measurements into a wideband
+frequency-domain radar cross-section (RCS) spectrum, bridg-
+ing the gap between radar observations and radiative transfer
+modeling while accounting for the effective radar footprint.
+• We introduce a canopy structure parameterization algorithm
+that estimates key crop structural attributes such as height
+
+
+--- PAGE 3 ---
+GreenScatter: Through-Canopy Soil Moisture Sensing with UAV-Mounted Radar Conference’17, July 2017, Washington, DC, USA
+and density from sparse LiDAR point clouds, providing es-
+sential inputs for modeling canopy-induced attenuation.
+• We conducted extensive in-situ experimentation using a com-
+mercial UAV-mounted radar across 6 agricultural fields with
+varying canopy coverage of soy and corn crops. The results
+indicate an average error of 4.49% in estimating soil volume
+water content estimation through canopy with robustness
+to drone mobility, height, and multipath factors.
+2 Background and Related Work
+Prior work in soil moisture estimation can be grouped into two
+categories, polarimetric approaches and GPR-centric approaches,
+neither of which provide a practical solution to canopy-soil cou-
+pling. A comparison of GreenScatter to prior work is provided in
+Table 1.
+2.1 Polarimetric-centric Soil Sensing
+SAR mapping of surface soil moisture under natural vegetation
+covers has been a key challenge in remote sensing due to strong
+vegetation effects masking the soil moisture signal by scattering
+from branches and attenuation by leaves and branches [21]. Prior
+works have used parametric models for forward scattering [ 29],
+inversion of a physical forward model [19], regression models [6] or
+polarimetric decomposition [17] on L-, P-, and C-band airborne SAR
+data. However, most of these algorithms are tested in non-forest
+and non-agricultural lands with thinly vegetated surfaces.
+Polarimetric soil moisture retrieval is the dominant line of work
+in satellite remote sensing [14, 23, 33, 36, 39, 46]. These methods use
+side-looking, narrow-band backscatter measurements (typically in
+L– or P–band) and rely on polarization diversity to separate canopy
+and soil contributions. Prior studies either apply matrix decom-
+position [14] or explicitly parameterize volume and dihedral scat-
+tering terms (e.g., trunk–ground and branch–ground interactions)
+[23, 36, 39]. In practice, however, canopy and soil scattering remain
+tightly coupled even in polarimetric observations, so both lines of
+work suffer from a large parameter space being inferred from very
+limited observables, resulting in an ill-posed inversion where multi-
+ple parameter sets can explain the same measurement. More recent
+work [46] incorporates hyperspectral data from a second satellite
+to constrain canopy structure, but multi-satellite fusion increases
+revisit time and is therefore not suitable for farming applications.
+2.2 GPR-centric Soil Sensing
+GPR based approaches [2, 10, 20, 22, 24, 32, 40, 45] use time domain
+radar measurements to exploit range resolution. This makes it
+easier to separate canopy returns from the ground reflection, at
+the cost of losing polarimetric data. The two most common signal
+features extracted from these time-domain measurements are time-
+difference-of-arrival (TDoA) values and reflection amplitudes.
+TDoA based methods [2, 10, 20, 22] estimate soil moisture from
+the delay between surface and subsurface reflections. A central
+challenge in this approach is isolating the contributions of individ-
+ual soil layers. One line of work attempts to address this by placing
+reflectors at known depths [2, 10, 20]. However, covering a large
+field would require many reflectors which is infeasible for routine
+farming scale use. Another line of work avoids buried reflectors by
+using large antenna arrays and very wide bandwidth to resolve sub-
+surface time delays from natural in situ reflections [22]. However,
+it requires physically large arrays placed near the surface which is
+incompatible with small UAV platforms or through-canopy sensing.
+Reflection amplitude methods provide a third strategy [8, 24, 32].
+In these methods the magnitude of the ground peak in the time
+trace is used as a proxy for the reflection coefficient which depends
+on soil moisture. The difficulty is that this same amplitude is also
+attenuated by the canopy before reaching the soil and again on
+the way back, so the peak does not uniquely reflect soil conditions.
+Prior work has tried to compensate for this using manual canopy at-
+tenuation calibration [32], but it does not work during the growing
+season.
+2.3 LiDAR-Based Canopy Characterization
+LiDAR has been used to estimate crop structure in a wide range
+of studies. Earlier work focused on fairly controlled environments
+where static laser scanners or structure-from-motion systems cap-
+tured clean point clouds, making it possible to measure basic plant
+attributes such as height, width and approximate plant volume [31].
+More recent efforts explore UAV and mobile LiDAR for full-field
+mapping of canopy shape (for example plant height, canopy area
+and spacing) [9, 16]. However, these results are mostly shown on
+early growth stages, where plants are small, inter-row occlusion
+is limited, and points are easier to interpret. A smaller set of stud-
+ies also estimate leaf-related parameters such as leaf area index
+using voxel-based or gap-fraction models originally developed for
+forestry [3, 18, 30, 43, 44]. But none of these methods have demon-
+strated reliability for dense, mature crops where canopy closure
+causes heavy occlusion and depth ambiguity. Our goal is to develop
+a canopy parameter extraction pipeline that remains robust under
+these real-field, mature-canopy conditions.
+3 GreenScatter System Overview
+GreenScatter retrieves soil moisture by jointly estimating canopy
+and soil permittivity from UAV radar and LiDAR data. The central
+idea is to leverage nadir looking wideband radar where the specular
+ground reflection remains strong and temporally separable from
+canopy scattering. This makes the ground radar cross section a
+cleaner observable than in side looking polarimetric systems and
+reduces the number of unknowns for which the inversion must
+solve. GreenScatter builds on this by introducing a forward model
+tailored to nadir wideband radars that links soil radar cross section
+to soil permittivity while incorporating canopy attenuation driven
+by canopy structure.
+GreenScatter’s workflow is as follows. For each radar acquisition,
+GreenScatter isolates the ground return in the time domain, con-
+verts it into the frequency domain and standardizes it into an RCS
+spectrum compatible with the forward model. In parallel, LiDAR
+scans extract canopy structural descriptors such as canopy height
+and vegetation density, which parameterize the attenuation term
+in the model. An iterative inversion then matches the measured
+RCS spectrum with the simulated spectrum across frequency, yield-
+ing a joint estimate of canopy and soil permittivity, and thereby
+soil moisture. The following sections expand on the details of the
+
+
+--- PAGE 4 ---
+Conference’17, July 2017, Washington, DC, USA Jacobs et al.
+Sensing Modality Reader Distance Probe-Free Canopy Invariance UA V-Tested
+GPSoil [11] GPS Receiver Tag N/A × ✓ N/A
+CoMEt [22] SFCW Radar <1m ✓ × ×
+Pramudita et al. [32] SFCW Radar <1m ✓ ×(manual calibration) ✓
+SoilId [10] IR-UWB Radar <2m ×(buried metal) × ✓
+Josephson et al. [20] UWB Radar + Tag <10m ✓ × ×
+Wu et al. [45] Narrowband GPR <5m ✓ × ✓
+Vahidi et al. [40] Wideband GPR <25m ✓ ×(limited to training set) ✓
+SoilCares [42] LoRa TX + RX <80m × × ×
+GreenScatter Wideband GPR < 10 m ✓ ✓ ✓
+Table 1: Prior work comparison across design dimensions.
+(a)
+ (b)
+Figure 2: Side-looking (a) backscatter components vs. nadir-
+looking (b) backscatter components.
+GreenScatter radiative transfer model, the radar signal processing
+pipeline, and the LiDAR based canopy characterization.
+3.1 Radiative Transfer Model for
+Downward-Facing Radar
+GreenScatter builds on a physically-grounded forward model of RF
+interactions in agricultural fields, and performs inversion against
+this model to retrieve soil moisture. Prior physical modeling ap-
+proaches often rely on radiative transfer theory [ 26, 27, 35] to
+model RF interactions at a side-looking angle. The fundamental
+challenge with inverting side-looking measurements, however, is
+that the strong volume and dihedral scattering contributions must
+be removed from them, which imposes too many unknown vari-
+ables compared to observations (Figure 2(a)). The key insight in
+GreenScatter is that for nadir-looking radars, the coherent ground
+reflection dominates the radar return. Therefore, rather than mod-
+eling canopy volume and dihedral scattering, it is only necessary to
+model the attenuation due to penetration through canopy for the
+specular ground reflection. We therefore adopt only the attenuation
+model of [7], which reduces the number of required parameters
+while preserving the physics that matters for robust inversion.
+Vegetation Scattering Representation:We adopt the approach
+of [7] to represent the canopy’s effect using discrete scatterers. In
+this approach, the canopy volume is broken down into randomly
+distributed leaves, branches, and vertically distributed plant trunks.
+While vegetation canopy has a complicated geometry, it can be ap-
+proximated into major structural shapes. For example, corn stalks
+can be approximated as dielectric cylinders, and leaves can be ap-
+proximated as thin dielectric disks. The far-field scattering behavior
+of these shapes have analytical solutions derived from Maxwell’s
+Equations and can be encoded into amplitude scattering matri-
+ces Scyl and Sdisk. The scattering matrices are a function of radar
+viewing angle (𝜃𝑖, 𝜙𝑖), scattering angle (𝜃𝑠, 𝜙𝑠), orientation of the
+scatterer in the elevation and azimuth axes (𝛿, 𝜓), radius of the scat-
+terer 𝑟, permittivity of the scatterer 𝜖𝑟 , and length of the scatterer
+ℎ:
+S𝑠 =S cyl =S cyl (𝜃𝑖, 𝜃𝑠, 𝜙𝑖, 𝜙𝑠, 𝜓, 𝛿, 𝑟, ℎ, 𝜖𝑟 )(1)
+S𝑙 =S disk =S disk (𝜃𝑖, 𝜃𝑠, 𝜙𝑖, 𝜙𝑠, 𝜓, 𝛿, 𝑟, 𝜖𝑟 )(2)
+The formulas for these scattering matrices are expansive and can
+be found in [5, 12]. In the following section, we will see how this
+scattering representation can be used to calculate total canopy
+attenuation.
+Canopy Attenuation Estimation:As radar signals travel through
+the canopy, their energy is attenuated by a factorΥ2 due to two-way
+attenuation. As seen in Figure 3, this attenuation can significantly
+reduce the amplitude of the ground reflection, so it is necessary to
+compensate for this effect. The attenuation (Υ) through the canopy
+depends on the total signal path length through the medium and
+the volume extinction coefficient 𝜅𝑒, a measure of the attenuation
+of the medium per unit length, given as:
+Υ=𝑒 − 𝜅𝑒 ℎ
+cos𝜃 𝑖 (3)
+, where, ℎ is the depth of the medium and 𝜃𝑖 is the incidence angle
+of the wave, andℎ/cos𝜃 𝑖 represents signal path length. The volume
+extinction coefficient can be found using the scattering matrices of
+the medium elements (S𝑠 and S𝑙 ) and their corresponding number
+densities (𝑁𝑠 for stalks and𝑁 𝑙 for leaves):
+𝜅𝑝
+𝑒 = 4𝜋
+𝑘 2 (𝑁𝑠 ⟨Im[S𝑠 ]⟩ +𝑁 𝑙 ⟨Im[S𝑙 ]⟩) (4)
+, where 𝑘= 2𝜋 𝑓/𝑐 is the wavenumber and𝑐 is the speed of light. As
+such, GreenScatter canopy model takes into account the cumulative
+effect of individual stalk and leaf attenuations. Intuitively, the higher
+the concentration of vegetation stalks or leaves, the more likely
+that a path through the medium will encounter these elements
+and be attenuated by them. The attenuation effect of individual
+
+
+--- PAGE 5 ---
+GreenScatter: Through-Canopy Soil Moisture Sensing with UAV-Mounted Radar Conference’17, July 2017, Washington, DC, USA
+Figure 3: Comparison between two
+scans collected at same drone al-
+titudes and moisture but varying
+canopy coverage
+Figure 4: Rough soil surface result in
+specular and diffuse scattering compo-
+nents, while the specular component
+is dominated in Nadir-looking radars.
+0.0 2.5 5.0 7.5 10.0 12.5 15.0 17.5 20.0
+i [degrees]
+20
+10
+0
+10
+20
+30
+40
+0 [dB]
+Coherent Component
+Incoherent Component
+Figure 5: The coherent ground scatter-
+ing dominates incoherent component
+at near nadir angles.
+scatterers can be found by accessing the imaginary component of
+the scattering matrix Im[𝑆] , averaging its attenuation effect over
+possible scatterer orientations ⟨·⟩, and scaling this effect by density
+to find the total cumulative attenuation effect:
+⟨Im[S]⟩=
+∬
+Im[S(𝜓, 𝛿)]𝑝(𝜓, 𝛿)𝑑𝜓𝑑𝛿(5)
+We model stalks to only be oriented vertically, but leaves can be
+oriented across a range of orientations (𝜓, 𝛿), and the PDF of this
+orientation probability distribution 𝑝(𝜓, 𝛿) encodes the range of
+orientations. We use a uniform probability distribution for soybean
+leaves as they are randomly oriented.
+Ground Reflection Model:Next, we model the ground radar
+cross-section (RCS), which carries soil permittivity information,
+using a rough-surface dielectric scattering model. Scattering from
+a rough surface can be decomposed into two components (shown
+in Figure 4): a specular (coherent) component that radiates from
+the surface at an elevation angle equal to the incidence angle and a
+diffuse (incoherent) component that radiates in all directions and
+increases in power with surface roughness. Prior soil moisture re-
+trieval algorithms for side-looking radars have relied on incoherent
+component models and have discarded the coherent component
+which is insignificant in the side-looking backscatter direction.
+However, the coherent component is dominant at nadir look angles,
+so we extend an existing incoherent soil backscatter model [37] to
+capture this effect. GreenScatter models the coherent component
+using the Kirchhoff Approximation [15] given as:
+𝜎coh (𝜃𝑖, 𝑓)=𝐴 Γ
+𝛽 2𝑐
+exp
+
+− 16𝜋 2𝑠2 𝑓 2
+𝑐2
+
+exp
+ 𝜃 2
+𝑖
+𝛽 2𝑐
+
+,(6)
+where Γ is the Fresnel reflectivity at normal incidence, 𝛽𝑐 is a scat-
+tering beamwidth tuning parameter, 𝑠 is the surface roughness
+height, and 𝐴 is the surface area illuminated by the radar pulse. The
+Fresnel reflectivity is a function of the soil permittivity𝜖 𝑠:
+Γ=
+
+1− √𝜖𝑠
+1+ √𝜖𝑠
+
+2
+(7)
+Through the Topps equation [38], soil permittivity is linked to soil
+moisture, so variations in soil moisture will produce variations in
+the coherent RCS contribution.
+Extending Ground Reflection Model to Radar Beam:The radar
+illuminates a wide footprint on the ground determined by its half-
+power beamwidth. However, most of the received ground-reflected
+power originates from a much smaller region near nadir, where
+coherent specular reflection dominates. To approximate the total
+simulated RCS, we therefore consider only the effective ring area𝐴
+that captures this coherent reflection energy. This area expands or
+contracts with changes in drone altitude 𝑅 because the incidence
+angle influences the extent of coherent reflection. However, the
+corresponding effective coherent beamwidth 𝜃e remains essentially
+invariant to altitude, making it a more stable descriptor of the
+radar’s spatial response. Given the radar altitude𝑅 and coherent
+beamwidth 𝜃e, the effective reflective area can be approximated as:
+𝐴=𝜋 (𝑅tan(𝜃 e/2))2 (8)
+Figure 5 shows the simulated ground RCS as a function of incidence
+angle, including both coherent and incoherent scattering compo-
+nents. The results indicate that coherent scattering dominates the
+total RCS at small incidence angles, particularly below 2°, where
+the specular reflection from the ground surface is strongest.
+Putting It All Together:Finally, we combine the canopy attenua-
+tion with ground RCS by multiplying the two-way transmittance
+of the canopy:
+𝜎𝑠 (𝑓)=Υ 2 (𝜃𝑒, 𝑓)𝜎(𝜃 𝑒, 𝑓),(9)
+where 𝜃𝑒 is the effective radar beamwidth with dominant coherent
+component.
+3.2 Radar Frequency Response Processing &
+RCS Computation
+As described in the previous section, GreenScatter’s radiative trans-
+fer forward model expresses the canopy-attenuated ground return
+as a frequency-dependent radar cross-section (RCS). To be com-
+patible with this model, we therefore need to isolate the ground-
+reflection component from the measured radar waveform and rep-
+resent it in the same RCS format. However, typical wideband radars
+employ pulse-shaped excitations (e.g., Ricker wavelets) and acquire
+time-domain signals. Simply applying an FFT to the time-domain
+signal produces a frequency-domain representation that aggregates
+components from direct antenna coupling, canopy returns, and
+other environmental scatterers, and therefore cannot isolate the
+ground response. Furthermore, the transmit waveform itself ex-
+hibits a non-flat spectrum, which can obscure the true channel
+frequency response associated with the ground reflection and the
+underlying soil permittivity. This non-flat spectrum in the transmit
+waveform is a technical challenge to wideband RCS estimation, as
+
+
+--- PAGE 6 ---
+Conference’17, July 2017, Washington, DC, USA Jacobs et al.
+Figure 6: GreenScatter pipeline from raw radar measurement
+to ground RCS estimation
+variations of energy across the pulse spectrum can distort the RCS
+across the frequency band.
+To address these challenges, we develop a signal-processing
+pipeline that (1) first extracts the ground return in the time do-
+main using range gating and converts the measurement into the
+frequency domain, and (2) maps the resulting channel frequency
+response into a calibrated RCS spectrum by removing waveform-
+dependent spectral shaping and makes it compatible with our for-
+ward model.
+Ground-Return Isolation and Frequency Response Estima-
+tion:The radar measurement provides a time-domain waveform,
+often referred to as an A-scan (Figure 6), in which a pulse at time 𝑡
+corresponds to a reflection from a target at the range implied by that
+time-of-flight. Because our transmit pulse is wideband, the mea-
+surement has sufficient temporal resolution to distinguish closely
+spaced scatterers along the range dimension. To isolate the ground
+contribution, we determine the expected ground-return interval
+using the drone altitude provided by GPS or an onboard altimeter.
+Only a rough estimate of the drone altitude is necessary (± 10 cm),
+as this altitude will only be used to center a coarse search inter-
+val. Within this search interval, we locate the dominant peak in
+the signal envelope and extract a short window centered on this
+peak, with the window length chosen based on the known pulse
+duration. This yields a time-domain segment that predominantly
+contains the ground reflection while suppressing earlier canopy
+returns and noise outside the ground-return region. This ground
+reflection segment, however, contains some clutter from scatterers
+such as leaves near the ground, but the ground reflection dominates
+the clutter, as the ground scatters coherently and in the direction of
+the radar, while angled leaves will scatter incoherently and in many
+directions. We then convert the ground reflection segment𝑔(𝑡) into
+a reflection spectrum 𝐺(𝑓) using the FFT operation. The square of
+this reflection spectrum is proportional to the energy received by
+the radar at individual frequencies.
+Ground-return RCS Calculation:The ground-return frequency
+response 𝐺(𝑓) computed in the previous step is still a system–path
+response as it contains the imprint of the antenna patterns, propa-
+gation losses, waveform spectral shaping, receiver gain, and other
+hardware effects. In principle, one could invert these factors us-
+ing the radar equation by explicitly applying known antenna gain
+patterns, transmit power, and receiver noise figure to recover RCS
+analytically. However, this approach requires a complete and accu-
+rate parametrization of all radar hardware terms, which is often not
+fully available. Instead, we adopt a one-time calibration approach
+that indirectly estimates the required scaling by measuring the
+frequency response of a reference target with known analytical
+RCS. We use the method of Melebari et al. [28] by introducing a
+frequency-dependent calibration factor 𝐶(𝑓) that can be used to
+obtain𝜎 𝑚 (𝑓)from𝐺(𝑓):
+𝜎𝑚 (𝑓)= 𝑓 2𝑅4|𝐺(𝑓)| 2
+𝐶(𝑓) (10)
+This calibration factor is found by measuring the frequency re-
+sponse 𝐺𝑟 (𝑓) of a reference target (e.g. a metal plate) with known
+RCS𝜎 𝑟 at a known range𝑟 𝑟 :
+𝐶(𝑓)= 𝑓 2𝑟 4
+𝑟 |𝐺𝑟 (𝑓)| 2
+𝜎𝑟
+(11)
+Once 𝐶(𝑓) is determined, any isolated ground-return frequency
+response 𝐺(𝑓) can be mapped to a calibrated ground-return RCS
+spectrum 𝜎𝑚 (𝑓) . This approach avoid reliance on detailed hardware
+modeling and takes care of waveform spectral shaping, while still
+yielding physically interpretable scattering quantities compatible
+with our forward model.
+3.3 Joint Canopy-Soil Moisture Retrieval
+During retrieval, GreenScatter jointly estimates soil and canopy
+permittivities (𝜖𝑠 and𝜖 𝑐) by inverting the proposed RCS model:
+{𝜖𝑠, 𝜖𝑐 }=arg min
+ˆ𝜖𝑠 , ˆ𝜖𝑐
+𝑀∑︁
+𝑖
+(𝜎𝑠 (𝑓𝑖 ) −𝜎 𝑚 (𝑓𝑖 ))2 (12)
+where 𝜎𝑠 (𝑓𝑖 ) represents the simulated ground RCS for frequency 𝑓𝑖
+and 𝜎𝑚 (𝑓𝑖 ) is the measured ground RCS from the radar data, and
+𝑀 represents the number of frequency components extracted from
+time-domain radar measurements. The radiative transfer model de-
+pends on several physical parameters, including soil surface rough-
+ness and canopy structure (Figure 2).
+Soil Roughness Estimation:Soil roughness height is empirically
+measured from bare-soil data collected at the beginning of the
+growing season. Collecting this calibration data involves capturing
+a radar scan over a bare region of the field and recording the soil
+moisture of the region using a soil moisture probe or oven-dry
+technique. Using the recorded soil moisture and the radar scan, the
+soil roughness height is calibrated by finding the roughness height
+that minimizes the soil moisture retrieval error. Soil roughness
+height is assumed constant throughout the growing season, as
+surface roughness under canopy varies minimally over time. In the
+case that a soil-disturbing machine such as a cultivator or rotary
+hoe needs to be used on the field after the canopy is grown, this
+empirical calibration may be performed at a later time using a bare
+region of the same field.
+Canopy structural parameters, including height and density, are
+estimated from LiDAR data as described in the following section.
+3.4 Lidar-Based Canopy Structure Extraction
+To estimate canopy-induced attenuation in radar returns, Green-
+Scatter leverages LiDAR data to estimate canopy structural pa-
+rameters such as height, spatial density, leaf size, and leaf density.
+These canopy structural parameters serve as input to GreenScat-
+ter radiative transfer model for jointly estimating soil and canopy
+permittivity. However, the key challenge is that LiDAR scanning
+of vegetation experiences significant measurement noise due to
+factors such as wind-induced canopy motion and errors in the laser
+returns. The resulting point clouds exhibit noisy and discontinuous
+plant and foliage structures. To address this challenge, GreenScatter
+
+
+--- PAGE 7 ---
+GreenScatter: Through-Canopy Soil Moisture Sensing with UAV-Mounted Radar Conference’17, July 2017, Washington, DC, USA
+(c)
+Figure 7: Example height profile along (a) X axis without reg-
+ular row structure, and (b) Y axis with periodic peaks detected
+as rows; (c) Example of Row lines detected and visualized
+inter-row boundary delineation
+first extracts canopy height and row-wise plant density directly
+from UAV-mounted LiDAR point clouds by leveraging the row
+structure typical in crop fields.It then uses crop-specific allomet-
+ric relationships derived from field measurements together with
+LiDAR-derived structural features to estimate leaf size and leaf
+density. This produces a vegetation description that is consistent
+with both the physical crop geometry captured by LiDAR and the
+expected plant morphology predicted by agronomic allometry.
+Row-Aware Canopy Segmentation:GreenScatter first normal-
+izes LiDAR point clouds relative to the local ground surface, map-
+ping the ground to 𝑧= 0and aligning crop rows parallel to either
+the x- or y-axis. The field is then divided into 10 m × 10 m tiles.
+Within each tile, GreenScatter generates a canopy height model
+(CHM) [13] at 2 cm resolution, followed by Gaussian smoothing
+(𝜎= 3pixels) to suppress small-scale noise. The CHM represents
+the height of the vegetation canopy above the ground by recording
+the maximum elevation within each grid cell. The row direction is
+inferred by projecting the CHM onto both axes and selecting the
+one with stronger periodicity in its height profile. Periodicity is
+quantified by score= 1/(1 +CV) , where CV is the coefficient of
+variation of distances between adjacent height peaks. As shown in
+Fig. 7, once the dominant orientation is determined, crop row cen-
+terlines are extracted by locating local minima between neighboring
+height peaks on the smoothed CHM profile. Examples resulting
+segmented rows are illustrated in Fig. 8(a)(c).
+Canopy Height and Density Estimation:After each row of crops
+are segmented, GreenScatter estimates canopy structure of each
+row using two complementary strategies. For tall crops with dis-
+tinct stems such as corn, stem locations produce locally high point
+concentrations in the LiDAR data even when the upper canopy
+(a)
+(b)
+(c)
+(d)
+Figure 8: (a) Lidar data for a single corn canopy row and (b) its
+corresponding density map along the row; (c) Lidar data of a
+single soybean row and (d) corresponding Kernel-processed
+height map along the row
+appears merged (shown in Fig. 8(a)), so GreenScatter computes a
+height-weighted point-density profile perpendicular to each row
+and detects peaks as plant centers (shown in Fig. 8(b)); peak count
+per unit area yields plant density. For low-stature crops such as soy-
+bean, where stems visually merge (shown in Fig. 8(c)), GreenScatter
+instead applies a 3D rectangular kernel on the smoothed CHM along
+the row direction. The kernel summarizes local canopy height to
+produce a height profile along the row direction (Fig. 8(d)). Peaks
+in this profile correspond to plant centers. In both cases, plant re-
+gions are defined using midpoints between adjacent detected plant
+centers.
+Leaf Density Estimation:GreenScatter’s radar attenuation model
+requires estimates of both leaf density and average single-leaf area.
+However, direct extraction of leaf surfaces from the LiDAR is un-
+reliable because sampling noise and leaf motion fragment foliage
+patterns [18, 44]. Instead, GreenScatter estimates the leaf area index
+(LAI), which defines the total leaf area per unit area (m2/m2), from
+the point cloud and derives leaf density using crop-specific mean
+leaf area from empirical studies. To estimate LAI, GreenScatter
+adopts a simplified voxel-based Beer–Lambert inversion commonly
+used in LiDAR canopy studies [3, 4, 18, 30]. Each field tile is divided
+into eight vertical layers, and LiDAR point returns within each layer
+are used to approximate canopy gap probability and attenuation.
+LAI is then estimated as
+LAI=− 1
+𝐺
+∑︁
+𝑘
+ln𝑃 gap (𝑧𝑘+1 ) −ln𝑃 gap (𝑧𝑘 )
+𝑣𝑧
+,(13)
+
+
+--- PAGE 8 ---
+Conference’17, July 2017, Washington, DC, USA Jacobs et al.
+Figure 9: Our UA V prototype
+ Figure 10: Calibration setup
+300 400 500 600 700 800
+Frequency [MHz]
+10
+12
+14
+16
+18RCS [dBsm]
+Measured
+Analytical
+(a)
+300 400 500 600 700 800
+Frequency [MHz]
+12
+13
+14
+15RCS [dBsm]Dry Bare Soil
+Wet Bare Soil (b)
+Figure 11: Validation of (a) metal plate RCS with analytical
+model and (b) calibrated bare-soil RCS under soil moisture
+conditions (dry is 11% VWC and wet is 21% VWC).
+where 𝑃gap (𝑧𝑘 ) represents the probability that a LiDAR pulse passes
+through the canopy without interception, 𝑣𝑧 is the vertical spacing
+between layers, and 𝐺 is the leaf projection coefficient (typically
+≈ 0.5for randomly oriented leaves). This approach provides a light-
+weight and physically interpretable estimate of canopy structure
+suitable for UAV LiDAR data. Finally, leaf density is obtained as
+𝐷leaf =LAI/𝐴 leaf, where 𝐴leaf is the average single-leaf area ob-
+tained from field measurements.
+4 Implementation
+Aerial Platform.Figure 9 illustrates the GreenScatter prototype,
+which comprises three main components: (1) A Zond Aero 500 NG
+ground-penetrating radar transmits Ricker pulses across a 200–900
+MHz bandwidth, providing a balance between canopy penetration
+and resolution while remaining compliant with FCC GPR regula-
+tions. The received electric field is directly sampled using a high-
+speed analog-to-digital converter (ADC) operating at approximately
+14 GS/s. These time-domain signals are referred to as "A-scans" by
+the GPR community. The radar employs wideband bowtie anten-
+nas with an azimuth half-power beamwidth of 60 degrees, offering
+broad coverage and a stable phase center across the operating band-
+width. (2) The radar is mounted on a DJI Matrice 350 RTK drone
+and integrated with the flight control system for GPS-based georef-
+erencing. (3) The platform is also equipped with a DJI L2 LiDAR
+sensor for canopy structure characterization. While the current
+platform cost over $30,000 USD, this is a one-time up-front cost that
+does not scale with field size, an advantage of an infrastructure-free
+approach. Moreover, the time and labor cost to operate the plat-
+form is less than prior work that requires burying and maintaining
+infrastructure.
+Retrieval Algorithm.We implemented the retrieval algorithm
+in Python, building upon the canopy radiative transfer framework
+described in [7]. In our forward model, soybean leaves were rep-
+resented as dielectric disks with diameters equal to the measured
+leaf lengths. For corn, whose leaves are more elongated, we ap-
+proximated each leaf as a concatenation of dielectric disks with
+diameters equal to the leaf width, yielding an effective leaf geometry
+that preserves the overall length and aspect ratio. For the inverse
+retrieval, we jointly estimated canopy and soil moisture by solving
+the optimization problem of Equation 12. We used a grid search
+optimizer to search a wide range of complex permittivity values
+for both layers, discretizing the joint canopy-moisture search space
+into 500 evenly-spaced values across both dimensions.
+4.1 One-Time RCS Calibration
+GreenScatter leverages a one-time calibration approach to scale
+RCS measurements based on the radar hardware parameters such
+as antenna pattern and gain, or waveform spectral shaping. This is
+done using a reference target with known analytical RCS. Inspired
+by the calibration procedure proposed in [28], we capture the radar
+return on top of a square metal plate of length 90 cm (shown in
+Figure 10). The metal plate was elevated 1 m above the ground
+to better isolate the plate reflection from ground reflection in the
+time range domain. We capture the plate reflection at 7 different
+altitudes between 6-9 m and estimated the mean 𝐶(𝑓) calibration
+factor using the PEC plate RCS analytical expression of
+𝜎𝑟 (𝑓)=4𝜋𝑙 4/𝜆2 (14)
+where 𝜆 represents the wavelength and 𝑙 is the one-side dimension
+of the metal plate. This calibration setup is practical and inexpensive,
+requiring only a radar calibration target such as a metal plate.
+It is worth noting that this calibration only needs to be performed
+once for the radar and is independent of location or individual data
+collection trials. To verify the stability of the calibration factor,
+we applied the factor obtained from one experiment to estimate
+the radar cross section (RCS) of a metal plate in a different field,
+with the drone flying at a different altitude, using Equation 10.
+The results, shown in Figure 11(a), demonstrate agreement within
+1 dBsm between the analytical and measured RCS values across
+fields. This confirms that the calibration factor remains stable over
+time and provides accuracy within 1 dB for estimating the RCS of
+far-field scatterers in the nadir direction.
+We further evaluated the impact of this calibration factor on
+soil sensing using a bare-soil field under two distinct moisture
+conditions. The calibration effectively removes hardware-related
+effects while preserving the intrinsic non-linear frequency response.
+Moreover, when comparing wet and dry soil in Figure 11(b), we
+observe a higher RCS for wet soil, which aligns with analytical
+expectations due to its higher permittivity.
+5 Evaluation
+5.1 Experimental Setup
+We evaluated GreenScatter through an extensive in situ field cam-
+paign conducted across six agricultural fields spanning three canopy
+conditions: corn, soybean, and bare soil. Different planting times
+across fields led to varying canopy coverage and moisture levels,
+
+
+--- PAGE 9 ---
+GreenScatter: Through-Canopy Soil Moisture Sensing with UAV-Mounted Radar Conference’17, July 2017, Washington, DC, USA
+Figure 12: Snapshots of our experimental sites with different
+canopy coverage, spanning over 9 acres.
+with soybean and corn fields exhibiting distinct degrees of canopy
+dryness. The distribution of groundtruth canopy parameters are
+shown in Figure 13. A total of 5 fields are covered with canopy,
+including 3 corn fields (A-C) and two soybean fields (D and E).
+The soil type across all fields is Drummer silty clay loam. Weather
+conditions varied throughout the 9-day campaign, including two
+rainfall events and several clear sunny days with maximum temper-
+atures reaching 33°C, providing diverse environmental scenarios
+for evaluation.
+Radar and LiDAR Acquisition:We collected radar data while
+hovering the UAV at multiple altitudes over multiple locations
+within each field. Each trial consisted of 100 radar scans (captured
+within a few seconds) at each UAV altitude (6 m and 8 m), recorded
+across 3–10 locations within each field. We collected LiDAR scans
+at both oblique and nadir incidence at an altitude of 12 m. In about
+30 minutes, the UAV was able to scan a 4000 m 2 area at a point
+cloud density of nearly 5000 points/m2. The GPR data acquisition
+and LiDAR scan can be performed simultaneously to save time.
+Groundtruth Collection:We collect groundtruth soil dielectric
+constant using the TEROS-12 capacitive sensor commonly used in
+similar research works [20, 22]. We record raw sensor values and
+use the manufacturer-provided conversion equation to convert to
+relative dielectric permittivity [1]. At every TEROS-12 sampling
+location, we insert the probe into 3 random locations within 1
+meter of the target location and average the resulting permittivity
+values. We verified the accuracy of the sensor by running a set of
+oven-dry experiments. We collect canopy structural groundtruth
+parameters using random sampling and tape measurements. Each
+of these measurements are averaged across 3 random sampling
+locations within each field. We also measure the gravimetric water
+content of the vegetation by drying it in an oven over 24 hours and
+measuring its mass before and after drying.
+Evaluation Metrics:We evaluate performance using the mean
+absolute error (MAE) between the estimated and groundtruth soil
+Figure 13: Distribution of canopy coverage parameters across
+fields.
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+Groundtruth VWC (%)
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30Estimated VWC (%)
+Bare Soil
+Corn
+Yellow Soybean
+Green Soybean
+Ideal
+Figure 14: GreenScatter retrieval maintains positive
+estimation-groundtruth correlations over a wide range of
+groundtruth soil moistures.
+Bare Soil Corn Yellow
+Soybean
+Green
+Soybean
+0
+1
+2
+3
+4
+5
+6Mean VWC Error (%)
+Figure 15: GreenScatter is robust in soil moisture sensing
+through various canopy covers.
+volumetric water content (VWC), which represents the ratio of
+the volume of water to the total volume of soil. We also use the
+canopy height, density, and leaf density parameters for evaluating
+the accuracy of our LiDAR-based canopy characterization.
+5.2 Overall Soil Moisture Sensing Accuracy
+All soil moisture retrievals were performed using data collected
+from a UAV hovering in place over multiple locations within mul-
+tiple agricultural fields. In all evaluation plots, where altitude or
+
+
+--- PAGE 10 ---
+Conference’17, July 2017, Washington, DC, USA Jacobs et al.
+0
+4
+8
+12
+16
+20
+24
+Bare Soil
+0
+4
+8
+12
+16
+20
+24
+Green Soybean (West Location)
+1 2 3 4 5 6 7 8 9
+Day Index
+0
+4
+8
+12
+16
+20
+24
+Corn (West Location)
+Estimated VWC (%)
+Retrieved VWC Rainfall Standard Deviation
+Figure 16: GreenScatter is capable of tracking daily soil mois-
+ture variations.
+sampling location is not specified, moisture estimates were av-
+eraged over these dimensions. GreenScatter maintains a positive
+correlation between estimated and ground-truth VWC across a
+wide range of soil moisture values (3–26%) (Figure 14). Most of the
+error is concentrated in a small number of outlier points, primarily
+from yellow and green soybean fields. An analysis of underesti-
+mated yellow and green soybean points (≥25% groundtruth VWC)
+shows unusually low RCS measurements across the whole GPR
+spectrum. This should be a result of the drone tilting a few degrees
+from nadir, resulting in partial ground reflection. Future work could
+filter out noisy measurements using the drone-mounted IMU data.
+An analysis of overestimated green soybean and corn points (8-11%
+groundtruth VWC) shows that these RCS measurements are un-
+usually high at lower frequencies (< 600 MHz), but closely align
+with the forward model at higher frequencies (> 600 MHz). This
+effect may be explained by a subsurface reflection from a pocket
+of moisture, given the higher penetration of low frequency signals.
+This could be addressed in future work by modeling scattering from
+multiple soil layers.
+Figure 15 demonstrates GreenScatter performance across dif-
+ferent canopy environments. We can observe that GreenScatter
+achieves an average volumetric water content (VWC) error be-
+low 6% regardless of the canopy coverage. Retrieval performance
+is higher over corn than soybean because the radiative transfer
+model more accurately represents corn with distinct stalk and leaf
+structures. In contrast, soybean canopies lack trunk-like stems, and
+the plants cannot be individually counted, resulting in lower accu-
+racy when modeling soybean fields using only leaf-based canopy
+parameters.
+Longitudinal Performance:As shown in Figure 16, GreenScat-
+ter successfully tracks temporal variations in soil moisture, with
+estimated VWC increasing during rainfall events across all canopy
+types. This capability demonstrates that the system can capture soil
+moisture dynamics over time, supporting daily irrigation planning
+and improved field-scale water management. The large standard de-
+viation on the corn soil moisture estimate of day 8 is due to a large
+spread in the RCS measurements collected at this time and location.
+We attribute this spread of measurements to variations in the orien-
+tation of the radar, which can occur during windy weather. Future
+work can account for radar orientation in the radiative transfer
+model using on-board UAV sensors.
+5.3 Sensitivity Analysis
+We perform a series of sensitivity analyses to better understand the
+impact of different variables.
+Impact of Radar Bandwidth:GreenScatter leverages the radar’s
+wide operational bandwidth to capture the nonlinear frequency
+response of both soil and vegetation, which is essential for accurate
+soil moisture retrieval. The radar cross section (RCS) of the ground
+and the attenuation from the canopy are both frequency dependent,
+reflecting variations in dielectric and scattering properties across
+the band. In contrast, drone-related factors such as altitude or orien-
+tation shifts manifest as nearly constant offsets across frequencies
+and can be separated from the frequency-dependent components of
+the signal. To evaluate the effect of radar bandwidth, we compared
+GreenScatter’s retrieval accuracy using only the top 100 MHz of
+the frequency response with that obtained from the full bandwidth.
+As shown in Figure 17, retrieval with the reduced bandwidth per-
+forms worse in the selected locations. These results demonstrate
+that exploiting the full frequency range provides richer canopy and
+soil information distributed across the RCS spectrum, leading to
+more reliable and accurate soil moisture estimation under diverse
+canopy conditions. We can see that the bare soil VWC error has
+minimal improvement using a wider bandwidth, which emphesizes
+the importance of bandwidth for canopy and soil decoupling.
+Impact of UA V Altitude:We collected radar measurements at
+two UAV altitudes, 6 m and 8 m, to evaluate altitude-dependent
+effects on retrieval accuracy. As shown in Figure 18, GreenScatter’s
+retrieval performance remains consistent within 1.5% across both
+altitudes, indicating that it can accurately compensate for varia-
+tions in flight height. An increase in altitude naturally reduces the
+received ground reflection power due to free-space path loss, which
+can degrade the performance of reflection amplitude–based soil
+sensing methods that do not explicitly correct for this effect. Green-
+Scatter incorporates altitude corrections directly in both the RCS
+measurement calculation (Equation 10) and the RCS simulation
+(Equation 8), ensuring that the retrieved RCS values remain physi-
+cally consistent across altitudes. The results in Figure 18 demon-
+strate that the measured RCS scales proportionally with the radar
+footprint on the ground. Furthermore, the agreement between mea-
+surements at different altitudes indicates that the small-footprint
+approximation used in our model is valid, allowing GreenScatter
+to maintain reliable soil moisture retrieval even when UAV flight
+height varies during data collection.
+Ablation Study - Canopy Modeling:To evaluate the effective-
+ness of canopy modeling in improving soil moisture retrieval, we
+conducted an ablation study using two fields with dense vegetation
+
+
+--- PAGE 11 ---
+GreenScatter: Through-Canopy Soil Moisture Sensing with UAV-Mounted Radar Conference’17, July 2017, Washington, DC, USA
+Bare Soil Yellow Soybean
+(East Location)
+Green Soybean
+(West Location)
+Corn
+(Middle Location)
+0
+1
+2
+3
+4
+5
+6
+7Mean VWC Error (%)
+700-800 MHz
+Full Bandwidth
+Figure 17: GreenScatter’s soil mois-
+ture retrieval accuracy using full ver-
+sus reduced radar bandwidth.
+Bare Soil Yellow
+Soybean
+Green
+Soybean
+Corn0
+1
+2
+3
+4
+5
+6Mean VWC Error (%)
+Altitude 6m
+Altitude 8m
+Figure 18: GreenScatter remains ro-
+bust to UA V altitudes by accounting
+for the effective radar footprint.
+Corn
+(Middle Location)
+Green Soybean
+(West Location)
+Yellow Soybean
+(West Location)
+0
+1
+2
+3
+4
+5
+6
+7
+8Mean VWC Error (%)
+No Canopy Model
+With Canopy Model
+Figure 19: Effectiveness of GreenScat-
+ter radiative transfer model in decou-
+pling canopy and soil contributions.
+1.00 1.25 1.50 1.75 2.00 2.25 2.50 2.75 3.00
+e
+0
+5
+10
+15
+20Mean VWC Error (%) 0
+20
+40
+60
+Simulated ( e)/A
+Mean VWC Error (%)
+Optimal e
+Simulated ( e)/A
+Figure 20: GreenScatter achieves the lowest soil moisture
+retrieval error when the effective radar beamwidth aligns
+with the angular range of the coherent ground reflection,
+validating the small-footprint approximation
+canopies. GreenScatter jointly estimates soil and canopy permit-
+tivity within the radiative transfer model, allowing it to decouple
+canopy attenuation effects from soil backscatter. To demonstrate
+the impact of this capability, we compared retrieval results with and
+without canopy modeling enabled. As shown in Figure 19, including
+canopy modeling improves retrieval accuracy most significantly in
+the Green Soybean field, which shows a two-fold improvement in
+accuracy at the selected location. This is a reasonable result, as the
+gravimetric water content of the green soybean plants was higher
+than the yellow soybean and corn plants, suggesting a higher atten-
+uation was applied to the ground reflection in this location. This
+result highlights not only the importance of explicitly modeling
+canopy effects in radar-based soil moisture estimation but also the
+robustness of GreenScatter in effectively separating and character-
+izing the coupled soil–canopy interactions present in real-world
+agricultural environments.
+Impact of Effective Radar Beamwidth:In GreenScatter, we
+adopt a small-footprint approximation within the radiative transfer
+model to account for the dominant coherent component of the
+ground reflection. Instead of modeling radar interactions across
+the entire antenna 3 dB beamwidth, we compute an effective radar
+beamwidth that captures only the portion of the footprint con-
+tributing coherently to the received signal. This approach simplifies
+computation while preserving physical accuracy, as the coherent
+component dominates the backscattered energy in nadir-looking
+radar configurations. To evaluate the validity of this assumption,
+we manually varied the effective beamwidth parameter and exam-
+ined its impact on soil volumetric water content (VWC) retrieval
+accuracy. As shown in Figure 20, the minimum retrieval error oc-
+curs at the effective beamwidth 𝜃e where the ground RCS begins to
+decay with increasing incidence angle. This correspondence indi-
+cates that our empirically tuned effective beamwidth aligns with
+the angular extent of the coherent component, confirming that the
+small-footprint approximation in GreenScatter accurately captures
+the dominant scattering behavior.
+5.4 LiDAR-Based Canopy Parameter Estimation
+Performance
+We evaluated the accuracy and generalization capability of our
+canopy parameter estimation pipeline using UAV LiDAR scans
+collected over five agricultural fields with ground-truth canopy
+measurements. Figure 21 compares the LiDAR-derived canopy pa-
+rameters with their corresponding field-measured values.
+Our results show that the LiDAR-based model preserves high
+accuracy across fields with varying crop type, canopy height, and
+planting density. Height estimation remains consistent with an av-
+erage relative error of 8.92%, and estimated plant density follows the
+ground-truth trend with an average relative error of 8.19%. These
+findings indicate that GreenScatter’s canopy model generalizes
+effectively across diverse canopy architectures without requiring
+field-specific tuning.
+We also evaluated leaf area index (LAI) estimation across test
+fields using our voxel-based inversion method. As shown in Fig-
+ure 21, the LiDAR-derived LAI closely tracks the field-measured
+values, achieving an average error of 14.71%. The consistent per-
+formance across different canopy conditions demonstrates that
+GreenScatter robustly captures key vegetation structural parame-
+ters essential for accurate radiative transfer modeling.
+6 Discussion
+In the previous section, we demonstrated that GreenScatter delivers
+through-canopy soil moisture sensing across a variety of challeng-
+ing conditions. These properties make GreenScatter a natural fit for
+
+
+--- PAGE 12 ---
+Conference’17, July 2017, Washington, DC, USA Jacobs et al.
+(a)
+(b)
+(c)
+Figure 21: Comparison of LiDAR-derived estimates and
+ground-truth: (a) Leaf Area Index, (b) Average Canopy Den-
+sity, and (c) Average Canopy Height.
+large-scale agricultural applications. Several aspects of GreenScat-
+ter’s design can be further improved to better support all real-world
+conditions at scale.
+Subsurface Soil Moisture Effects:In this study, we focus on
+surface-level scattering and do not explicitly model subsurface
+contributions. However, prior work [22] shows that soil moisture
+gradients can generate radar returns from subsurface layers, par-
+ticularly at lower frequencies (200–500 MHz) where penetration
+depth increases. In our future work, we will extend the radiative
+transfer framework to incorporate multilayer dielectric stratifica-
+tion and frequency-dependent attenuation, enabling inversion of
+depth-dependent moisture profiles from surface backscatter.
+Estimation of Soil Moisture Depth Profiles:While GreenScatter
+senses only surface soil moisture, it may be possible to estimate soil
+moisture depth profiles by using a time-series of surface measure-
+ments to initialize a physics-based hydrological model [41]. More
+specifically, surface soil moisture estimates from GreenScatter could
+initialize the top boundary condition by which the Richards fluid
+flow equation could be numerically solved.
+Drone Mobility and Soil Moisture Mapping:Our current im-
+plementation of GreenScatter evaluates soil moisture retrieval ac-
+curacy at individual radar footprints due to limitations in available
+ground-truth data. While these measurements demonstrate reli-
+able performance within each footprint, future work will extend
+the system to operate during drone motion, enabling continuous
+soil moisture estimation and large-scale map generation across the
+surveyed area.
+Soil Roughness Modeling:In GreenScatter, soil surface rough-
+ness is estimated empirically at the beginning of the planting season
+and treated as a fixed parameter in the radiative transfer model.
+Future work could improve retrieval accuracy by incorporating
+LiDAR-derived elevation data prior to canopy emergence to di-
+rectly estimate roughness. The framework could also be extended
+to jointly infer soil roughness together with soil and canopy per-
+mittivity, reducing reliance on external calibration.
+Generalization to Diverse and Complex Canopies:While
+GreenScatter was evaluated on corn and soybean canopies, its ra-
+diative transfer framework can be extended to other vegetation
+types, including woody plants and structurally complex canopies
+such as forests. Woody vegetation can be modeled using dielectric
+cylinder representations similar to row crops, whereas succulent
+or thick-leaf plants may require decomposition into discrete scat-
+terers with appropriate scattering matrices. Highly heterogeneous
+canopies introduce additional challenges due to irregular geometry,
+and spatial variability, motivating future development of spatially
+adaptive radiative transfer models that capture local canopy struc-
+ture and align with LiDAR footprints across the sensing area.
+7 Conclusion
+GreenScatter enables reliable UAV-based soil moisture sensing
+through fully-grown crop canopies. Our methodologies combine
+nadir wideband radar modeling, a canopy-aware radiative transfer
+model, and canopy parameter estimation pipeline from UAV LiDAR
+scans. By modeling coherent ground reflections and canopy attenu-
+ation using physically-grounded scattering principles, our system
+retrieves soil permittivities with the wide-band ground reflection
+captured by the radar. Field experiments over corn, soybean, and
+bare soil demonstrate consistent performance, and GreenScatter
+achieves low volumetric water content error on average (4.49%)
+across diverse canopy conditions. The results show that our system
+provides a robust path for practical, physics-based, through-canopy
+soil moisture sensing.
+Acknowledgments
+The paper was partially funded by NASA Award #80NSSC25K7635
+and NSF Awards #2434387 as well as NSF Graduate Research Fel-
+lowship Program (GRFP). We also thank Keysight Technology for
+hardware support, and UIUC Prairie Research Institute – Center
+for Digital Agriculture (PRI–CDA) Joint Research Program for sup-
+porting our field experimentation. We are grateful to Mingyue
+Tang, Yuxiang Zhao, Zixin Wang, and Tianyi Zhong who assisted
+in conducting the field experiments.
+References
+[1] [n. d.]. TEROS 12 - METER Group. https://metergroup.com/products/teros-12/
+
+
+--- PAGE 13 ---
+GreenScatter: Through-Canopy Soil Moisture Sensing with UAV-Mounted Radar Conference’17, July 2017, Washington, DC, USA
+[2] Ishfaq Aziz, Elahe Soltanaghai, Adam Watts, and Mohamad Alipour. 2024.
+Bayesian inversion of GPR waveforms for sub-surface material characteriza-
+tion: An uncertainty-aware retrieval of soil moisture and overlaying biomass
+properties.Remote Sensing of Environment313 (Nov. 2024), 114351. doi:10.1016/j.
+rse.2024.114351
+[3] Martin Béland et al . 2021. Mapping forest leaf area density from multiview
+terrestrial lidar.Methods in Ecology and Evolution12, 12 (2021), 2543–2560.
+doi:10.1111/2041-210X.13550
+[4] Martin Béland, Jean-Luc Widlowski, and Richard A. Fournier. 2014. On seeing
+the wood from the leaves and the role of voxel size in determining leaf area
+distribution of forests with terrestrial LiDAR.Remote Sensing of Environment140
+(2014), 1–13. doi:10.1016/j.rse.2013.08.047
+[5] Craig F. Bohren and Donald R. Huffman. 2008.Absorption and Scattering of Light
+by Small Particles. John Wiley & Sons. Google-Books-ID: ib3EMXXIRXUC.
+[6] Laura L Bourgeau-Chavez, Brigitte Leblon, Francois Charbonneau, and Joseph R
+Buckley. 2013. Evaluation of polarimetric Radarsat-2 SAR data for development of
+soil moisture retrieval algorithms over a chronosequence of black spruce boreal
+forests.Remote Sensing of Environment132 (2013), 71–85.
+[7] Mariko Burgin, Daniel Clewley, Richard M. Lucas, and Mahta Moghaddam. 2011.
+A Generalized Radar Backscattering Model Based on Wave Theory for Multilayer
+Multispecies Vegetation.IEEE Transactions on Geoscience and Remote Sensing49,
+12 (Dec. 2011), 4832–4845. doi:10.1109/TGRS.2011.2172949
+[8] Qinbo Cheng, Qiuju Su, Andrew Binley, Jintao liu, Zhicai Zhang, and Xi Chen.
+2023. Estimation of Surface Soil Moisture by a Multi-Elevation UAV-Based
+Ground Penetrating Radar.Water Resources Research59, 2 (2023). doi:10.1029/
+2022WR032621 Publisher: John Wiley and Sons Inc.
+[9] J. Choi, S. Chung, and H. Park. 2023. Application of LiDAR Sensors for Crop and
+Working Environment Recognition in Agriculture: A Review.Remote Sensing16,
+24 (2023), 4623. doi:10.3390/rs16244623
+[10] Rong Ding, Haiming Jin, Dong Xiang, Xiaocheng Wang, Yongkui Zhang, Ding-
+man Shen, Lu Su, Wentian Hao, Mingyuan Tao, Xinbing Wang, and Chenghu
+Zhou. 2023. Soil Moisture Sensing with UAV-Mounted IR-UWB Radar and Deep
+Learning.Proc. ACM Interact. Mob. Wearable Ubiquitous Technol.7, 1 (March
+2023), 11:1–11:25. doi:10.1145/3580867
+[11] Huixin Dong, Jingqi Lin, Minhao Cui, Serene Zhang, Lili Qiu, Jie Xiong, and
+Wei Wang. 2025.GPSoil: Towards low-cost soil moisture sensing using GNSS
+signals. Association for Computing Machinery, New York, NY, USA, 635–649.
+https://doi-org.proxy2.library.illinois.edu/10.1145/3680207.3765236
+[12] S.L. Durden, J.J. van Zyl, and H.A. Zebker. 1989. Modeling and observation of the
+radar polarization signature of forested areas.IEEE Transactions on Geoscience
+and Remote Sensing27, 3 (May 1989), 290–301. doi:10.1109/36.17670
+[13] Florian J. Fischer, J. E. Pfeifer, J. H. Wackrow, and C. Hopkinson. 2024. Robust
+characterisation of forest structure from airborne laser and digital aerial pho-
+togrammetry data across boreal forest types.Methods in Ecology and Evolution
+15, 4 (2024), 753–767. doi:10.1111/2041-210X.14416
+[14] Anke Fluhrer, Thomas Jagdhuber, Carsten Montzka, Maike Schumacher, Hamed
+Alemohammad, Alireza Tabatabaeenejad, Harald Kunstmann, and Dara En-
+tekhabi. 2024. Soil moisture profile estimation by combining P-band SAR po-
+larimetry with hydrological and multi-layer scattering models.Remote Sensing
+of Environment305 (May 2024), 114067. doi:10.1016/j.rse.2024.114067
+[15] A. Fung and Hyo Eom. 1983. Coherent scattering of a spherical wave from an
+irregular surface.IEEE Transactions on Antennas and Propagation31, 1 (Jan. 1983),
+68–72. doi:10.1109/TAP.1983.1142979
+[16] X. Guo, J. Li, and T. Wang. 2024. A Comprehensive Review of LiDAR Applications
+in Crop Management and Phenotyping.Sensors24, 16 (2024), 5409. doi:10.3390/
+s24165409
+[17] Irena Hajnsek, Eric Pottier, and Shane R Cloude. 2003. Inversion of surface
+parameters from polarimetric SAR.IEEE Transactions on Geoscience and Remote
+Sensing41, 4 (2003), 727–744.
+[18] Mukuka Haluboka, Bryan N. Bailey, Walter F. Mahaffee, John A. Shaw, and Lee A.
+Vierling. 2021. Errors in the Estimation of Leaf Area Density from Aerial LiDAR
+Data: Influence of Statistical Sampling and Heterogeneity.IEEE Transactions on
+Geoscience and Remote Sensing59, 12 (2021), 10367–10377. doi:10.1109/TGRS.
+2021.3123088
+[19] Thomas Jagdhuber, Irena Hajnsek, Stefan Sauer, Konstantinos P Papathanassiou,
+and Axel Bronstert. 2012. Soil moisture retrieval under forest using polarimetric
+decomposition techniques at P-band. InEUSAR 2012; 9th European Conference on
+Synthetic Aperture Radar. VDE, 709–712.
+[20] Colleen Josephson. 2021. Low-cost In-ground Soil Moisture Sensing with Radar
+Backscatter Tags. InACM SIGCAS Conference on Computing and Sustainable
+Societies (COMPASS). ACM, Virtual Event Australia, 299–311. doi:10.1145/3460112.
+3472326
+[21] Mostafa A Karam, Adrian K Fung, Roger H Lang, and Narinder S Chauhan. 1992.
+A microwave scattering model for layered vegetation.Universities Space Research
+Association, Goddard Visiting Scientist Program for the Space and Earth Sciences
+Directorate(1992).
+[22] Usman Mahmood Khan and Muhammad Shahzad. 2022. Estimating soil moisture
+using RF signals. InProceedings of the 28th Annual International Conference
+on Mobile Computing And Networking. ACM, Sydney NSW Australia, 242–254.
+doi:10.1145/3495243.3517025
+[23] Mehmet Kurum, Seung-Bum Kim, Ruzbeh Akbar, and Michael H. Cosh. 2021.
+Surface Soil Moisture Retrievals Under Forest Canopy for L-Band SAR Observa-
+tions Across a Wide Range of Incidence Angles by Inverting a Physical Scattering
+Model.IEEE Journal of Selected Topics in Applied Earth Observations and Re-
+mote Sensing14 (2021), 1741–1753. doi:10.1109/JSTARS.2020.3047883 Conference
+Name: IEEE Journal of Selected Topics in Applied Earth Observations and Remote
+Sensing.
+[24] S. Lambot, E.C. Slob, I. van den Bosch, B. Stockbroeckx, and M. Vanclooster.
+2004. Modeling of ground-penetrating Radar for accurate characterization of
+subsurface electric properties.IEEE Transactions on Geoscience and Remote Sensing
+42, 11 (Nov. 2004), 2555–2568. doi:10.1109/TGRS.2004.834800 Conference Name:
+IEEE Transactions on Geoscience and Remote Sensing.
+[25] Manoj Lamichhane, Sushant Mehan, and Kyle R Mankin. 2025. Soil moisture
+prediction using remote sensing and machine learning algorithms: A review on
+progress, challenges, and opportunities.Remote Sensing17, 14 (2025), 2397.
+[26] Roger H Lang and Jagjeet S Sighu. 1983. Electromagnetic backscattering from a
+layer of vegetation: A discrete approach.IEEE Transactions on Geoscience and
+Remote Sensing1 (1983), 62–71.
+[27] Tien-Hao Liao, Seung-Bum Kim, Shurun Tan, Leung Tsang, Chenxin Su, and
+Thomas J Jackson. 2016. Multiple scattering effects with cyclical correction in
+active remote sensing of vegetated surface using vector radiative transfer theory.
+IEEE Journal of Selected Topics in Applied Earth Observations and Remote Sensing
+9, 4 (2016), 1414–1429.
+[28] Asem Melebari, Piril Nergis, Sepehr Eskandari, Pedro Ramos Costa, and Mahta
+Moghaddam. 2024. Absolute Calibration of a UAV-Mounted Ultra-Wideband
+Software-Defined Radar Using an External Target in the Near-Field.Remote
+Sensing16, 2 (Jan. 2024), 231. doi:10.3390/rs16020231 Publisher: Multidisciplinary
+Digital Publishing Institute.
+[29] Mahta Moghaddam, Sasan Saatchi, and Richard H Cuenca. 2000. Estimating
+subcanopy soil moisture with radar.Journal of Geophysical Research: Atmospheres
+105, D11 (2000), 14899–14911.
+[30] Viet Thang Nguyen et al. 2022. Estimation of vertical plant area density from
+single-return terrestrial LiDAR using L-Vox.Remote Sensing of Environment272
+(2022), 112920. doi:10.1016/j.rse.2022.112920
+[31] Stefan Paulus. 2019. Measuring crops in 3D: using geometry for plant phenotyp-
+ing.Plant Methods15, 1 (2019), 103. doi:10.1186/s13007-019-0490-0
+[32] Aloysius A. Pramudita, Yuyu Wahyu, Syamsul Rizal, Murman D. Prasetio,
+Agung N. Jati, Restu Wulansari, and Harfan H. Ryanu. 2022. Soil Water Content
+Estimation With the Presence of Vegetation Using Ultra Wideband Radar-Drone.
+IEEE Access10 (2022), 85213–85227. doi:10.1109/ACCESS.2022.3197636
+[33] Jiaxin Qian, Jie Yang, Weidong Sun, Lingli Zhao, Lei Shi, Hongtao Shi, Chaoya
+Dang, and Qi Dou. 2025. Multi-Layer and Profile Soil Moisture Estimation
+and Uncertainty Evaluation Based on Multi-Frequency (Ka-, X-, C-, S-, and L-
+Band) and Quad-Polarization Airborne SAR Data from Synchronous Observation
+Experiment in Liao River Basin, China.Water17, 14 (Jan. 2025), 2096. doi:10.
+3390/w17142096 Publisher: Multidisciplinary Digital Publishing Institute.
+[34] Radar Systems. [n. d.]. Zond Aero 500 NG GPR. https://www.radsys.lv/en/
+products-soft/products/prod/26
+[35] Alireza Tabatabaeenejad, Mariko Burgin, and Mahta Moghaddam. 2011. Potential
+of L-band radar for retrieval of canopy and subcanopy parameters of boreal
+forests.IEEE transactions on geoscience and remote sensing50, 6 (2011), 2150–
+2160.
+[36] Alireza Tabatabaeenejad, Mariko Burgin, and Mahta Moghaddam. 2012. Potential
+of L-Band Radar for Retrieval of Canopy and Subcanopy Parameters of Boreal
+Forests.IEEE Transactions on Geoscience and Remote Sensing50, 6 (June 2012),
+2150–2160. doi:10.1109/TGRS.2011.2173349 Conference Name: IEEE Transactions
+on Geoscience and Remote Sensing.
+[37] A. Tabatabaeenejad and M. Moghaddam. 2006. Bistatic scattering from three-
+dimensional layered rough surfaces.IEEE Transactions on Geoscience and Remote
+Sensing44, 8 (Aug. 2006), 2102–2114. doi:10.1109/TGRS.2006.872140
+[38] G. C. Topp, J. L. Davis, and A. P. Annan. 1980. Electromagnetic determination
+of soil water content: Measurements in coaxial transmission lines.Water Re-
+sources Research16, 3 (1980), 574–582. doi:10.1029/WR016i003p00574 _eprint:
+https://agupubs.onlinelibrary.wiley.com/doi/pdf/10.1029/WR016i003p00574.
+[39] My-Linh Truong-Loï, S. Saatchi, and Sermsak Jaruwatanadilok. 2015. Soil Mois-
+ture Estimation Under Tropical Forests Using UHF Radar Polarimetry.IEEE
+Transactions on Geoscience and Remote Sensing53, 4 (April 2015), 1718–1727.
+doi:10.1109/TGRS.2014.2346656 Conference Name: IEEE Transactions on Geo-
+science and Remote Sensing.
+[40] Milad Vahidi, Sanaz Shafian, and William Hunter Frame. 2025. Multi-Modal
+sensing for soil moisture mapping: Integrating drone-based ground penetrating
+radar and RGB-thermal imaging with deep learning.Computers and Electronics
+in Agriculture236 (Sept. 2025), 110423. doi:10.1016/j.compag.2025.110423
+[41] Jeffrey P. Walker, Garry R. Willgoose, and Jetse D. Kalma. 2001. One-
+Dimensional Soil Moisture Profile Retrieval by Assimilation of Near-Surface
+Measurements: A Simplified Soil Moisture Model and Field Application.
+
+
+--- PAGE 14 ---
+Conference’17, July 2017, Washington, DC, USA Jacobs et al.
+(2001). https://journals.ametsoc.org/view/journals/hydr/2/4/1525-7541_2001_
+002_0356_odsmpr_2_0_co_2.xml
+[42] Juexing Wang, Yuda Feng, Gouree Kumbhar, Guangjing Wang, Qiben Yan, Qingxu
+Jin, Robert C. Ferrier, Jie Xiong, and Tianxing Li. 2024. SoilCares: Towards
+Low-cost Soil Macronutrients and Moisture Monitoring Using RF-VNIR Sensing.
+InProceedings of the 22nd Annual International Conference on Mobile Systems,
+Applications and Services(Minato-ku, Tokyo, Japan)(MOBISYS ’24). Association
+for Computing Machinery, New York, NY, USA, 196–209. doi:10.1145/3643832.
+3661868
+[43] Y. Wang et al. 2023. Retrieval and validation of vertical LAI profile derived from
+TLS, ALS and spaceborne laser scanning.International Journal of Remote Sensing
+44, 15-16 (2023), 5001–5025. doi:10.1080/01431161.2023.2214987
+[44] Y. Wang, H. Fang, X. Yao, et al. 2020. Estimation of LAI with the LiDAR Technol-
+ogy: A Review.Remote Sensing12, 20 (2020), 3457. doi:10.3390/rs12203457
+[45] Kaijun Wu, Gabriela Arambulo Rodriguez, Marjana Zajc, Elodie Jacquemin,
+Michiels Clément, Albéric De Coster, and Sébastien Lambot. 2019. A new drone-
+borne GPR for soil moisture mapping.Remote Sensing of Environment235 (Dec.
+2019), 111456. doi:10.1016/j.rse.2019.111456
+[46] Yu-Huan Zhao, Delwyn Moller, Dean Meason, and Mahta Moghaddam. 2025.
+Multifrequency Subsurface Soil Moisture Retrieval for Forest Flows: A Case
+Study in Te Hiku, New Zealand.IEEE Journal of Selected Topics in Applied Earth
+Observations and Remote Sensing18 (2025), 435–445. doi:10.1109/JSTARS.2024.
+3493118 Conference Name: IEEE Journal of Selected Topics in Applied Earth
+Observations and Remote Sensing.

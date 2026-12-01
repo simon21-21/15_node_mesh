@@ -1,0 +1,1555 @@
+
+--- PAGE 1 ---
+Robotics: Science and Systems 2026
+Sydney, Australia, July 13–17, 2026
+1
+Learning What Matters: Adaptive
+Information-Theoretic Objectives for Robot
+Exploration
+Y ouwei Y u1, Jionghao Wang 2, Zhengming Y u2, Wenping Wang 2 and Lantao Liu 1
+1Luddy School of Informatics, Computing, and Engineering, Indiana University, Bloomington, IN, USA
+Email:{youwyu, lantao}@iu.edu
+2Department of Computer Science & Engineering, Texas A&M University, College Station, TX, USA
+Email:{jionghao, yuzhengming, wenping }@tamu.edu
+Abstract—Designing learnable information-theoretic objectives
+for robot exploration remains challenging. Such objectives aim to
+guide exploration toward data that reduces uncertainty in model
+parameters, yet it is often unclear what information the collected
+data can actually reveal. Although reinforcement learning (RL)
+can optimize a given objective, constructing objectives that reﬂect
+parametric learnability is difﬁcult in high-dimensional robotic
+systems. Many parameter directions are weakly observable or
+unidentiﬁable, and even when identiﬁable directions are selected,
+omitted directions can still inﬂuence exploration and distort
+information measures. To address this challenge, we propose
+Quasi-Optimal Experimental Design (Q OED), an adaptive in-
+formation objective grounded in optimal experimental design.
+QOED (i) performs eigenspace analysis of the Fisher information
+matrix to identify an observable subspace and select identiﬁable
+parameter directions, and (ii) modiﬁes the exploration objective
+to emphasize these directions while suppressing nuisance effects
+from non-critical parameters. Under bounded nuisance inﬂuence
+and limited coupling between critical and nuisance directions,
+QOED provides a constant-factor approximation to the ideal
+information objective that explores all parameters. We evaluate
+QOED on simulated and real-world navigation and manipulation
+tasks, where identiﬁable-direction selection and nuisance suppres-
+sion yield performance improvements of 35.23 % and 21.98 %,
+respectively. When integrated as an exploration objective in
+model-based policy optimization, Q OED further improves policy
+performance over established RL baselines.
+I. I NTRODUCTION
+In robot exploration, information-theoretic objectives pro-
+vide a principled mechanism for making effective use of
+limited interaction budgets by encouraging actions that collect
+data reducing uncertainty about unknown quantities. Bayesian
+optimal experimental design (BOED) [
+1] formalizes this idea
+by selecting actions that maximize expected information gain
+about a chosen set of parameters [
+1]. This perspective has
+been used across robotics, including active perception for
+scene representations [
+2–4], sim-to-real transfer via simulator
+calibration [ 5, 6], and manipulation via contact-rich interac-
+tions [ 7]. Due to its statistical rigor, BOED can substantially
+improve exploration efﬁciency by prioritizing informative data.
+Website with additional information, videos, and code: https://www.
+youwei-yu.com/qoed.
+However, the success of BOED-based exploration depends
+on a well-speciﬁed objective—in particular, choosing pa-
+rameters that the collected data can reliably reveal (i.e.,
+that are sufﬁciently observable and identiﬁable). In practice,
+learnability varies widely across settings: geometry can be
+more observable than appearance in active perception [
+2–
+4], and mass/motor properties can be easier to infer than
+aerodynamic effects in system identiﬁcation [ 6]. In challenging
+scenarios, such as a quadruped traversing ice, it may be
+difﬁcult to determine whether abnormal behavior is caused
+by the environment or by degraded actuators [
+8]. When the
+objective is well deﬁned, BOED can also yield interpretable
+behaviors (e.g., rubbing to estimate friction) [
+7]. Nonetheless,
+specifying the “critical” parameters typically requires domain
+expertise and often assumes they can be pre-speciﬁed a priori.
+Moreover, naively ignoring unselected parameters can distort
+information objectives and lead exploration to pursue spurious
+or uninformative directions.
+This work addresses the challenge of adaptively design-
+ing learnable information-theoretic objectives. We focus on
+identifying critical parameters online and reducing the in-
+ﬂuence of nuisance parameters on the exploration objective.
+To this end, we propose Quasi-Optimal Experimental Design
+(QOED). QOED ﬁrst leverages eigenspace analysis of the Fisher
+information matrix to identify an observable subspace and
+select identiﬁable parameter coordinates. It then constructs
+an adaptive information objective that emphasizes the critical
+coordinates while suppressing nuisance directions.
+Our main contributions include:
+1) Identifying Critical Parameters. Many physical param-
+eters in robotic systems are weakly observable or uniden-
+tiﬁable. We analyze the eigenstructure of the FIM to
+characterize an observable subspace and select a compact
+set of identiﬁable parameter directions.
+2) Adaptive Information Objective. The proposed adap-
+tive information-theoretic objective emphasizes critical
+directions of interest while suppressing the inﬂuence of
+nuisance parameters. Under bounded nuisance effects and
+limited coupling between critical and nuisance directions,
+this objective yields a constant-factor approximation to
+
+
+--- PAGE 2 ---
+the ideal objective that explores all parameters.
+3) QOED for Model-Based Policy Optimization. Be-
+yond pure exploration, we integrate Q OED into model-
+based policy optimization (MBPO). We learn a physics-
+conditioned forward dynamics model that enables estima-
+tion of the Q OED objective, and augment the task reward
+with this objective to guide robot exploration.
+II. R ELATED WORK
+Exploration is a central challenge in robotics because real-
+world interaction is expensive. In this section, we review (i)
+exploration methods in RL, (ii) BOED for exploration objec-
+tives, and (iii) model-based policy optimization, highlighting
+the practical gaps that arise when bringing BOED into real-
+world robotic learning.
+A. Learning to Explore
+Exploration in robotics has moved from heuristics-driven [
+9]
+to learning-based methods. In RL, exploration is typically
+implemented through additional reward bonuses and is often
+grouped into two families: uncertainty-driven (information
+gathering) and intrinsic-motivation (curiosity).
+Uncertainty-driven exploration. It encourages actions that
+reduce uncertainty. A common distinction is between: (i)
+uncertainty about learned parameters (e.g., value functions),
+and (ii) irreducible randomness in the environment (e.g.,
+stochastic transitions). In discrete settings, the uncertainty
+can be propagated with Bayesian updates [
+10]. In continuous
+domains, it is often approximated using low-dimensional struc-
+ture [
+11] or ensembles/bootstrapping [ 12, 13]. Exploration is
+then driven by reducing parameter uncertainty [ 10], controlling
+information regret [ 14], or reducing uncertainty in predicted
+returns [ 15]. Irreducible randomness is commonly modeled
+with distributional RL [ 16, 17]. Although theoretically distinct,
+these uncertainty sources often overlap in practice [ 15, 18].
+Curiosity-driven exploration. Curiosity bonuses encour-
+age agents to seek experiences that are either novel or hard
+to predict. For novelty, classic count-based methods in tabular
+RL [
+19] have been extended to continuous spaces using density
+estimation [20, 21]. Go-Explore [ 22] further biases exploration
+by returning to previously discovered states and expanding
+from them. For prediction-based curiosity, Random Network
+Distillation (RND) [
+23] uses the prediction error of a ﬁxed ran-
+dom target network as an intrinsic reward. Related methods use
+forward dynamics prediction [
+24, 25] or inverse dynamics to
+emphasize controllable novelty [ 26]. Physics-based curiosity
+can also be deﬁned through parameter estimation error [ 27],
+but it typically assumes a small and speciﬁed set of parameters.
+B. Bayesian Optimal Experiment Design
+BOED selects experiments (e.g., actions) to maximize ex-
+pected information gain about unknown parameters. However,
+classical BOED typically relies on two assumptions: (i) a
+compact, expert-deﬁned set of parameters, and (ii) an accurate
+probabilistic model for predicting information gain.
+Choosing parameters of interest. BOED traditionally
+assumes key parameters are pre-speciﬁed by experts. With
+a good choice of parameters, BOED has achieved strong
+results in locomotion [
+6], underactuated control [ 28], and
+manipulation [ 7, 29]. However, success hinges on parameters
+that are both observable and identiﬁable (e.g., masses and
+damping in a cart–pendulum system [
+28]). This assumes
+that unselected parameters do not alter experiment utility.
+While active subspaces [
+30] provide tools for dimensionality
+reduction, they are typically applied to static experimental
+design. Standard Bayesian active learning can fail in the
+presence of nuisance parameters [
+31]. Nonetheless, identifying
+nuisance parameters and accounting for their inﬂuence remains
+a signiﬁcant gap.
+Statistical model. In policy learning, the statistical model
+usually represents forward dynamics [
+6]. Robotics applica-
+tions often employ manually-designed physics models with
+Gaussian noise to ensure analytical tractability [
+5–7]. While
+effective in controlled settings, these are sensitive to model
+mismatch. Conversely, model-based reinforcement learning
+(MBRL) excels at learning dynamics [
+32] but often lacks
+the tractable likelihoods required for BOED. Consequently,
+a practical gap persists between predicting the next state and
+estimating the information gain it yields.
+C. Model-Based Policy Optimization
+Much recent progress in robotic RL relies on models that
+can generate large amounts of training experience with little
+additional data collection. These models are typically either
+(i) physics simulators or (ii) learned dynamics models.
+Simulators. Physics simulators act as a library of validated
+physical rules and have enabled impressive sim-to-real transfer
+in agile locomotion and manipulation [
+33–37]. Ongoing work
+continues to improve simulator ﬁdelity and breadth [ 38], but
+accurately modeling every aspect of the real world (e.g., ﬂuids,
+contact micro-effects) remains difﬁcult, and the sim-to-real gap
+can still limit performance.
+Learned world models. MBRL learns a dynamics model
+directly from real experience and uses it to generate imagined
+rollouts in parallel [
+39, 40]. Training policies using imagined
+rollouts from a learned model is often referred to as model-
+based policy optimization [
+39]. Our proposed approach is
+based on this framework, but we emphasize an additional re-
+quirement that is critical for BOED: the model should support
+likelihood-based reasoning about unknown parameters.
+In contrast to existing work, our model is designed to be
+both a forward dynamics model for imagined rollouts and a
+statistical model that supports BOED-driven exploration.
+III. P RELIMINARY
+We study a hidden-parameter Markov decision process
+(MDP) deﬁned by the tuple ⟨S,A, Φ, p 0, P, p (φ), R, T, γ ⟩.
+States are s ∈ S ⊆Rds , actions are a ∈ A ⊆Rda , and
+the hidden parameters are φ∈ Φ⊆ Rm with prior p(φ). The
+initial state is s0∼ p0(s0). Given (st, at, φ), the next state is
+sampled from the transition model P (·|st, at, φ), i.e., st+1∼
+
+
+--- PAGE 3 ---
+p(st+1|st, at, φ). The per-step reward is R :S×A→ R, the
+horizon is T∈ N+, and γ∈ (0, 1] is the discount factor. We
+write a trajectory preﬁx as τt = [s0, a0, s1, . . . , at− 1, st]. For
+a stochastic policy π(a|s), the induced distribution over τt is
+p(τt|φ, π) = p0(s0)
+t− 1∏
+k=0
+π(ak|sk) p(sk+1|sk, ak, φ). (1)
+Problem 1 (Policy learning with an exploration objective) .
+We learn a stochastic policy π(a|s) that maximizes reward
+while also collecting data that helps estimate the hidden
+parameters φ. Concretely, we solve
+π⋆ = arg max
+π∈ Π
+Ep(φ), p (τ |φ, π)
+[
+T − 1∑
+t=0
+γ t
+(
+R(st, at) + αB(φ|τt)
+) ]
+s.t. st+1∼ p(st+1|st, at, φ), st∈S , at∈A , ∀t.
+(2)
+whereB(φ|τt) is an exploration objective computed from
+the trajectory preﬁx τt, and α ≥ 0 controls the trade-off
+between task reward and exploration.
+Across the literature, φ can represent different unknowns,
+ranging from explicit physical parameters [
+5] to weights
+of neural networks [ 41]. In this paper, φ denotes physical
+parameters (e.g., friction). These parameters are interpretable
+and can be used as inputs to a forward dynamics model.
+We focus on physically meaningful parameters to avoid the
+degeneracy caused by arbitrary unit scalings.
+A. Exploration Objective from Information Gain
+We design the exploration objective Bt to encourage col-
+lecting data that is informative about φ. Intuitively, data
+is informative if changing φ would noticeably change the
+likelihood of the observed transitions. We motivate this using
+Bayesian optimal experiment design (BOED) and the Fisher
+information matrix (FIM).
+Deﬁnition 1 (BOED with Fisher Information) . BOED
+chooses a design to maximize the expected information
+gain (EIG) about unknown parameters. In our setting, the
+“design” is the policy π. We quantify the information
+content of a trajectory τt with respect to φ using FIM,
+which measures the sensitivity of the trajectory distribution
+to parameter perturbations. F or a trajectory preﬁxτt, deﬁne
+the score g(τt, φ) :=∇ φ log p(τt|φ, π). The FIM is
+F φ = Eτt∼ p(τt|φ, π)
+[
+g(τt, φ) g(τt, φ)⊤
+]
+, (3)
+assuming standard regularity conditions (Sect. 2.3.1
+in [
+42]). Since the policy π(a|s) and initial state distri-
+bution p(s0) are independent of the parameters φ, their
+gradients vanish. The score depends solely on the transition
+fourier_n1
+7%
+hello_robot_stre
+tch_3
+12%
+arx_l5
+5%
+shadow_dexee
+10%
+robot_soccer_kit
+5%
+google_barkour_v
+b
+7%
+toddlerbot_2xm
+7%
+anybotics_anymal
+_c
+12%
+booster_t1
+7%
+ufactory_xarm7
+7%
+apptronik_apollo
+7%
+agility_cassie
+5%
+unitree_h1
+8%
+unitree_go2
+8%
+bitcraze_crazyfl
+ie_2
+7%
+unitree_g1
+7%
+pndbotics_adam_l
+ite
+7%
+berkeley_humanoi
+d
+8%
+franka_panda
+10%
+boston_dynamics_
+spot
+7%
+stanford_tidybot
+7%
+skydio_x2
+7%
+google_robot
+3%
+aloha
+13%
+tetheria_aero_ha
+nd_open
+3%
+leap_hand
+7%
+Param. Info. Content
+Center %: Informative Params / Total
+gravity_z
+mass_scale
+inertia_scale
+friction_slide
+friction_spin
+friction_roll
+geom_restitution
+joint_damping
+joint_stiffness
+actuator_gain
+Fig. 1: Fisher information matrix values for physical parameters of
+26 representative robots. Color denotes parameter type; size indicates
+information content. The large variation in information distribution
+indicates that information can be concentrated in only a few critical
+physical parameters.
+dynamics:
+∇ φ log p(τt|φ, π) =
+t− 1∑
+k=0
+∇ φ log p(sk+1|sk, ak, φ). (4)
+The full derivation is given in Appendix B.
+To obtain a single scalar measure of informativeness, we
+summarize the FIM using its trace (i.e., T-optimality [ 43]):
+Ideal BOED Objective : BBOED(φ|τt) = tr( F φ) . (5)
+B. Challenges to Address
+The success of BOED-style exploration depends on ideally
+an expert-curated, low-dimensional set of critical parameters.
+This expert curation relies on the implicit assumption that
+other excluded parameters exert negligible inﬂuence on the
+policy exploration. Real robots often provide neither. This
+leads to two questions that we address in this paper:
+Q1 Critical parameter subspace. In high-dimensional sys-
+tems, only a few “critical” parameters affect what the
+information can reveal [
+44, 45] (see Fig. 1 for an illus-
+tration). Can an agent identify these critical parameters
+automatically, without expert assumptions?
+Q2 Subspace-optimal experimental design. Simply opti-
+mizing for critical parameters is insufﬁcient; discarded
+parameters inevitably affect the information objective.
+Consequently, how can we design an objective to com-
+pensate for these unmodeled effects, ensuring the policy
+remains near optimal to the full BOED—the ideal objec-
+tive computed over the entire parameter space?
+
+
+--- PAGE 4 ---
+IV. M ETHOD
+This section details our design of an exploration objective to
+focus on critical parameter directions that are learnable from
+data. Sect. IV -A identiﬁes a compact, non-redundant set of
+critical parameters, and Sect. IV -B introduces Q OED, which
+prioritizes these parameters while suppressing the inﬂuence of
+the remaining ones. Sect.
+IV -C integrates Q OED into model-
+based policy optimization to improve policy performance.
+A. Selecting Critical Parameters
+To answer Q1 presented in Sect.
+III-B, we select critical
+parameters in three steps: (i) estimate the current parameter
+values, (ii) ﬁnd the well-observed subspace via eigenspace
+analysis of the FIM, and (iii) select a compact set of parameter
+coordinates within the observable subspace that are weakly
+correlated with each other, improving identiﬁability.
+Step I – Parameter estimation. Because the FIM de-
+pends on the parameter value, we ﬁrst estimate φ from data.
+Given an observed trajectory preﬁx τ obs
+t with action sequence
+At = [ a0, . . . , at− 1], we estimate φ by matching rollouts to
+the observed trajectory:
+ˆφ = arg min
+φ
+Eτt∼ p(τt|φ, At)
+[
+∥τ obs
+t − τt∥2
+2
+]
+. (6)
+Here p(τt|φ, At) is the trajectory distribution with ﬁxed
+actions At, i.e., p(τt|φ, At) = p(s0) ∏t− 1
+k=0 p(sk+1|sk, ak, φ).
+See Appendix
+B for the derivation. Although differentiability
+would allow gradient-based optimization, we use the cross-
+entropy method (CEM) [
+46], a derivative-free optimizer, which
+is effective in practice [ 5]. We maintain a Gaussian belief
+over parameters, p(φ) =N (µφ, Σφ), and update uncertainty
+approximately as Σφ ←
+(
+F ˆφ + Σ− 1
+φ
+) − 1
+, analogous to
+updates in extended Kalman ﬁltering [ 47]. This Gaussian
+approximation may overestimate uncertainty, but it empirically
+facilitates parameter convergence in our setting [
+7, 47].
+Step II – Identify the well-observed subspace. We use
+eigenvalues and eigenvectors of the FIM to identify the critical
+parts of the parameter space. Eigenvalues indicate how much
+information the trajectory provides along different directions in
+parameter space (larger is better). In high-dimensional settings,
+many FIM eigenvalues are often close to zero [
+44], meaning
+the data carries little information about many directions (as
+shown in Fig.
+1). Eigenvectors indicate which physical pa-
+rameters are contributing together in a particular informative
+direction (in some cases, individual parameters may not be
+separable: different physical parameters can produce nearly
+indistinguishable behavior [
+45], which prevents reliable iden-
+tiﬁcation of individual parameters). We start with the following
+assumption for FIM’s eigen-decomposition.
+Assumption 1 (Regularity). Assume p(τt|φ, π) is contin-
+uously differentiable in φ and its score has bounded norm:
+
+∇ φ log p(τt|φ, π)
+
+≤ δreg, ∀φ∈ Φ,
+for some constant δreg ≥ 0. This holds under standard
+smoothness and boundedness conditions; for example, if φ
+is compact and the score is uniformly bounded.
+Lemma 1. F or any φ ∈ Φ, the FIM F φ ∈ Rm× m
+is symmetric positive semideﬁnite and admits an eigen-
+decomposition
+F φ = WΛW⊤ , Λ = diag(λ 1, . . . , λ m),
+where λ 1 ≥···≥ λ m ≥ 0 and W = [ w1, . . . , wm]∈
+Rm× m is orthonormal. The Fisher information along eigen-
+direction wi equals λ i:
+Eτ ∼ p(τ |φ, π)
+[(
+∇ φ log p(τ|φ, π)⊤ wi
+) 2]
+= λ i.
+Proof: Please refer to Appendix
+C.
+Lemma 1 shows that each eigenvalue λ i measures infor-
+mation along eigen-direction wi. If λ i = 0 , then the score
+has zero projection onto wi, and trajectories provide no
+local information in that direction. The Cram ´er–Rao lower
+bound [ 48] further implies that small λ i correspond to large
+lower bounds on estimation error.
+Proposition 1 (Multivariate Cram ´er–Rao lower
+bound [ 48]). Let ˆφ be any unbiased estimator of the
+true parameters φ. Under standard regularity conditions,
+Cov( ˆφ)⪰ F − 1
+φ ,
+where F φ is the FIM. Consequently,
+E[∥ ˆφ− φ∥2] = tr
+(
+Σ ˆφ
+)
+≥ tr
+(
+F − 1
+φ
+)
+.
+Let δeig > 0 be an eigenvalue threshold and deﬁne the index
+set of well-observed directions o = {i | λ i ≥ δeig}, with
+|o|= n. We partition the eigen-decomposition as
+Λ =
+[
+Λo 0
+0 Λ o
+]
+, W =
+[Wo Wo
+]
+, o ={i|λ i≥ δeig},
+(7)
+where Wo = W[:, o] ∈ Rm× n spans the well-observed
+subspace and Wo∈ Rm× (m− n) spans the weakly observed
+(or unobserved) subspace. Importantly, individual physical pa-
+rameters may not be observable by themselves; the observable
+direction is deﬁned as W⊤
+o φ in the literature [
+30], which
+represents linear combinations of physical parameters.
+Step III – Select identiﬁable parameter coordinates.
+Even if a direction is well observed, it can correspond to a
+linear combination of multiple physical parameters. To obtain
+a compact and interpretable set of coordinates, we select a
+subset of parameter indices k ⊆ {1, . . . , m } that (i) have
+strong components in the well-observed subspace and (ii) are
+not redundant with each other. Let r⊤
+j be the j-th row of
+Wo. Intuitively, rj describes how parameter j loads onto the
+well-observed directions. Selecting indices k gives the row-
+submatrix Wko = W[k, o]∈ R|k|× n. With a budget |k|≤ n,
+
+
+--- PAGE 5 ---
+V anilla BOED Eq. ( 5) Agnostic QOED Eq. ( 9) QOED (ours) Eq. ( 12)
+12
+t0
+12
+t0
+12
+t0
+Vanilla BOED Eq. (5) Agnostic QOED Eq. (9) QOED (ours) Eq. (12)
+Information GainDynamics
+trajectory method step
+Fig. 2: Information gain trajectories. Top: Fisher information
+landscape over mass θ1 and friction θ2 with induced trajectories for
+the box pushing task. Bottom: local geometry of the dynamics. Op-
+timizing information in both parameters can drift off the identiﬁable
+ridge. Restricting the objective to selected coordinates can stay closer
+to the ridge but may still excite non-identiﬁable directions. Our Q OED
+method (Sect.
+IV -B) adds constraints/regularization to suppress these
+directions and keep trajectories near the ridge.
+we choose
+k = arg max
+k⊆{ 1,...,m }: |k|≤ n
+log det
+(
+Wko W⊤
+ko
+)
+s.t.
+⏐
+⏐ cos(ri, rj)
+⏐
+⏐≤ δcos, ∀ i̸= j, i, j ∈ k,
+(8)
+where cos(ri, rj) = r⊤
+i rj/ ∥ri∥∥ rj ∥. The log-determinant term
+favors a diverse set of rows that spans the well-observed
+subspace, and the cosine constraint prevents selecting highly
+correlated parameters. We approximately solve Eq. (
+8) with
+a lazy-greedy procedure [ 49] that adds one index at a time
+and rejects candidates that violate the cosine constraint. In the
+rare case where two parameters induce the same observable
+direction, this procedure keeps only one representative.
+Solution to Q1. Steps I–III output the index set k. We refer
+to the selected coordinates φk = φ[k] as the critical (identi-
+ﬁable) parameters . A straightforward exploration objective is
+the FIM restricted to these coordinates. Let F kk = F φ[k, k]
+be the principal submatrix of the FIM. We deﬁne
+Agnostic QOED Objective : BAgnostic(φ|τt) = tr( F kk) ,
+(9)
+where the term “Agnostic” indicates that this objective ignores
+discarded (i.e., non-critical) parameters.
+B. Adaptive Information-Theoretic Objective
+We now present our Quasi-Optimal Experimental Design
+(QOED). To answer Q2 presented in Sect.
+III-B, Q OED prior-
+itizes information gain in critical parameter coordinates φk
+while suppressing the inﬂuence of the remaining ones. This
+operation is important because non-critical or weakly identi-
+ﬁable parameters can still inﬂuence the dynamics and induce
+non-negligible Fisher information . In such settings, simply
+dropping parameters as in Eq. (
+9) can distort the information
+objective [ 30]. Formally, denote the score as g = [ gk; gk]
+so that F φ = E[gg⊤ ] implies the block form in Eq. ( 10).
+The agnostic objective BAgnostic = tr( F kk) maximizes the
+retained score energy E∥gk∥2
+2 while treating g
+k as irrelevant.
+However, the discarded energy E∥gk∥2
+2 = tr( F
+kk) can be
+non-negligible, and gk can be correlated with gk (via F kk).
+As a result, maximizing tr(F kk) can overestimate how much
+the data truly informs φk: the apparent information may arise
+mainly from correlations with nuisance directions (via F kk).
+Solution to Q2. Let k denote the critical parameter indices
+returned by Sect. IV -A, and let k ={1, 2, . . . , m }\ k be the
+complementary indices. We block-partition the FIM as
+F φ =
+[
+F kk F kk
+F kk F kk
+]
+. (10)
+QOED uses the nuisance-adjusted Fisher information for φk,
+given by the Schur complement 1
+I k|k = F kk− F kk F − 1
+kk F kk. (11)
+We deﬁne the Q OED information objective using the trace:
+QOED Objective : BQOED(φ|τt) = tr
+(
+I k|k
+)
+. (12)
+Algorithm 1: QOED Information Objective
+Input : Trajectories{τt,n}N
+n=1, parameter φ, policy π
+Default: Thresholds of eigenvalue δeig = 0. 1,
+α eig = 0. 01, and similarity δcos = 0. 95
+1 /* Fisher Information Matrix Eq. (
+3) */
+2 F φ(π)≈ 1
+N
+∑N
+n=1 gng⊤
+n , gn =∇ φ log p(τt,n|φ, π)
+3 /* eigen-decomposition */
+4 WΛW⊤ ← F φ(π)
+5 /* Observable Subspace Eq. (
+7) */
+6 δeig← max(δeig, α eig·max diag(Λ))
+7 Split (Λ, W) into (Λo, Wo), (Λ¯o, W¯o) with δeig
+8 /* Identifiable Parameters Eq. (8) */
+9 Greedy select k from Wo with δcos
+10 k←{ 1, 2, . . . , |φ|}\ k
+Return : tr
+(
+F kk
+)
+− tr
+(
+F kkF − 1
+kk F kk
+)
+Alg. 1 summarizes the computation of the Q OED informa-
+tion objective. We use a relative threshold α eig·max diag(Λ)
+to make the eigenvalue split robust to global scalings. Here,
+we also give an interpretation of the Schur complement.
+Partition the score as g = [ gk; g
+k]. Then the Schur comple-
+ment I k|k equals the covariance of the residual score after
+removing the best linear prediction from gk: tr(I k|k) =
+minA E
+[
+∥gk− Agk∥2
+2
+]
+. Thus Q OED rewards information
+about the critical parameters that cannot be linearly predicted
+from the non-critical ones. As shown in Fig.
+2, Q OED stays
+near the identiﬁable ridge while optimizing the full trace drifts
+off the ridge. On the other hand, from an eigen-subspace view-
+point [
+30], projecting the score onto a selected FIM eigenspace
+discards an expected squared score magnitude equal to the
+sum of the omitted eigenvalues (Appendix
+F). The following
+theorem shows that optimizing Q OED is quasi-optimal, in the
+sense that it achieves a constant-factor approximation to the
+full BOED objective.
+1We use the standard stabilization F
+kk ← F kk + ϵI before inversion.
+
+
+--- PAGE 6 ---
+Theorem 1 (Quasi-optimality w.r.t. full BOED) . Make the
+policy dependence explicit by writing F π := F φ in Eq. (3).
+Fix a set of critical indices k (with complement k) and let
+I π
+k|
+k := F π
+kk− F π
+k
+k
+(
+F π
+kk
+) − 1
+F π
+kk. Deﬁne the full BOED
+and Q OED objectives
+BBOED(π) := tr
+(
+F π)
+, BQOED(π) := tr
+(
+I π
+k|
+k
+)
+. (13)
+Let π⋆ ∈ arg maxπ∈ ΠBBOED(π) and
+ˆπ ∈ arg maxπ∈ ΠBQOED(π). Assume F π
+kk ≻ 0 and
+F π
+kk≻ 0 for all π∈ Π and deﬁne
+η = sup
+π∈ Π
+tr(F π
+kk)
+tr(F π
+kk) ,
+β = sup
+π∈ Π
+
+
+
+(
+F π
+kk
+) − 1/ 2
+F π
+k
+k
+(
+F π
+kk
+) − 1/ 2
+
+
+2
+2
+.
+(14)
+If η < ∞ and β < 1, then the Q OED-optimal policy is
+a constant-factor approximation to the full BOED-optimal
+policy:
+tr
+(
+F ˆπ)
+≥ 1− β
+1 + η tr
+(
+F π⋆ )
+. (15)
+Proof: Please refer to Appendix E for a justiﬁcation of
+η and β , an extension to our time-varying k, and a proof
+that the agnostic objective is not quasi-optimal in general.
+C. Policy Learning with Q OED
+We consider Problem 1 in a model-based policy optimiza-
+tion (MBPO) setting [ 39]. Because analytical physics models
+can be mismatched to real dynamics, we learn a differentiable
+dynamics model
+qθ(st+1|st, at, φ) , (16)
+parameterized by θ. Together with a policy π(a|s), this
+induces a trajectory likelihood qθ(τt|φ, π) that serves as a
+surrogate for the real likelihood p(τt|φ, π). We instantiate
+qθ with a shortcut model [
+50]: we sample latent noise δ∼
+N (0, I) and generate a one-step state increment via a transport
+map Tθ,
+δ∼N (0, I), st+1 = st + Tθ(δ, st, at, φ) . (17)
+We train Tθ using the shortcut-model objective [ 50] (Ap-
+pendix A). If Tθ is invertible in δ, then the conditional log-
+density follows by change of variables [ 51]:
+log qθ(st+1|st, at, φ) = log p0(δ)− log|det∇ δTθ(δ, st, at, φ)|,
+(18)
+where p0 is the standard normal density and δ is the la-
+tent satisfying st+1− st = Tθ(δ, st, at, φ). This yields a
+tractable estimate of the FIM; the trajectory-level derivation
+is in Appendix
+B, following Eq. ( 4). We parameterize Tθ
+with a Transformer [ 52]: state, action, and parameter inputs
+are embedded by separate MLPs, processed by a six-block
+Transformer with Adaptive Layer Normalization (AdaLN),
+and mapped to the output by a ﬁnal AdaLN modulation layer.
+Architecture details are in Appendix
+G.
+To learn the policy, we follow the MBPO paradigm [ 40] us-
+ing a learned dynamics model qθ to train a PPO [ 53] policy π.
+Speciﬁcally, we follow the Robotic World Model [ 40] pipeline.
+To prevent catastrophic failure and initialize the dynamics
+model with physics knowledge, we pretrain both the policy
+π and the dynamics model qθ in simulation with domain
+randomization of physics parameters [
+54]. Upon deployment,
+we transition to online learning to bridge the reality gap. At
+each iteration:
+1) Collect a transition (st, at, ˆφ, st+1) with the current policy
+π, where ˆφ is estimated using Eq. (
+6), and update D←
+D∪{ (st, at, ˆφ, st+1)}.
+2) Update dynamics qθ with the shortcut model objective [ 50]
+using data sampled from dataset D.
+3) Roll out imagined trajectories with domain randomization
+branched from states in D under qθ, π, and p(φ). Update
+π with rewards augmented by Alg. 1.
+Exploration terminates when the trace of the parameter pos-
+terior covariance falls below δvar and the dynamics prediction
+error falls below δdyn. The prediction error is measured as the
+horizon-H ℓ2 deviation between real states and model rollouts.
+V. S IMULATION EXPERIMENT
+We evaluate the two questions raised in the preliminary
+section. (Q1) Does the Q OED strategy collect information that
+improves identiﬁcation of unknown parameters? (Q2) Does
+QOED improve policy learning compared with state-of-the-art
+methods? What is the contribution of each component? Finally,
+we compare the learned dynamics model against the purely
+analytical physics model.
+Environments. We evaluate on seven environments in Mu-
+JoCo [
+55], covering locomotion and manipulation platforms:
+Unitree Quadruped Go1-Flat and Go1-Rough (54), Hu-
+manoid G1-Flat and G1-Rough (119), Clearpath V ehicle
+Jackal-Flat and Jackal-Rough (31), and the dexterous
+Inspire-FTP Hand-Rotate (104). The numbers in paren-
+theses denote the dimensionality of the physical parameters.
+Flat and Rough indicate ﬂat ground and uneven terrain,
+respectively. All policies are pretrained in mjlab [
+56] with 100
+episodes, using the mjlab default conﬁguration, and then run
+in MuJoCo with 20 episodes, on a single NVIDIA 4090 GPU.
+In MuJoCo, we use a single robot as a surrogate for real-world
+challenges, and we randomize physics coefﬁcients by sampling
+from mjlab’s default domain randomization distribution. We
+additionally test multiple noise levels, with the ﬁrst level set
+to σ = 0. 025. Full settings are provided in Appendix
+G.
+A. Does Q OED yield informative data?
+In the MuJoCo evaluation, we analyze Q1 using the RMSE
+of (i) parameter estimates and (ii) dynamics predictions. We
+compare Q OED against two ablations. (1) Q OED-AGNOSTIC
+only considers identiﬁable parameters [
+5, 6], deﬁned in Eq. ( 9)
+as BAgnostic(φ|τt) = tr ( F kk), which is agnostic to the
+discarded parameters. (2) B OED is the canonical and ideal
+formulation that uses all parameters, deﬁned in Eq. ( 5) as
+
+
+--- PAGE 7 ---
+Go1 Flat
+ Go1 Rough
+ G1 Flat
+ G1 Rough
+ Jackal Flat
+ Jackal Rough
+ Hand Rotate
+Go1-Flat Go1-Rough G1-Flat G1-Rough Jackal-Flat Jackal-Rough Hand-Rotate
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Norm. Episodic Reward
+QOED-Physics
+QOED (Ours)
+QOED-Agnostic
+BOED
+Domain-Random
+SAC-Adapt
+Disagreement
+Fig. 3: Policy performance across diverse robot environments. Q OED-PHYSICS with ground-truth physics consistently outperforms baselines,
+validating our adaptive information objective. Q OED with learned dynamics also performs well, highlighting the promise of learned models
+for exploration.
+BBOED(φ|τt) = tr ( F φ). We do not include an “observable-
+subspace” BOED variant because the observable directions
+W⊤
+o φ need not map uniquely to physical parameters. All
+methods use the same CEM optimizer and learned dynamics
+model, running 5 optimization steps with 2048 samples per
+step. Following [
+57], we use α = 1 , H = 2 s , δvar = 0 . 052,
+and δdyn = 1 as defaults.
+Results. Table I reports (i) the RMSE of parameter estimates
+and (ii) the RMSE of dynamics prediction when using the
+within-episode parameter estimate, averaged over 25 random
+seeds per scenario. Across all scenarios and noise levels,
+QOED achieves the strongest dynamics-prediction RMSE and
+competitive parameter-estimation RMSE. Q OED improves dy-
+namics prediction by 21.98% over Q OED-AGNOSTIC and by
+35.23% over B OED. B OED often produces poor estimates
+because it does not explicitly account for observability and
+can allocate exploration effort to directions that are hard to
+learn. Q OED-AGNOSTIC restricts exploration to the identiﬁ-
+able subspace, but it still underperforms Q OED because it
+treats the discarded parameters as irrelevant; in practice, these
+dropped directions can remain coupled to the critical ones
+and degrade estimation. Although the parameter estimation
+RMSE is similar across methods, the prediction RMSE differs
+because not all parameters contribute equally to the dynam-
+ics. Q OED gathers data that is informative about the critical
+parameters while reducing the inﬂuence of the dropped ones,
+enabling CEM to recover the parameters that matter most for
+accurate prediction. Our CEM runtime averages 6. 3 ms and
+FIM estimation runtime averages 28. 3 ms. Overall, the results
+highlight the importance of identifying critical parameters and
+suppressing the inﬂuence of discarded directions.
+Why dynamics prediction improves despite similar pa-
+rameter errors? To explain why dynamics-prediction RMSE
+can improve even when aggregate parameter RMSE changes
+less, we perform a post-hoc attribution analysis. Speciﬁcally,
+by ﬁxing all non-critical parameters to their ground-truth
+Env. Noise QOED (Ours) QOED-Agnostic BOED
+Param. Est. ↓ Dyn. Pred. ↓ Param. Est. ↓ Dyn. Pred. ↓ Param. Est. ↓ Dyn. Pred. ↓
+Go1
+1σ 848. 29 ± 26. 95 28.57 ± 4.56 847 .95 ± 27.0 59. 64 ± 18. 08 848 . 15 ± 26. 92 119. 04 ± 94. 74
+2σ 847.89 ± 27.0 32 .22 ± 4.97 848. 08 ± 26. 99 73 . 16 ± 35. 84 847. 91 ± 27. 0 59 . 36 ± 22. 39
+3σ 847. 98 ± 26. 99 37.91 ± 5.17 833. 94 ± 25. 42 47 . 19 ± 10. 54 825.69 ± 27.69 101. 88 ± 9. 51
+G1
+1σ 963.02 ± 33.73 37 .65 ± 1.24 1059. 73 ± 30. 58 39. 52 ± 1. 75 1014 . 05 ± 56. 02 44. 93 ± 2. 43
+2σ 1051.11 ± 35.28 35 .61 ± 0.88 1063. 02 ± 33. 95 37. 18 ± 1. 02 1062 . 99 ± 33. 74 40. 73 ± 1. 23
+3σ 1063. 17 ± 33. 72 35.49 ± 0.70 1063. 11 ± 33. 75 43 . 46 ± 1. 27 1063.05 ± 33.73 44. 52 ± 1. 45
+Jackal
+1σ 291.81 ± 75.29 1 .00 ± 0.13 369. 74 ± 102. 23 1. 02 ± 0. 11 370 . 74 ± 101. 87 1. 01 ± 0. 08
+2σ 296.90 ± 66.54 1 .64 ± 0.11 348. 36 ± 91. 93 1 . 73 ± 0. 16 363. 12 ± 99. 15 6 . 57 ± 3. 34
+3σ 293.43 ± 63.38 2 .64 ± 0.25 360. 77 ± 87. 60 4 . 92 ± 2. 40 375. 36 ± 95. 16 5 . 29 ± 2. 38
+Hand
+1σ 50.98 ± 3.89 3 .55 ± 0.57 52. 68 ± 2. 72 4 . 66 ± 0. 68 52. 68 ± 2. 84 4 . 75 ± 0. 69
+2σ 51.74 ± 3.7 3 .86 ± 0.55 52. 59 ± 2. 99 4 . 57 ± 0. 63 52. 67 ± 2. 72 4 . 72 ± 0. 67
+3σ 52.59 ± 2.99 4 .8 ± 0.61 53. 18 ± 2. 91 5 . 16 ± 0. 69 52. 68 ± 2. 72 5 . 04 ± 0. 7
+TABLE I: Parameter-estimation and dynamics-prediction RMSE ( ×100), averaged over 25 seeds and (when available) over Flat and
+Rough environments. Lower is better; best results are in bold, and least favorable results are in gray.
+
+
+--- PAGE 8 ---
+values, we measure how much of the dynamics-prediction
+error is explained by the identiﬁed critical parameter set. The
+critical parameters account for 65. 9% (Go1), 53. 1% (G1),
+51. 9% (Jackal), and 47. 2% (Hand) of the total dynamics-
+prediction error. For G1, for example, Q OED identiﬁes only 16
+parameters (13. 4% of the full parameter space), indicating that
+a compact identiﬁable subset can explain a disproportionate
+share of dynamics prediction.
+Robustness to Hyperparameters. We assess Q OED robust-
+ness to δeig, α eig, and δcos using a grid search. We sweep
+δeig∈ [0. 05, 0. 5] (step 0. 05), α eig∈ [0. 005, 0. 05] (step 0. 005),
+and δcos∈ [0. 9, 0. 99] (step 0. 01). In Jackal environment,
+QOED achieves an average dynamics prediction RMSE of
+2. 42± 0. 11, while Q OED-AGNOSTIC yields 4. 77± 2. 51. These
+results indicate that Q OED is robust to the choice of hyperpa-
+rameters over a wide range. While better settings may exist
+for speciﬁc tasks, we use our defaults because they are simple
+and perform well.
+B. Does Q OED help policy learning?
+Baselines and Ablations. We compare against the following
+strong exploration baselines. (1) SAC-ADAPT (SAC [
+58]) adap-
+tively tunes the weights of task and exploration rewards [ 59]
+to balance exploration and performance. (2) D ISAGREEMENT
+(SAC) follows an explore-then-exploit schedule: it maximizes
+an exploration reward for the ﬁrst 25% of interactions, then
+switches to maximizing task reward [
+60–62]. We use ensemble
+disagreement as the exploration reward, computed from an
+ensemble of ﬁve learned dynamics. (3) D OMAIN-RANDOM
+trains PPO with domain randomization (DR) [
+54] using mjlab
+settings. We also evaluate Q OED ablations: (4) QOED-PHYSICS
+(ﬁnite differences with ground-truth simulator physics), (5)
+QOED-AGNOSTIC (matching prior settings [ 5, 6]), and (6)
+BOED [1]. PPO and SAC follow Stable-Baselines3 [ 63] (with
+adjustments in Appendix G). For fairness, all methods except
+QOED-PHYSICS use our learned dynamics for policy optimiza-
+tion.
+Results. Fig. 3 answers Q2 by reporting episodic task re-
+ward (excluding exploration reward), averaged over ten seeds.
+Results are normalized to [0, 1] per environment for compa-
+rability. QOED-PHYSICS performs best across all environments
+since it has access to ground-truth physics, conﬁrming that
+when the dynamics model is accurate, Q OED can achieve
+strong policy performance. In contrast, B OED is greedy for
+information, leading to weaker policies. Q OED-AGNOSTIC fo-
+cuses on critical parameters but underperforms Q OED because
+it ignores the inﬂuence of dropped parameters; as in the previ-
+ous experiment, poorer dynamics estimates yield miscalibrated
+physics during policy optimization. A similar issue appears in
+DOMAIN-RANDOM, where broad domain-randomization priors
+do not efﬁciently improve online performance. D ISAGREEMENT
+is a strong baseline by targeting regions of high dynamics-
+model uncertainty, an approach that is effective in model-based
+RL (e.g., PETS [
+64]) compared to SAC baselines. Nonetheless,
+in our robotics scenarios, conditioning the dynamics model on
+physics parameters yields further gains; see Scaffolder [
+65] for
+	,
+	,
+	,	
+((''&'"
+
+&'$#
+
+''!)!&%
+
+'((
+ 
+  
+	,
+	,
+	,	
+	
+'!)!&%''&'
+
+ 
+  
+
+ 
+  
+	
+!$(*'(  +(!(  %&()!
+Fig. 4: Rod balancing demonstration and parameter-estimation error
+bars. Our Q OED identiﬁes the parameters quickly and accurately.
+a broader discussion of incorporating privileged information
+in dynamics models. Q OED performance drops in G1-Rough
+because the learned dynamics model does not reliably capture
+the critical parameters during early learning. Appendix
+H
+provides further result analysis of the learned dynamics model.
+VI. R EAL -W ORLD EXPERIMENT
+We evaluate Q1 and Q2 in real-world experiments on two
+platforms: a Franka Emika Panda arm (manipulation) and a
+Clearpath Jackal mobile vehicle (navigation).
+A. Rod balance
+This section primarily answers Q1, since the Franka setup
+provides high-accuracy reference measurements for compar-
+ison. We use the same ablations as in Sect.
+V -B. Note that
+QOED-PHYSICS updates the real-to-sim residual distribution
+using an unscented Kalman ﬁlter [ 66].
+Environment. We use a Franka Emika Panda equipped with
+a RealSense D435i camera ( 30 Hz) and an NVIDIA 4090
+GPU. The robot must identify the mass, inertia, and friction
+of three cubes, then pick the cube with the highest friction
+and balance the stacked cubes (Fig.
+4). We create three task
+variants by randomly stacking the cubes. For each variant and
+each method, we run six trials.
+Results. Despite the apparent simplicity of the task, the
+ablations often fail. Q OED achieves an 89% success rate,
+whereas Q OED-PHYSICS, B OED, and Q OED-AGNOSTIC achieve
+42%, 8%, and 17%, respectively. Failures are typically caused
+by center-of-mass misalignment: an error of only 2 cm is
+sufﬁcient to topple the stack, contributing to the low success
+rate of Q OED-PHYSICS. During exploration, Q OED adopts a
+simple objective-adaptation strategy—ﬁrst identifying mass
+and inertia, then estimating friction—leading to faster param-
+eter convergence (Fig.
+4). The parameter estimation curve is
+not smoothed, as we opt to present the raw results rather
+
+
+--- PAGE 9 ---
+5m
+100%
+67%
+67% 0%
+75%
+33%
+8%
+5m
+83%
+67%
+33%0% 67%
+33%
+0%
+0 40 80 120
+0.000
+0.025
+0.050
+0.075Dyn. Pred. RMSE
+Motor Malfunction
+0 20 40 60
+0.000
+0.025
+0.050
+0.075
+Adversarial Force
+0 20 40 60
+0.025
+0.050
+0.075
+0.100
+Forest
+0 40 80 120
+0.0
+0.3
+0.6
+0.9Cumul. Info Gain
+0 20 40 60
+0.0
+0.3
+0.6
+0.9
+0 20 40 60
+[Timestep]
+0.0
+0.3
+0.6
+0.9
+QOED (ours) QOED-Agnostic QOED-Physics BOED
+Fig. 5: Real-world snapshots with success rates shown in the text
+boxes. QOED achieves the highest success rate and the lowest dynam-
+ics prediction RMSE. By explicitly suppressing nuisance directions, it
+attains the highest cumulative information gain across environments.
+than apply the ﬁlters. Although Q OED-AGNOSTIC targets a
+similar objective-adaptation strategy, it does not account for
+the inﬂuence of friction when estimating mass, making the
+resulting exploration behavior (e.g., hefting the cube) less
+reliable. Even with the Franka arm’s accurate sensing, jointly
+identifying mass/inertia and friction is challenging, which
+helps explain the poor performance of Q OED-AGNOSTIC and
+BOED.
+B. Wild Wheeled Navigation
+This section further evaluates Q1 and Q2 in real-world
+navigation. Since ground-truth parameters are unavailable, we
+use the dynamics prediction RMSE as the primary indicator.
+We use the same baselines and ablations as in Sect.
+V -B.
+Environment. We use a Clearpath Jackal equipped with
+an OS1-64 LiDAR for LiDAR–inertial odometry [ 67, 68]
+at 100 Hz and a RealSense D435i camera for navigation at
+30 Hz; all computation runs on a Jetson Orin SoC. We evalu-
+ate three scenarios and a transition: Motor Malfunction
+(front-left wheel axle broken), Adversarial Force (tow-
+ing a cart loaded with rocks), and Forest under Motor
+Malfunction. The robot must reach a goal while avoiding
+sparse obstacles. After Adversarial Force , we unload
+the trailer and move it to the Forest environment. For each
+scenario, we run six trials.
+Results. Fig. 5 reports real-world trajectories together with
+success rate, dynamics prediction RMSE, and normalized cu-
+mulative information gain. Q OED reaches the goal by quickly
+identifying key parameters, whereas baselines often crash due
+to miscalibrated physical coefﬁcients. It also achieves the
+highest cumulative information gain across scenarios. Q OED
+ﬁrst identiﬁes mass and friction, then diagnoses wheel-related
+effects and longitudinal force while suppressing other coupled
+directions, yielding faster and more stable estimation than
+QOED-AGNOSTIC; B OED estimation often fails to converge. In
+the recorded data, Q OED spends 52. 5 % of exploration time on
+mass and friction, whereas Q OED-AGNOSTIC and B OED spend
+87. 5 % and 89. 5 %, respectively, which slows exploration and
+degrades estimation of motor and adversarial-force effects. In
+the real world, the learned dynamics model further improves
+performance over Q OED-PHYSICS, beneﬁting from the data
+efﬁciency of MBRL. D ISAGREEMENT is also strong due to
+its ensemble-based uncertainty signal, whereas S AC-ADAPT
+exhibits wobbling behaviors that are uninformative for policy
+learning and can lead to obstacle collisions. See Appendix
+H
+for additional discussions.
+C. Discussions and Limitations.
+Although the SAC-based baselines perform poorly in our
+scenarios, they are usually more general than our MBPO
+setup because we require physics parameterization to deﬁne
+the exploration objective. One way to relax this requirement
+is to learn a latent parameterization (e.g., with a variational
+autoencoder) and perform exploration in the latent space. In
+the real world, limited training time also leads to less reﬁned
+behavior than in simulation: BOED-style objectives can be
+difﬁcult to learn with RL, as observed in prior work [
+5, 6]. This
+creates a tension between objective complexity and exploration
+efﬁciency, which remains an important direction for future
+work.
+VII. C ONCLUSION AND FUTURE WORK
+We presented Quasi-Optimal Experimental Design (QOED),
+an adaptive information objective for robot exploration.
+Grounded in optimal experimental design, Q OED identiﬁes
+critical parameters online and prioritizes them while suppress-
+ing nuisance directions. Extensive simulation and real-world
+experiments show that Q OED collects informative data and
+efﬁciently reduces model error. We also demonstrate beneﬁts
+in model-based policy optimization with a learned dynamics
+model, allowing Q OED to outperform purely physics-based
+analytical models. Finally, we plan to extend Q OED to broader
+robot learning problems, such as meta-learning RL update
+rules by treating them as parameters of interest, or optimizing
+the hyperparameters of differentiable algorithms, including
+differentiable MPC.
+
+
+--- PAGE 10 ---
+REFERENCES
+[1] Tom Rainforth, Adam Foster, Desi R Ivanova, and Fred-
+die Bickford Smith. Modern Bayesian experimental
+design. Statistical Science , 39(1):100–114, 2024.
+[2] Wen Jiang, Boshu Lei, and Kostas Daniilidis. Fisherrf:
+Active view selection and uncertainty quantiﬁcation for
+radiance ﬁelds using ﬁsher information
+. arXiv preprint
+arXiv:2311.17874, 2023.
+[3] Y uhan Xie, Yixi Cai, Yinqiang Zhang, Lei Y ang, and
+Jia Pan. GauSS-MI: Gaussian Splatting Shannon Mutual
+Information for Active 3D Reconstruction . In Proceed-
+ings of Robotics: Science and Systems , LosAngeles, CA,
+USA, June 2025.
+[4] Matthew Strong, Boshu Lei, Aiden Swann, Wen Jiang,
+Kostas Daniilidis, and Monroe Kennedy. Next Best
+Sense: Guiding Vision and Touch with FisherRF for
+3D Gaussian Splatting
+. In 2025 IEEE International
+Conference on Robotics and Automation (ICRA) , pages
+3204–3210, 2025.
+[5] Marius Memmel, Andrew Wagenmaker, Chuning Zhu,
+Dieter Fox, and Abhishek Gupta. ASID: Active Explo-
+ration for System Identiﬁcation in Robotic Manipulation .
+In The Twelfth International Conference on Learning
+Representations, 2024.
+[6] Nikhil Sobanbabu, Guanqi He, Tairan He, Y uxiang Y ang,
+and Guanya Shi. Sampling-based system identiﬁcation
+with active exploration for legged robot sim2real learn-
+ing
+. arXiv preprint arXiv:2505.14266 , 2025.
+[7] Hrishikesh Sathyanarayan and Ian Abraham. Behavior
+Synthesis via Contact-Aware Fisher Information Max-
+imization
+. In Proceedings of Robotics: Science and
+Systems, LosAngeles, CA, USA, June 2025.
+[8] Parker Ewen, Hao Chen, Y uzhen Chen, Anran Li, Anup
+Bagali, Gitesh Gunjal, and Ram V asudevan. Y ou’ve Got
+to Feel It To Believe It: Multi-Modal Bayesian Inference
+for Semantic and Property Prediction
+. In Proceedings of
+Robotics: Science and Systems , Delft, Netherlands, July
+2024.
+[9] C. Cao, H. Zhu, Z. Ren, H. Choset, and J. Zhang. Rep-
+resentation granularity enables time-efﬁcient autonomous
+exploration in large, complex worlds
+. Science Robotics ,
+8(80):eadf0970, 2023.
+[10] Richard Dearden, Nir Friedman, Stuart Russell, et al.
+Bayesian Q-learning . Aaai/iaai, 1998:761–768, 1998.
+[11] Kamyar Azizzadenesheli, Emma Brunskill, and Ani-
+mashree Anandkumar. Efﬁcient exploration through
+bayesian deep q-networks . In 2018 Information Theory
+and Applications Workshop (ITA) , pages 1–9. IEEE,
+2018.
+[12] Ian Osband, Benjamin V an Roy, and Zheng Wen. Gen-
+eralization and Exploration via Randomized V alue Func-
+tions
+. In Maria Florina Balcan and Kilian Q. Weinberger,
+editors, Proceedings of The 33rd International Confer-
+ence on Machine Learning , volume 48 of Proceedings
+of Machine Learning Research , pages 2377–2386, New
+Y ork, New Y ork, USA, 20–22 Jun 2016. PMLR.
+[13] Ian Osband, Benjamin V an Roy, Daniel J. Russo, and
+Zheng Wen. Deep Exploration via Randomized V alue
+Functions. Journal of Machine Learning Research , 20
+(124):1–62, 2019.
+[14] Johannes Kirschner and Andreas Krause. Information Di-
+rected Sampling and Bandits with Heteroscedastic Noise .
+In S ´ebastien Bubeck, Vianney Perchet, and Philippe
+Rigollet, editors, Proceedings of the 31st Conference On
+Learning Theory , volume 75 of Proceedings of Machine
+Learning Research , pages 358–384. PMLR, 06–09 Jul
+2018.
+[15] Thomas M Moerland, Joost Broekens, and Catholijn M
+Jonker. Efﬁcient exploration with double uncertain value
+networks. arXiv preprint arXiv:1711.10789 , 2017.
+[16] Marc G Bellemare, Will Dabney, and R ´emi Munos.
+A distributional perspective on reinforcement learning .
+In International conference on machine learning , pages
+449–458. PMLR, 2017.
+[17] Borislav Mavrin, Hengshuai Y ao, Linglong Kong, Kai-
+wen Wu, and Y aoliang Y u. Distributional reinforcement
+learning for efﬁcient exploration . In International con-
+ference on machine learning , pages 4424–4434. PMLR,
+2019.
+[18] Nikolay Nikolov, Johannes Kirschner, Felix Berkenkamp,
+and Andreas Krause. Information-Directed Exploration
+for Deep Reinforcement Learning . In International
+Conference on Learning Representations , 2019.
+[19] Haoran Tang, Rein Houthooft, Davis Foote, Adam
+Stooke, OpenAI Xi Chen, Y an Duan, John Schulman,
+Filip DeTurck, and Pieter Abbeel.
+#exploration: a study
+of count-based exploration for deep reinforcement learn-
+ing
+. In I. Guyon, U. V on Luxburg, S. Bengio, H. Wallach,
+R. Fergus, S. Vishwanathan, and R. Garnett, editors,
+Advances in Neural Information Processing Systems ,
+volume 30. Curran Associates, Inc., 2017.
+[20] Marc Bellemare, Sriram Srinivasan, Georg Ostrovski,
+Tom Schaul, David Saxton, and Remi Munos.
+Unifying
+Count-Based Exploration and Intrinsic Motivation . In
+D. Lee, M. Sugiyama, U. Luxburg, I. Guyon, and R. Gar-
+nett, editors, Advances in Neural Information Processing
+Systems, volume 29. Curran Associates, Inc., 2016.
+[21] Leshem Choshen, Lior Fox, and Y onatan Loewenstein.
+Dora the explorer: Directed outreaching reinforcement
+action-selection
+. arXiv preprint arXiv:1804.04012 , 2018.
+[22] Adrien Ecoffet, Joost Huizinga, Joel Lehman, Kenneth O
+Stanley, and Jeff Clune. First return, then explore .
+Nature, 590(7847):580–586, 2021.
+[23] Y uri Burda, Harrison Edwards, Amos Storkey, and Oleg
+Klimov. Exploration by random network distillation .
+arXiv preprint arXiv:1810.12894 , 2018.
+[24] Bradly C Stadie, Sergey Levine, and Pieter Abbeel.
+Incentivizing exploration in reinforcement learning
+with deep predictive models
+. arXiv preprint
+arXiv:1507.00814, 2015.
+[25] Pierre-Yves Oudeyer, Frdric Kaplan, and V erena V .
+
+
+--- PAGE 11 ---
+Hafner. Intrinsic Motivation Systems for Autonomous
+Mental Development . IEEE Transactions on Evolution-
+ary Computation , 11(2):265–286, 2007.
+[26] Deepak Pathak, Pulkit Agrawal, Alexei A. Efros, and
+Trevor Darrell. Curiosity-driven Exploration by Self-
+supervised Prediction . In ICML, 2017.
+[27] Misha Denil, Pulkit Agrawal, Tejas D Kulkarni, Tom
+Erez, Peter Battaglia, and Nando De Freitas. Learning
+to perform physics experiments via deep reinforcement
+learning
+. arXiv preprint arXiv:1611.01843 , 2016.
+[28] Andrew D. Wilson, Jarvis A. Schultz, and Todd D.
+Murphey. Trajectory Synthesis for Fisher Information
+Maximization. IEEE Transactions on Robotics , 30(6):
+1358–1370, 2014.
+[29] Rafael Oliveira, Dino Sejdinovic, David Howard, and
+Edwin V . Bonilla. Bayesian Adaptive Calibration and
+Optimal Design. In The Thirty-eighth Annual Conference
+on Neural Information Processing Systems , 2024.
+[30] Paul G. Constantine. Active Subspaces . Society for
+Industrial and Applied Mathematics, Philadelphia, PA,
+2015.
+[31] Sabina J. Sloman, Ayush Bharti, Julien Martinelli, and
+Samuel Kaski.
+Bayesian Active Learning in the Presence
+of Nuisance Parameters . In The 40th Conference on
+Uncertainty in Artiﬁcial Intelligence , 2024.
+[32] Nicklas Hansen, Hao Su, and Xiaolong Wang. TD-
+MPC2: Scalable, Robust World Models for Continuous
+Control
+. In The Twelfth International Conference on
+Learning Representations , 2024.
+[33] David Hoeller, Nikita Rudin, Dhionis Sako, and Marco
+Hutter. ANYmal parkour: Learning agile navigation for
+quadrupedal robots . Science Robotics , 9(88):eadi7566,
+2024.
+[34] Ziwen Zhuang, Shenzhe Y ao, and Hang Zhao. Humanoid
+Parkour Learning . In 8th Annual Conference on Robot
+Learning, 2024.
+[35] Fabian Jenelten, Junzhe He, Farbod Farshidian, and
+Marco Hutter. DTC: Deep Tracking Control . Science
+Robotics, 9(86):eadh5401, 2024.
+[36] Ankur Handa, Arthur Allshire, Viktor Makoviychuk,
+Aleksei Petrenko, Ritvik Singh, Jingzhou Liu, Denys
+Makoviichuk, Karl V an Wyk, Alexander Zhurkevich,
+Balakumar Sundaralingam, and Y ashraj Narang.
+DeX-
+treme: Transfer of Agile In-hand Manipulation from
+Simulation to Reality
+. In 2023 IEEE International
+Conference on Robotics and Automation (ICRA) , pages
+5977–5984, 2023.
+[37] Marcel Torne Villasevil, Anthony Simeonov, Zechu Li,
+April Chan, Tao Chen, Abhishek Gupta, and Pulkit
+Agrawal.
+Reconciling Reality through Simulation: A
+Real-To-Sim-to-Real Approach for Robust Manipulation .
+In Proceedings of Robotics: Science and Systems , Delft,
+Netherlands, July 2024.
+[38] Newton Contributors. Newton: GPU-accelerated physics
+simulation for robotics, and simulation research. , 2025.
+[39] Michael Janner, Justin Fu, Marvin Zhang, and Sergey
+Levine. When to Trust Y our Model: Model-Based Policy
+Optimization. In H. Wallach, H. Larochelle, A. Beygelz-
+imer, F. d'Alch ´e-Buc, E. Fox, and R. Garnett, editors,
+Advances in Neural Information Processing Systems ,
+volume 32. Curran Associates, Inc., 2019.
+[40] Chenhao Li, Andreas Krause, and Marco Hutter. Robotic
+world model: A neural network simulator for ro-
+bust policy optimization in robotics
+. arXiv preprint
+arXiv:2501.10100, 2025.
+[41] Runa Eschenhagen, Alexander Immer, Richard E Turner,
+Frank Schneider, and Philipp Hennig. Kronecker-
+Factored Approximate Curvature for Modern Neural Net-
+work Architectures
+. In Thirty-seventh Conference on
+Neural Information Processing Systems , 2023.
+[42] Mark J Schervish. Theory of statistics . Springer Science
+& Business Media, 2012.
+[43] Friedrich Pukelsheim. Optimal Design of Experiments .
+Society for Industrial and Applied Mathematics, 2006.
+[44] Ryo Karakida, Shotaro Akaho, and Shun-ichi Amari.
+Universal statistics of ﬁsher information in deep neural
+networks: Mean ﬁeld approach
+. In The 22nd Interna-
+tional Conference on Artiﬁcial Intelligence and Statistics ,
+pages 1032–1041. PMLR, 2019.
+[45] Franz-Georg Wieland, Adrian L. Hauber, Marcus Rosen-
+blatt, Christian T ¨onsing, and Jens Timmer. On structural
+and practical identiﬁability . Current Opinion in Systems
+Biology, 25:60–69, 2021. ISSN 2452-3100.
+[46] Reuven Rubinstein. The cross-entropy method for com-
+binatorial and continuous optimization . Methodology and
+computing in applied probability , 1(2):127–190, 1999.
+[47] Tanner Schmidt, Richard Newcombe, and Dieter Fox.
+DART: Dense Articulated Real-Time Tracking . In Pro-
+ceedings of Robotics: Science and Systems , Berkeley,
+USA, July 2014.
+[48] C. Radhakrishna Rao. Minimum variance and the esti-
+mation of several parameters . Mathematical Proceedings
+of the Cambridge Philosophical Society , 43(2):280–283,
+1947.
+[49] Michel Minoux. Accelerated greedy algorithms for
+maximizing submodular set functions . In J. Stoer, editor,
+Optimization Techniques, pages 234–243, Berlin, Heidel-
+berg, 1978. Springer Berlin Heidelberg. ISBN 978-3-
+540-35890-9.
+[50] Kevin Frans, Danijar Hafner, Sergey Levine, and Pieter
+Abbeel.
+One Step Diffusion via Shortcut Models . In
+The Thirteenth International Conference on Learning
+Representations, 2025.
+[51] Ricky TQ Chen, Y ulia Rubanova, Jesse Bettencourt,
+and David K Duvenaud.
+Neural ordinary differential
+equations. Advances in neural information processing
+systems, 31, 2018.
+[52] Ashish V aswani, Noam Shazeer, Niki Parmar, Jakob
+Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser,
+and Illia Polosukhin.
+Attention is All you Need . In
+Advances in Neural Information Processing Systems ,
+volume 30. Curran Associates, Inc., 2017.
+
+
+--- PAGE 12 ---
+[53] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec
+Radford, and Oleg Klimov. Proximal policy optimization
+algorithms. arXiv preprint arXiv:1707.06347 , 2017.
+[54] Xiaoyu Chen, Jiachen Hu, Chi Jin, Lihong Li, and Liwei
+Wang. Understanding Domain Randomization for Sim-
+to-real Transfer. In International Conference on Learning
+Representations, 2022.
+[55] Emanuel Todorov, Tom Erez, and Y uval Tassa. MuJoCo:
+A physics engine for model-based control . In 2012
+IEEE/RSJ International Conference on Intelligent Robots
+and Systems , pages 5026–5033. IEEE, 2012.
+[56] Kevin Zakka, Qiayuan Liao, Brent Yi, Louis Le Lay,
+Koushil Sreenath, and Pieter Abbeel.
+mjlab: A
+Lightweight Framework for GPU-Accelerated Robot
+Learning
+. 2026.
+[57] Alejandro Murillo-Gonz ´alez and Lantao Liu. Action
+Flow Matching for Continual Robot Learning . In Pro-
+ceedings of Robotics: Science and Systems , Los Angeles,
+CA, USA, June 2025.
+[58] Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and
+Sergey Levine. Soft actor-critic: Off-policy maximum
+entropy deep reinforcement learning with a stochastic
+actor
+. In International conference on machine learning ,
+pages 1861–1870. Pmlr, 2018.
+[59] Eric Chen, Hong Zhang-Wei, Joni Pajarinen, and Pulkit
+Agrawal. Redeeming intrinsic rewards via constrained
+optimization. In Advances in Neural Information Pro-
+cessing Systems (NeurIPS) , 2022.
+[60] Deepak Pathak, Dhiraj Gandhi, and Abhinav Gupta. Self-
+Supervised Exploration via Disagreement . In ICML,
+2019.
+[61] Ramanan Sekar, Oleh Rybkin, Kostas Daniilidis, Pieter
+Abbeel, Danijar Hafner, and Deepak Pathak. Planning
+to Explore via Self-Supervised World Models . In ICML,
+2020.
+[62] Russell Mendonca, Oleh Rybkin, Kostas Daniilidis,
+Danijar Hafner, and Deepak Pathak. Discovering and
+Achieving Goals via World Models . In M. Ranzato,
+A. Beygelzimer, Y . Dauphin, P .S. Liang, and J. Wortman
+V aughan, editors, Advances in Neural Information Pro-
+cessing Systems, volume 34, pages 24379–24391. Curran
+Associates, Inc., 2021.
+[63] Antonin Rafﬁn, Ashley Hill, Adam Gleave, Anssi
+Kanervisto, Maximilian Ernestus, and Noah Dormann.
+Stable-Baselines3: Reliable Reinforcement Learning Im-
+plementations
+. Journal of Machine Learning Research ,
+22(268):1–8, 2021.
+[64] Kurtland Chua, Roberto Calandra, Rowan McAllister,
+and Sergey Levine. Deep Reinforcement Learning in a
+Handful of Trials using Probabilistic Dynamics Models .
+In S. Bengio, H. Wallach, H. Larochelle, K. Grauman,
+N. Cesa-Bianchi, and R. Garnett, editors, Advances in
+Neural Information Processing Systems , volume 31. Cur-
+ran Associates, Inc., 2018.
+[65] Edward S. Hu, James Springer, Oleh Rybkin, and Dinesh
+Jayaraman.
+Privileged Sensing Scaffolds Reinforcement
+Learning. In The Twelfth International Conference on
+Learning Representations , 2024.
+[66] Alexander Schperberg, Y usuke Tanaka, Feng Xu, Mar-
+cel Menner, and Dennis Hong. Real-to-Sim: Predict-
+ing Residual Errors of Robotic Systems with Sparse
+Data using a Learning-Based Unscented Kalman Filter
+.
+In 2023 20th International Conference on Ubiquitous
+Robots (UR) , pages 27–34, 2023.
+[67] Chunge Bai, Tao Xiao, Y ajie Chen, Haoqian Wang, Fang
+Zhang, and Xiang Gao. Faster-LIO: Lightweight Tightly
+Coupled Lidar-Inertial Odometry Using Parallel Sparse
+Incremental V oxels
+. IEEE Robotics and Automation
+Letters, 7(2):4861–4868, 2022.
+[68] Y ouwei Y u, Y anqing Liu, Fengjie Fu, Sihan He,
+Dongchen Zhu, Lei Wang, Xiaolin Zhang, and Jiamao
+Li.
+Fast Extrinsic Calibration for Multiple Inertial Mea-
+surement Units in Visual-Inertial System . In 2023 IEEE
+International Conference on Robotics and Automation
+(ICRA), pages 01–07, 2023.
+[69] Y ouwei Y u, Junhong Xu, and Lantao Liu.
+Adaptive
+Diffusion Terrain Generator for Autonomous Uneven
+Terrain Navigation
+. In 8th Annual Conference on Robot
+Learning, 2024.

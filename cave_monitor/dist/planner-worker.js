@@ -129,12 +129,13 @@ function terrainPath(path,robot){
 }
 function plan(message){
  const begin=performance.now();seed=message.seed||37;nav=message.navigation;
- const goals=message.nodes.filter(n=>n.enabled&&n.risk>=.45).sort((a,b)=>b.risk-a.risk);
+ const goals=message.nodes.filter(n=>n.enabled&&(n.risk>=.45||n.required)).sort((a,b)=>message.coverage?(a.visitOrder??0)-(b.visitOrder??0):b.risk-a.risk);
  const starts=message.starts;
  const robots=['uav','ugv'].map(name=>({name,mask:name==='uav'?nav.air:nav.ground,start:snap(starts[name],name==='uav'?nav.air:nav.ground),goals:[],path:[],length:0,expanded:0,fallbacks:0,unreachable:[],visits:[]}));
  // Assign using actual detour distances, not straight lines across the partition.
  for(const g of goals){
   const choices=robots.map(r=>{
+   if(g.robot&&g.robot!==r.name)return {r,score:Infinity};
    const goal=snap(g,r.mask),last=r.goals.at(-1)?.goal.point||r.start.point;
    if(!last||!goal.point||goal.distance>1.4)return {r,goal,score:Infinity};
    const route=theta(last,goal.point,r.mask);let length=0;
@@ -142,7 +143,7 @@ function plan(message){
    return {r,goal,length,score:route.path.length?(r.length+length)/(r.name==='uav'?1.0:.7):Infinity};
   }).sort((a,b)=>a.score-b.score);
   if(!Number.isFinite(choices[0].score)){robots[0].unreachable.push(g.id);continue}
-  const c=choices[0];c.r.goals.push({id:g.id,goal:c.goal});c.r.length+=c.length;
+  const c=choices[0];c.r.goals.push({id:g.id,goal:c.goal,inspection:g.risk>=.45,holdSeconds:g.risk>=.45?20:0});c.r.length+=c.length;
  }
  for(const r of robots){
   let from=r.start.point;r.length=0;
@@ -155,7 +156,7 @@ function plan(message){
    if(!result.path.every((p,i)=>!i||los(result.path[i-1],p,r.mask)))throw Error('Collision validation failed');
    const segment=terrainPath(result.path,r.name);
    for(let i=1;i<segment.length;i++)r.length+=Math.hypot(segment[i].x-segment[i-1].x,segment[i].y-segment[i-1].y,segment[i].z-segment[i-1].z);
-   r.path.push(...segment.slice(r.path.length?1:0));r.visits.push({id:task.id,distance:r.length,point:segment.at(-1)});from=task.goal.point;
+   r.path.push(...segment.slice(r.path.length?1:0));r.visits.push({id:task.id,distance:r.length,point:segment.at(-1),inspection:task.inspection,holdSeconds:task.holdSeconds});from=task.goal.point;
   }
   r.targets=r.goals.filter(g=>!r.unreachable.includes(g.id)).map(g=>g.id);
   delete r.mask;delete r.start;delete r.goals;

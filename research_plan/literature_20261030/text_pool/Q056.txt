@@ -1,0 +1,1129 @@
+
+--- PAGE 1 ---
+Robotics: Science and Systems 2026
+Sydney, Australia, July 13–17, 2026
+1
+Time-Aggregated Connectivity Maintenance for
+Multi-Robot Networks
+Hao Liu →, Y upeng Y ang†, Y anze Zhang→, Yiwei Lyu ‡, and Wenhao Luo →
+→Department of Computer Science, University of Illinois Chicago, Chicago, IL, USA
+Email: {hliu232,yzhan361,wenhao}@uic.edu
+†Department of Computer Science, University of North Carolina at Charlotte, Charlotte, NC, USA
+Email: yyang52@charlotte.edu
+‡Department of Computer Science and Engineering, Texas A&M University, College Station, TX, USA
+Email: yiweilyu@tamu.edu
+Abstract—Connectivity maintenance is critical for networked
+robot teams to exchange information and coordinate actions,
+yet enforcing persistent global connectivity can be unnecessarily
+restrictive when communication ranges are limited and teams op-
+erate at scale. In practice, robots must be allowed to temporarily
+disconnect in order to spread out efﬁciently, and then deliberately
+reconﬁgure their motions to achieve local reconnection and main-
+tain time-aggregated connectivity , enabling information to ﬂow
+across the team over a window of time. In this paper, we propose
+a novel motion coordination framework for robots to maintain
+time-aggregated connectivity while progressing to their individual
+goals. Built as a modular layer on top of robots’ nominal motion
+plans, the framework encompasses (a) a time-window aggregated
+minimum spanning tree (TW A-MST) approach to dynamically
+decide which robot pairs should reconnect and when, and (b) a
+novel notion of adaptive prescribed-time control barrier functions
+(adaptive PT-CBF) that enforce reconnection through motion
+reconﬁguration. This allows robots to follow their nominal plans
+while minimally adjusting motions to ensure time-aggregated
+connectivity over a prescribed time horizon. We provide both
+theoretical analysis and experimental results to demonstrate the
+effectiveness of the proposed methods. Project website is available
+at https://wenhaol.github.io/Time Aggregated Connectivity.
+I. I NTRODUCTION
+Multi-robot systems are efﬁcient in spatially distributed mis-
+sions, e.g., search-and-rescue, exploration, and environmental
+monitoring, where they can share information and make col-
+lective decisions within a multi-robot communication network.
+Ensuring information ﬂow across the robot teams is often
+addressed by enforcing persistent global connectivity , which
+requires robots to coordinate motions and remain in a single
+connected component at all time [1]. While effective, this
+often yields conservative motion behaviors that conﬂict with
+spatial coverage and task progress, making them particularly
+inefﬁcient for dispersing robots in challenging environments.
+In practice, many multi-robot missions do not require
+continuous team-wide communication. Instead, periodic syn-
+chronization can be sufﬁcient to maintain coordination and
+situational awareness as information propagates throughout the
+whole team within a period of time. This motivates intermittent
+→This work was supported in part by the U.S. National Science Foundation
+under Grant CMMI-2528997.
+connectivity [2, 3], where robots are allowed to temporarily
+disconnect and later reconnect, relaxing communication con-
+straints so robots can focus on task execution and connect
+only when necessary. These efforts motivate the perspective
+that information ﬂow across the team may be achieved through
+connectivity of a time-aggregated graph, i.e., the graph formed
+by accumulating communication edges between robots over
+a time horizon, rather than requiring a connected multi-
+robot graph at every instant. For example, many coordination
+objectives only require such a time-aggregated connectivity
+over recurring time intervals to achieve global consensus on
+information and coordinated behaviors [4–6].
+To the best of our knowledge, prior work has mainly focused
+on persistent connectivity maintenance or rigidly deﬁned local
+intermittent connectivity enforcement, but has rarely consid-
+ered intermittent local reconnection for maintaining team-wide
+connectivity from a time-aggregated perspective. This paper
+considers the following setting: each robot has a high-level
+planner (assumed a prior) that produces a pre-planned or re-
+planned nominal trajectory, while a motion coordination layer
+will be developed to operate as an overlay service that reﬁnes
+motion execution to satisfy communication objectives [7–9].
+Two challenges arise under this setting for time-aggregated
+connectivity maintenance. First, given pre-planned trajecto-
+ries, intermittent connectivity requires jointly deciding which
+communication edges to restore, and when to activate them,
+while minimizing the overall reconnection efforts alongside
+with their original task. Existing intermittent-connectivity ap-
+proaches typically rely on ﬁxed periodic schedules [10], pre-
+deﬁned intermittent rendezvous [11], or rigid reconnection
+strategies [2] that are disruptive and could dominate over
+robots’ original plans. Second, once reconnection events are
+scheduled, robots must be able to reach the required proximity
+by the intended time. While Control Barrier Function (CBF)
+based methods have been widely used to enforce persistent
+connectivity maintenance [12–14] through set invariance, in-
+termittent reconnection requires convergence to connectivity-
+satisfying set from connectivity-violating conﬁgurations by a
+deadline. Prescribed-time CBFs (PT-CBFs) provide a mecha-
+nism to enforce such convergence by an explicit deadline [15].
+
+
+--- PAGE 2 ---
+However, in the context of intermittent reconnection for time-
+aggregated connectivity, it is difﬁcult to predeﬁne appropriate
+deadlines that ensure successful reconnection, as well as
+determine which robot pairs should reconnect and when, so
+that robots can remain close to their nominal task-related
+trajectories while achieving time-aggregated connectivity over
+recurring time intervals.
+In this paper, we propose a time-aggregated connectivity
+maintenance framework that enables robots to disconnect tem-
+porarily while guaranteeing timely reconnection with minimal
+coordination overhead. The contributions are summarized
+as follows: (a) we introduce a Time-Window Aggregated
+Minimum Spanning Tree (TW A-MST) on the spatio-temporal
+multi-robot networks for reconnection scheduling with reduced
+efforts and time-aggregated connectivity guarantees, (b) we
+propose the adaptive prescribed-time control barrier function
+(adaptive PT-CBF), which automatically selects a feasible
+prescribed time Tp online and deﬁnes control constraints
+enforcing prescribed-time reconnection, and (c) we provide
+theoretical analysis and extensive experiments to validate
+the proposed approach, demonstrating effective reconnection,
+efﬁcient task execution, and scalability to large robot teams.
+II. P RELIMINARY
+We consider a team of N mobile robots operating in a
+d-dimensional workspace. The dynamics of each robot i →
+{1,...,N } is denoted by:
+˙xi = fi (xi )+ gi (xi )ui , (1)
+where fi : Rd ↑↓Rd and gi : Rd ↑↓Rd→q are locally Lipschitz
+continuous. ui → Rq is the control input.
+Communication Model: We consider two proximity-based
+communication models in the robot team: (i) short-range
+communication with radius Rc → R>0 for intermittent high-
+ﬁdelity data exchange, and (ii) long-range communication with
+radius Rd → R>0 (Rc ↔ Rd) for lightweight, persistent
+coordination information exchange. This setup is motivated
+by practical multi-robot scenarios such as underground explo-
+ration [16], where robot teams often employ heterogeneous
+communication devices with different communication capabil-
+ities. For example, long-range link can be supported by Sub-
+GHz radios for lightweight state and control message exchange
+over extended distance (e.g., up to several miles), whereas
+short-range link can leverage Wi-Fi for higher-bandwidth data
+transmissions such as images, videos, and maps.
+Let di,j denote the Euclidean distance between robots i and
+j. The corresponding time-varying graphs induced by the robot
+motions are Gc(t)=( V, Ec(t)) (short-range communication
+graph) and Gd(t)=( V, Ed(t)) (long-range coordination
+graph), where an undirected edge (vi,v j ) exists in Ec(t) or
+Ed(t) if di,j ↗ Rc or di,j ↗ Rd respectively. We distinguish
+the roles of the two graphs: the long-range coordination
+graph Gd(t) is required to remain connected at all times
+to maintain continuous team-wide coordination information
+exchange, while short-range communication links in Gc(t)
+only need to be activated intermittently for time-aggregated
+connectivity (deﬁned in Sec. II-C) of Gc(t).
+A. Safety Barriers Certiﬁcates
+Assume K static polyhedral obstacles can be commonly
+represented by L discretized obstacles modeled as rigid
+spheres along the boundary of the static obstacles [14, 17].
+Each discretized obstacle can be denoted as o →{ 1,. . . ,L}.
+Consider the joint robot states x = {x1,. . . ,xN }→ RdN , the
+joint discretized-obstacle states xobs = {xobs
+1 ,..., xobs
+L }→
+RdL, the minimum inter-robot safe distance as Rs → R,
+and the minimum obstacle-robot safe distance as Robs → R.
+The desired sets for any pairwise robots i, j and obstacle o
+satisfying inter-robot or robot-obstacle collision avoidance can
+be deﬁned as:
+hs
+i,j (x)= ||xi ↑ xj ||2 ↑ R2
+s , ↓i>j ,
+Hs
+i,j = {x ↔ RdN |hs
+i,j (x) ↗ 0}, (2)
+hobs
+i,o (x, xobs)= ||xi ↑ xobs
+o ||2 ↑ R2
+obs, ↓i, o,
+Hobs
+i,o = {x ↔ RdN , xobs ↔ RdL|hobs
+i,o (x, xobs
+o ) ↗ 0}. (3)
+By combining these pair-wise robot-robot safety sets and
+robot-obstacle safety sets, the overall safety sets can be ex-
+pressed as:
+Hs =
+⋂
+{↑i>j}
+Hs
+i,j , Hobs =
+⋂
+{↑i,o}
+Hobs
+i,o . (4)
+To guarantee the safety of the multi-robot system, Control
+Barrier Function (CBF) [18] have been used to derive the
+admissible joint control u = {u1, ··· , uN }→ RqN that render
+the forward invariance of the safe set in Eq. (2) and Eq. (3).
+The results can be summarized as:
+Lemma 1. Control barrier function [Summarized from [19]].
+Given a team of robots with each robot’s dynamics deﬁned by
+Eq. (1) and the safe set Hs
+i,j as the 0-super level set of a con-
+tinuously differentiable function hs
+i,j (x) for pair-wise robots i
+and j, the function hs
+i,j (x) is called a control barrier function
+if there exists an extended class- K function K(·) such that
+supu↑RqN { ˙hi,j (x, u)}↘≃ ω (h(x)). The admissible control
+space for any Lipschitz continuous controller u enforcing the
+safe set forward invariant thus becomes:
+Bi,j (x)= {u ↔ RqN : ˙hs
+i,j (x, u)+ K(hs
+i,j (x)) ↗ 0}. (5)
+With this, the admissible control space render the safe set
+in Eq. (4) forward invariant (i.e, keep the system safe) can
+be summarized 1 as Bs(x)= {u → RqN : ˙hs
+i,j (x, u)+
+εhs
+i,j (x) ↘ 0, ⇐i>j } and Bobs(x, xobs)= {u → RqN :
+˙hobs
+i,o (x, xobs, u)+ εhobs
+i,o (x, xobs) ↘ 0, ⇐i, o}.
+Remark 1. To enforce safety in environments with obstacles of
+irregular geometries, one can adopt other CBF variants, e.g.,
+Minkowski-operation CBF [20], by replacing safety functions
+hobs
+i,o in Eq. (3).
+1In the rest of this paper, we select K(h(·)) = ωh(·) with ω as a user-
+deﬁned parameter [19].
+
+
+--- PAGE 3 ---
+B. Global Connectivity of Coordination Graph
+To enable reliable coordination, it is desirable to maintain
+global connectivity of the long-range coordination graph Gd.
+Global Connectivity : A graph G =( V, E) is globally con-
+nected if, for every pair of vertices vi,v j →V , there exists
+a path over the graph that connects vi to vj . With this, we
+deﬁne pairwise coordination distance condition as:
+hd
+i,j (x)= R2
+d ↑↘ xi ↑ xj ↘2, ↓(vi,v j ) ↔E d, (6)
+Hd
+i,j =
+{
+x ↔ RdN : hd
+i,j (x) ↗ 0
+}
+.
+Work in [12] introduced a sparse connectivity maintenance
+algorithm, referred to as Minimum Connectivity Constraint
+Spanning Tree (MCCST), that dynamically selects an optimal
+minimum spanning tree as robots move to achieve minimum-
+effort global connectivity maintenance. Denote the selected
+edge set by Ed↓ and the resulting subgraph of Gd by Gd↓ =
+(V, Ed↓), i.e., Gd↓ ⇒ MCCST(Gd). We redeﬁne Gd↓ as the
+coordination graph for the rest of the paper.
+To maintain Gd↓ so that the robot team can coordinate
+to achieve other objectives, we deﬁne the desired coor-
+dination set as Hd(Gd↓)= ⋂
+(vi ,vj )↑Ed→ Hd
+i,j . Based on
+Lemma 1, the corresponding admissible control set that
+renders Hd(Gd↓) forward invariant becomes Bd(x, Gd↓)={
+u → RqN : ˙hd
+i,j (x, u)+ εhd
+i,j (x) ↘ 0, ⇐(vi,v j ) →E d↓
+}
+.
+C. Time-Aggregated Connectivity
+We deﬁne pairwise short-range communication condition as:
+hc
+i,j (x)= R2
+c ↑↘ xi ↑ xj ↘2, ↓(vi,v j ) ↔E c, (7)
+Hc
+i,j =
+{
+x ↔ RdN : hc
+i,j (x) ↗ 0
+}
+.
+In the following, we characterize the connectivity of the
+time-varying short-range communication graph Gc(t) over a
+ﬁnite time window, referred to as time-aggregated connectivity.
+Deﬁnition 2. Union of graph . Given a time-varying commu-
+nication graph Gc(t), a time window length T> 0 and a
+starting time t0 ↘ 0, we deﬁne the union of graph Gu(t0) of
+Gc(t) over the interval [t0,t 0 + T ] as:
+Gu(t0)=
+(
+V, ⋃
+ω↓[t0,t 0+T] E(ε)
+)
+=( V, E↔). (8)
+An edge (vi,v j ) exists in Gu(t0), if it is connected at least
+once during the time interval [t0,t 0 + T ].
+Deﬁnition 3. Time-aggregated connectivity . Given the start
+time t0 and a time window length T , the communication
+graph G(t) is said to satisfy time-aggregated connectivity
+over [t0,t 0 + T ], if the collection of all edges that appear
+during [t0,t 0 + T ] contains a path between any two vertices
+in communication graph Gc(t) (i.e., the union of graph Gu(t0)
+of Gc(t) is globally connected.).
+With that, given any prescribed globally connected union of
+a graph ¯Gu =( V, ¯Eu) containing a predetermined combination
+of edges, we deﬁne the desired set that guarantees satisfaction
+of time-aggregated connectivity as follows:
+Hc
+T
+( ¯Gu,t 0
+)
+=
+{
+x ↔ RdN
+⏐⏐⏐
+↓(i, j) ↔ ¯Eu, ≃ε ↔ [t0,t 0 + T ], x(ε) ↔H c
+i,j
+}
+.
+D. Problem Statement
+We assume a high-level motion planner has been given
+that provides nominal task-related trajectories for all robots
+and the corresponding nominal trajectory tracking controllers,
+which remain accessible to all robots via the connected long-
+range coordination graph. Typically, the high-level planners
+aim to optimize for collision-free trajectories without account-
+ing for more complicated constraints such as connectivity
+maintenance due to the evolving complexity. In this paper,
+our objective is to dynamically revise robots’ motion from pre-
+planned or re-planned trajectories in a post-hoc fashion with
+minimum control deviation, and ensure (a) global connectivity
+of the long-range coordination graph, (b) time-aggregated con-
+nectivity of the short-range communication graph through in-
+termittent, sequentially scheduled reconnections among robots,
+and (c) collision avoidance with other robots and obstacles.
+III. M ETHOD
+A. Time-Window Aggregated Minimum Spanning Tree
+In this section, we seek to address a core question: when and
+which short-range communication edges should be triggered
+for reconnection so that the robot teams can achieve time-
+aggregated connectivity without overly compromising task
+execution. Rather than enforcing persistent connectivity, our
+scheduler looks ahead over a ﬁnite horizon, leverages pre-
+dicted time-varying edge costs , and aggregates them within
+a rolling time window. Based on these aggregated costs, we
+then employ a lightweight heuristic to choose a cost-effective
+combination of edges for reconnection.
+To quantify the reconnection effort, we assign a nonnegative
+weight to each candidate edge (vi,v j ). In particular, we use the
+inter-robot distance as the instantaneous edge weight wij (t) ↭
+dij (t), where dij (t) denotes the Euclidean distance between
+robots i and j at time t. This choice captures the intuition
+that establishing (or maintaining) a short-range communication
+link requires the robots to come within the communication
+radius, and larger separations typically imply higher motion
+cost and stronger control intervention.
+Given nominal trajectories and the coordination graph
+through which robots share their current locations and veloci-
+ties, we roll out the corresponding nominal (planned) motions
+over a ﬁnite look-ahead horizon of length Tw. Accordingly, at
+each update time t, we evaluate the instantaneous edge weights
+wij (ϑ) along these nominal trajectories for all ϑ → [t, t + Tw].
+Since the coordination graph remains connected, the shared
+state and nominal-plan information can be disseminated team-
+wide; therefore, we perform reconnection scheduling on a
+complete candidate graph Gs ↭ (V, Es) with Es ↭ {(vi,v j ) |
+1 ↗ i<j ↗ N }. Given this planned window, we then deﬁne
+a horizon-aggregated weight for each candidate edge based
+
+
+--- PAGE 4 ---
+on wij (ϑ) over [t, t + Tw], which serves as the graph weight
+used for reconnection scheduling, as formalized below:
+¯wij (t) ↭ min
+ω↓[t, t+Tw ]
+wij (ε)= m i n
+ω↓[t, t+Tw ]
+dij (ε). (9)
+Intuitively, ¯wij (t) captures the best reconnection oppor-
+tunity for robots i and j within the upcoming horizon: it
+is the smallest inter-robot distance they would attain along
+the shared nominal plan over [t, t + Tw]. Hence, a smaller
+¯wij (t) indicates that the nominal motion already brings the
+pair close at some time in the window, making this edge easier
+to restore, whereas a larger value suggests they remain far
+apart throughout the horizon. With these horizon-aggregated
+edge weights, we deﬁne the corresponding weighted time-
+window aggregated graph as ¯Gs(t) ↭
+(
+V, Es, ¯W (t)
+)
+, where
+¯W (t)= { ¯wij (t)}(vi ,vj )↑Es .
+With this, because executing a reconnection action may
+deviate robots from the current nominal plan, once a recon-
+nection is triggered we re-invoke the upstream planner at
+the trigger time of the selected edge(s). Speciﬁcally, for an
+edge (vi,v j ) scheduled within the current look-ahead window
+[tk,t k + Tw], let ttr
+ij → [tk,t k + Tw] denote its trigger time.
+When the trigger occurs (possibly for multiple edges), we
+replan at tk+1 = ttr
+ij , thereby updating the nominal trajectories
+and recomputing the aggregated weights on the next look-
+ahead window [tk+1,t k+1 + Tw].
+Consequently, to ensure the consistency of the reconnection
+across replanning iterations, we should enforce that any edge
+previously selected and triggered must remain in the tree.
+To this end, we maintain a set F(tk) ⇑E s that collects all
+previously selected edges. At the same time, given the updated
+horizon-aggregated weights at each replanning instant tk, we
+select the remaining edges to minimize the total aggregated
+distance. This yields a constrained minimum spanning tree
+(MST) problem on ¯Gs(tk):
+Gs→ =a r g m i n
+T↓ T( ¯Gs )
+∑
+(i,j)↓E (T )
+¯wij (tk ) s.t. F (tk ) ⇐E (T ), (10)
+where T( ¯Gs) denotes the set of all spanning trees over Gs.
+Finally, since any spanning tree contains exactly N ≃ 1
+edges, establishing team-wide connectivity via sequential re-
+connections requires committing (and eventually realizing)
+at least N ≃ 1 edges in total; thus, in the worst case the
+system may need to replan at least N ≃1 times to complete
+all required reconnections. Moreover, because each trigger
+time satisﬁes ttr
+ij → [tk,t k + Tw], the subsequent planning
+window naturally shifts to [tk + ttr
+ij ,t k + ttr
+ij + Tw] (or
+equivalently [tk+1,t k+1 + Tw]). To transfer the constrained
+MST in Eq. (10) into a regular MST problem, we propose the
+following reweighting mechanism.
+Deﬁnition 4. Reweighted time-window aggregated graph .
+Let V = {v1,...,v N } be the robot set and let Es =
+{(vi,v j ) | 1 ↗ i<j ↗ N } denote the complete candidate
+edge set. At time t, suppose the upstream planner provides
+nominal trajectories over [t, t + Tw], which are updated in a
+receding-horizon manner and shared among robots via the
+connected coordination graph. Let ¯wij (t) denote the time-
+window aggregated weight deﬁned in Eq. (9). With this, we
+deﬁne the effective (reweighted) edge cost:
+˜wij (t) ↭
+{
+¯wij (t)/ϑ, ϖ ij (t)=1 ,
+¯wij (t),ϖ ij (t)=0 , (11)
+where ϖij (t) →{ 0, 1} indicates whether edge (vi,v j ) has been
+triggered, and ϱ →{ ϱ : ¯wij (t)
+ω ↔ ¯wi↑j↑(t), ⇐(i, j): ϖij (t)=
+1, ⇐(i↔,j ↔): ϖi↑j↑(t)=0 }. The induced reweighted time-
+window aggregated graph is ˜Gs(t) ↭
+(
+V, Es, ˜W (t)
+)
+, where
+˜W (t)= { ˜wij (t)}(vi ,vj )↑Es .
+Deﬁnition 4 constructs a reweighted time-window aggre-
+gated graph ˜Gs(t)=
+(
+V, Es, ˜W (t)
+)
+that embeds the edge-
+persistence requirement into an ordinary MST computation.
+Speciﬁcally, once an edge (vi,v j ) is triggered (i.e., ϖij (t)=
+1), its aggregated cost is discounted by a large factor ϱ as
+in Eq. (11). The choice of ϱ guarantees a strict separation of
+priorities: every triggered edge has an effective cost ¯wij (t)/ϱ
+that is much smaller than the cost of any untriggered edge,
+regardless of how ¯wij (t) changes under receding-horizon
+replanning. As a result, the MST computed on ˜Gs(t) is driven
+to respect the persistence constraint by construction: it must
+retain all previously triggered edges, and then completes the
+spanning tree by optimizing over the remaining (untriggered)
+edges. We next establish this property formally. Lemma 5
+proves the consistency over time of the resulting tree sequence,
+i.e., under receding-horizon replanning at update instants {ϑk},
+it can be guaranteed to preserve all edges triggered prior
+to (and including) ϑk. Building on this consistency result,
+Theorem 6 further shows that solving a standard MST on the
+reweighted graph ˜Gs(t) is equivalent to solving the original
+constrained MST problem in Eq. (10). Namely, the computed
+solution is an optimal solution that satisﬁes the persistence
+constraint while minimizing total aggregated cost for future.
+Lemma 5. Consistency over time (persistence of triggered
+edges). Consider a sequence of replanning instants {ϑk}k↗0.
+At each ϑk, the reweighted time-window aggregated graph is
+formed according to Deﬁnition 4. Let F(ϑk) ↭ {(vi,v j ) →
+Es | ϖij (ϑk)=1 } denotes the set of edges that have been
+triggered up to time ϑk. Then, at every replanning instant, the
+newly computed minimum spanning tree on the reweighted
+graph must contain all edges in F(ϑk). In other words, once
+an edge is triggered, it is preserved in all subsequent tree
+selections despite replanning updates.
+Proof: See the detailed proof in Appendix A.
+Theorem 6. Time-window aggregated minimum spanning
+tree (TWA-MST) . Given the reweighted time-window aggre-
+gated graph ˜Gs(tk)=
+(
+V, Es, ˜W (tk)
+)
+as in Deﬁnition 4,
+where ˜W (tk)= { ˜wij (tk)} is given by Eq. (11). We denote
+the minimum spanning tree of ˜Gs(tk) as:
+˜T →(tk )=a r g m i n
+T↓ T( ˜Gs )
+∑
+(i,j)↓E (T )
+˜wij (tk ). (12)
+
+
+--- PAGE 5 ---
+Then, ˜T ↓(tk) is exactly an optimal solution to the constrained
+MST problem in Eq. (10) (i.e., ˜T ↓(tk)= Gs↓). With this, We
+call ˜T ↓(tk) as Time-Window Aggregated Minimum Spanning
+Tree (TWA-MST) of the original aggregated graph ¯Gs(tk).
+Proof: Let F(tk)= {(i, j) →E s | ϖij (tk)=1 } be the set
+of previously triggered (ﬁxed) edges. By Deﬁnition 4, all edges
+in F(tk) are assigned discounted costs ˜wij (tk)= ¯wij (tk)/ϱ,
+while all other edges keep ˜wij (tk)= ¯wij (tk), and the choice
+of ϱ guarantees a strict priority separation: every triggered
+edge has smaller effective cost than any untriggered edge.
+Therefore, in any MST construction on ˜Gs(tk) (e.g., Kruskal’s
+algorithm), all triggered edges are considered before any
+untriggered edge and, since F(tk) is acyclic, they are all
+included, which partitions the vertices into sub-groups induced
+by F(tk). After these “small” edges are ﬁxed, the remaining
+task is to connect the sub-groups using only untriggered edges,
+for which ˜wij (tk)= ¯ wij (tk) holds. Hence minimizing the
+total reweighted cost is equivalent to minimizing the total
+original aggregated cost over the added (untriggered) edges
+subject to containing F(tk), which is exactly the constrained
+MST problem in Eq. (10). Thus, the MST ˜T ↓(tk) of the
+reweighted graph is an optimal solution to Eq. (10).
+With the computed time-window aggregated minimum
+spanning tree in Theorem 6, we are able to provide a feasible
+solution to decide how the information is scheduled to propa-
+gate through the team of robots. To guarantee a timely recon-
+nection whenever a pairwise communication edge is selected
+to be restored, we continue to propose a novel reconnection
+mechanism, adaptive PT-CBF, that forces the selected edge to
+be connected before a feasible, non-conservative deadline.
+B. Adaptive Prescribed-Time CBF
+We ﬁrst review two variants of control barrier function
+formulations that can drive a system from an unsafe set
+into a desired safe set: ﬁnite-time CBF (FT-CBF) [21] and
+prescribed-time CBF (PT-CBF) [15]. FT-CBF guarantee reach-
+ing the safe set within a ﬁnite upper bound determined
+by the initial condition and design parameters, whereas PT-
+CBF aim to enforce safety satisfaction within a user-speciﬁed
+horizon. We build on these ideas and develop an adaptive PT-
+CBF that automatically selects a feasible prescribed time for
+reconnection. PT-CBF commonly rely on time-varying scaling
+terms that become unbounded at the prescribed deadline. We
+ﬁrst introduce the ﬁnite-time control barrier function.
+Lemma 7. Finite-time control barrier function [Summarized
+from [21]]. Given a team of robots with each robot’s dynamics
+deﬁned by Eq. (1) and a desired set C = {x → Rn | h(x) ↘ 0}
+deﬁned by a continuously differentiable function h : Rn ↓
+R. The function h(x) is called FT-CBF on a set D if there
+exist real parameters ς → [0, 1) and c> 0, such that for all
+x →D , and ˙h(x)+ c · sign(h(x)) ·| h(x)|ε ↘ 0. Then any
+locally Lipschitz continuous controller u(x) that satisﬁes the
+above inequality renders C forward invariant when x0 →C ,
+and drives the state into C in ﬁnite time when x0 →D \ C .
+In particular , the ﬁnite-time CBF guarantees that the state
+reaches C within TFTCBF = 1
+c(1↘ε)
+⏐⏐h(x0)
+⏐⏐1↘ε
+, and remains
+in C thereafter .
+Lemma 7 provides an explicit upper bound on the reaching
+time. However, in practice, using this method, the progress
+toward the threshold can become increasingly slow when
+the state approaches the boundary of the safe set (e.g., near
+h(x)=0 ), which may delay the moment when the system
+actually crosses the desired communication threshold in recon-
+nection tasks. To explicitly regulate the completion time, PT-
+CBF introduces a time-varying barrier gain (often constructed
+from a blow-up function as in Deﬁnition 8) so that safety
+satisfaction is enforced no later than a prescribed deadline.
+Deﬁnition 8. Blow-up function [Summarized from [15]] Let
+[a, b) be a ﬁnite time interval with a<b . A function
+φ(t):[ a, b) ↓ R↗0 is called a blow-up function if: 1) φ(t)
+is continuous on [a, b), 2) φ(t) is strictly increasing on [a, b),
+and 3) lim
+t≃ b↓
+φ(t)=+ ⇓ .
+Lemma 9. Prescribed-time control barrier function [Sum-
+marized from [15]]. Given a team of robots with each robot’s
+dynamics deﬁned by Eq. (1) and let h : Rn ↓ R be a contin-
+uously differentiable function. The objective is to drive h(x0)
+from an unsafe value ( h(x0) < 0) to a safe value ( h(x) ↘ 0)
+within a prescribed horizon [t0,t 0 + Tp). The function h(x)
+is a PT-CBF if there exist c> 0 and a blow-up function µ(t)
+such that the locally Lipschitz continuous controller u(x) can
+enforce ˙h(x)+ cµ (t) h(x) ↘ 0, ⇐t → [t0,t 0 +Tp). Then the
+system is guaranteed to enter the safe set C = {x | h(x) ↘ 0}
+at or before the prescribed time t0 + Tp, even when starting
+from an unsafe state.
+While PT-CBF provides a direct mechanism to enforce a
+user-speciﬁed completion time, its performance critically de-
+pends on the prescribed horizon Tp. If Tp is chosen too small,
+the resulting constraint can become overly aggressive and may
+render the Quadratic programming (QP) infeasible or prevent
+the robots from entering the communication range. Conversely,
+choosing a large Tp can make the reconnection behavior overly
+conservative, leading to a delayed reconnection and increased
+task disruption.
+This motivates an adaptive mechanism that selects a feasible
+and effective prescribed time online. Motivated by the above
+limitations, we propose an adaptive PT-CBF that retains the
+prescribed-time reachability property while automatically ad-
+justing Tp according to the initial barrier value and design
+parameters.
+Theorem 10. Adaptive prescribed-time control barrier func-
+tion (Adaptive PT-CBF) . Given a team of robots with each
+robot’s dynamics deﬁned by Eq. (1), let h : Rn ↓ R be a
+continuously differentiable function deﬁning the desired set
+C := {x → Rn | h(x) ↘ 0}. Then h is an adaptive prescribed-
+time control barrier function if there exists real parameter
+ς → (0, 1) and c> 0, so that
+˙h(x)+ cµ (t)s i g n
+(
+h(x)
+) ⏐⏐h(x)
+⏐⏐ε ↗ 0, (13)
+
+
+--- PAGE 6 ---
+holds for all t → [0,T p), where the blow-up function µ(t) is
+deﬁned as µ(t)=
+(
+Tp
+Tp ↘t
+)m
++ ω, t → [0,T p), with ω> 0
+and m → 2N (i.e., m is a positive even integer). The prescribed
+time Tp is chosen adaptively according to
+Tp = |h(x0)| 1↗ ε
+c(1 ↑ ϱ) µ0
+,µ 0 =1+ ς> 1. (14)
+With this, the following properties hold for the corre-
+sponding closed-loop solution x(t): 1) ( Forward invariance )
+If x0 →C , then h(x(t)) ↘ 0 for all t ↘ 0; that is, the safe
+set C is forward invariant. 2) ( Prescribed-time reachability ) If
+x0 /→C , i.e., h(x0) < 0, then there exists a time tϑ ↗ Tp such
+that h(x(tϑ)) = 0 , and h(x(t)) ↘ 0 for all t ↘ tϑ.
+Proof: When h(x) < 0, Eq. (13) with sign(h)= ≃1
+becomes ˙h(x) ↘ cµ (t)
+⏐⏐h(x)
+⏐⏐ε
+. Deﬁne V (x): = |h(x)| =
+≃h(x) in this region. Then ˙V (x)= ≃˙h(x) ↗≃ cµ (t) V (x)ε.
+Since µ(t) ↘ µ0 for all t → [0,T p(x0)), we obtain the
+conservative inequality ˙V (x) ↗≃ cµ 0 V (x)ε, 0 <
+ς< 1. By separation of variables and integration from
+V (x0)= |h(x0)| down to 0, one obtains the convergence
+bound Tp ↗ |h(x0 )| 1↓ ω
+c(1↘ε) µ0
+, which, by construction, equals Tp in
+Eq. (14). This proves starting outside C, the trajectory reaches
+h(x)=0 within the prescribed time Tp(x0) and remains in C
+thereafter. When h(x) ↘ 0 we have sign(h)=1 and Eq. (13)
+yields ˙h(x) ↘≃ cµ (t) h(x)ε, which is a standard CBF as
+stated in Lemma 1. Thus, if h(x0) ↘ 0, the trajectory remains
+in C for all t ↘ 0, establishing set forward invariance property.
+Based on the reconnection schedule returned by TW A-MST
+˜T ↓(tk) in Theorem 6, we introduce the following reconnection
+admissible set enforced by adaptive PT-CBF, which transfers
+state constraints in Eq. (9) into following control constraints:
+Bc(x,Gc↓(t),t)={u→RqN⏐⏐⏐ ˙hcij
+(x(t))+cµ(t) sign(hcij(x(t)))⏐⏐hcij(x(t))⏐⏐ε
+↘0,⇐(vi,vj)→E(˜T↓(tk))}.
+With all components established above, we now summarize
+the overall framework in Algorithm 1. The algorithm describes
+the proposed control framework, clarifying how replanning,
+edge selection, and pairwise reconnection actions interact over
+time to realize the complete reconnection process.
+C. Algorithm Design
+Algorithm 1 summarizes our receding-horizon reconnec-
+tion scheme that couples time-window aggregation, TW A-
+MST scheduling, and adaptive PT-CBF control. There is an
+upstream MAPF planner that provides nominal trajectories
+over a look-ahead window [t, t + Tw], which are shared
+through the currently connected coordination layer. Using
+these trajectories, we compute time-window aggregated edge
+costs and update the weighted aggregated graph. We then
+(i) maintain an in-range coordination tree via MCCST under
+radius Rd, and (ii) compute a reweighted TW A-MST to obtain
+a compact reconnection schedule with |V|≃ 1 candidate edges.
+Importantly, whenever a reconnection edge is triggered and
+the robots deviate from the nominal plan, we replan nominal
+Algorithm 1 Adaptive PT-CBF with TW A-MST Scheduling
+Require: Start-Goal conﬁgurations, rolling time window Tw, communication
+radius Rc, safety radius Rs, coordination radius Rd, upstream planner
+(e.g. an MAPF planner [22])
+Ensure: Executed trajectory x(·), applied control u→(·)
+1: Initialize coordination graph Gd→(t), Activation state ϖ(0)
+2: Plan Trajectories for the time window [0,T w], with trajectories and
+nominal controls: != {φi}N
+i=1 with φ[0,Tw ]
+i = {˜xi, unom
+i }[0,Tw ],
+tk =0
+3: Calculate short-range communication graph ˜Gs(tk )
+4: Calculate TW A-MST ˜T →(tk )
+5: Reconnection ⇒ False,
+6: for t =0 ,...,T do
+7: if t == argmintE( ˜T →(0)) then:
+8: selected edge = vi,v j ,
+9: Reconnection ⇒ True
+10: tk +=1
+11: end if
+12: if Reconnection then:
+13: Replan: update trajectories and nominal controls with !=
+{φi}N
+i=1 with φ[t,Tw ]
+i = {˜xi, unom
+i }[t,t+Tw ]
+14: Update Short-Range Communication Graph: ˜Gs(tk )
+15: Update TW A-MST: ˜T →(tk )
+16: end if
+17: if dist(xi, xj ) ⇑ Rc then:
+18: Reconnection ⇒ False
+19: end if
+20: Control synthesis: u→(t) ⇒ CBF-QP in (15):
+21: Apply u→(t) and update x(t)
+22: Update ϖ(t) and Log {x(t), u→(t),ϖ (t)}
+23: end for
+trajectories and refresh aggregated weights and TW A-MST
+accordingly, ensuring the schedule remains consistent with
+the updated motion plan. With above mechanism, at each
+time t we compute coordination backbone and reconnection
+schedule, and then solve standard QP to obtain control input:
+u→(t)=a r g m i n
+u
+u ↑ unom(t)
+2
+s.t. Gd→(t) ⇒ MCCST
+(
+Gd(t)
+)
+,
+Gc→(t) ⇒ arg min
+T↓ T( ˜Gs (t))
+∑
+(i,j)↓E (T )
+˜wij (t),
+u ↔B s(x) ⇓B d(
+x, Gd→(t)
+)
+⇓B c(
+x, Gc→(t),t
+)
+,
+↘ui↘⇑ ς i,i =1 ,...,N .
+(15)
+Here unom(t) ↭ [(unom
+1 (t))⇐ ,..., (unom
+N (t))⇐ ]⇐ is the
+nominal tracking input provided by upstream planner, and
+ω i > 0 is control bound of robot i. The set Bd(·) enforces
+coordination-link maintenance for all edges in Gd↓(t), whereas
+Bc(·) enforces reconnection constraints only for currently ac-
+tivated/triggered edge(s) selected from Gc↓(t). All constraints
+are linear in u, hence Eq. (15) can be solved efﬁciently.
+Proposition 11. Bounded-time time-aggregated connectivity .
+Let ˜T ↓(tk) be the TWA-MST computed at time tk (Theorem 6)
+with edge set Emst(tk)= E( ˜T ↓(tk)). F ollowing Algorithm 1,
+the edges in Emst(tk) are triggered sequentially. By Lemma 5,
+once an edge (vi,v j ) is triggered, it is preserved in all
+subsequent scheduled trees and the prescribed-time guarantee
+ensures that the triggered edge is formed within T ij
+p . Then
+at most |V| ≃ 1 distinct edges are triggered, each after
+waiting at most one planning window of length Tw, and thus
+time-aggregated connectivity is achieved within Ttree(tk) ↗
+
+
+--- PAGE 7 ---
+(a) MAPF
+ (b) Our Method (t =1 0.15 s)
+ (c) Our Method
+(d) PT-CBF (Tp =3 s )
+ (e) PT-CBF (Tp =1 5 s )
+ (f) FT-CBF
+(g) MCCST
+ (h) Randomly Selected Spanning Tree
+ (i) TSMST
+Fig. 1: Colored curves show robot trajectories, and the overlaid arcs indicate the selected communication edges at the shown
+time. Pink arcs denote edges that have been previously connected; solid red arcs denote edges whose connections are successfully
+established; dashed red arcs denote edges currently being established but not-yet reconnected; and gray dashed arcs denote
+selected but not-yet-triggered edges.
+(|V| ≃ 1)Tw + ∑
+(vi ,vj )↑Emst (tk ) T ij
+p . By time tk + Ttree(tk),
+the union graph of established links contains the spanning tree
+˜T ↓(tk) and is therefore connected.
+Proof: See the detailed proof in Appendix B.
+IV . R ESULTS
+A. Simulation Example
+We evaluate our proposed method in a cluttered 32 m⇔54 m
+indoor environment with obstacles, using N =8 robots. The
+communication radius is set to Rc =3 m and the safety
+radius is set to Rs =0 .9m . The coordination range is set to
+Rd = 30 m , under which the long-range coordination graph
+is maintained connected throughout the execution. Nominal
+reference trajectories are generated by a Multi-Agent Path
+Finding (MAPF) planner [22]. The original planned trajectory
+is as shown in Fig. 1a, where each color corresponds to the
+planned path of each robot. The pre-planed trajectory by the
+MAPF planner requires TMAPF = 47.45 s to ﬁnish all the tasks
+for this scenario. To ensure a fair comparison, we initialize all
+methods with the same start-goal conﬁguration and evaluate
+them under an identical experimental setup.
+Case Study 1: To evaluate the efﬁciency of the proposed
+adaptive PT-CBF ( our method ) in Sec. III-B, we compare
+it with PT-CBF [21] and FT-CBF [15], while using our
+method in Sec. III-A to compute the reconnection graph for
+all baselines. All methods share the same nominal plan and
+matched parameters. For PT-CBF, we choose two prescribed
+times Tp =3 s and Tp = 15 s . Fig. 2 summarizes the
+results. As shown in Fig. 2 (a)–(c), our method achieves a
+shorter traveled distance, lower control deviation, and faster
+task completion than the baselines. Fig. 2d further illustrates
+the reconnection behavior on a representative edge (Robot 4–
+Robot 6). As shown in Fig. 2d, all methods trigger the
+reconnection process between Robot 4 and Robot 6 at the
+same time t =8 .35 s. Starting from this identical trigger time,
+adaptive PT-CBF drives the inter-robot distance below Rc in
+a timely manner and faster than PT-CBF ( Tp = 15 s) and FT-
+CBF. PT-CBF ( Tp =3 s ) fails to bring the robots within Rc
+due to the overly aggressive prescribed time. When Tp is set
+larger, PT-CBF becomes less aggressive, but the actual time
+required for the robots to enter Rc increases accordingly. In
+contrast, FT-CBF exhibits increasingly slow distance reduction
+as the robots approach Rc. Overall, adaptive PT-CBF achieves
+
+
+--- PAGE 8 ---
+(a) Total distance traveled
+ (b) Average distance to target (c) Total control deviation (d) Inter-robot distance between
+Robot 4 and Robot 6
+Fig. 2: Comparison of our adaptive PT-CBF with PT-CBF and FT-CBF under the same setup.
+(a) Total distance traveled
+ (b) Average distance to target (c) Total control deviation (d) ω2 of Coordination graph
+Fig. 3: Comparison of TW A-MST with MCCST, TSMST, and Randomly Selected Spanning Tree under the same setup.
+(a) (b)
+Fig. 4: (a) Minimum separation distance over time across
+robot–robot and robot–wall pairs. (b) Distances of TW A-MST-
+selected edges during reconnection. Gray shaded intervals
+indicate task-driven reconnection via planned motion, while
+colored intervals indicate our adaptive PT-CBF enforced re-
+connection. All edges reconnect within Rc =3 m .
+a better trade-off between reconnection timeliness and task
+efﬁciency under the same experimental setup.
+Case Study 2: To evaluate the reconnection scheduling com-
+ponent, we compare our scheduler against Minimum Con-
+nectivity Constraint Spanning Tree (MCCST) [12], Time-sub-
+interval minimum spanning tree (TSMST), and the Randomly
+Selected Spanning Tree method baselines. For a fair com-
+parison, TSMST and the Randomly Selected Spanning Tree
+method adopt our adaptive PT-CBF constraints to enforce
+their triggered reconnections, while MCCST [12] intrinsi-
+cally enforces an always-connected requirement through its
+connectivity-maintenance mechanism. TSMST computes an
+MST using the instantaneous edge weights wij (t) at each
+time instant t → [tk,t k + Tw]. Consequently, the entire tree is
+selected from a single-time snapshot (i.e., all edges are evalu-
+ated at the same t), rather than selecting edges from multiple
+(a) (b)
+Fig. 5: Performance comparison versus the number of agents.
+(a) Average control deviation. (b) Average additional travel
+distance ! ¯d ↭
+∑N
+i=1 di ↘dMAPF
+N , where di represents total travel
+distance of robot i and dMAPF is the nominal total travel
+distance planned by MAPF planner. Solid lines denote average
+over trials and shaded regions indicate the min–max range.
+time instants within [tk,t k + Tw]. Among all those MST, we
+select one with minimum total weight as Time-sub-interval
+MST (TSMST) and the tree is triggered to be reconnected at
+the same time. Randomly selected spanning tree randomly
+selects a spanning tree from the set of all spanning trees of
+˜Gs(tk) with the minimum total cost. Fig. 3 summarizes the
+performance comparison. Our scheduler achieves the lowest
+total control deviation and the smallest traveled distance while
+completing the task, indicating that our scheduling yields
+a more consistent edge set for reconnection with reduced
+disruption to the nominal task execution. In contrast, MCCST
+enforces persistent connectivity constraints, which can become
+overly restrictive in cluttered environments, it fails to reach
+the goals within the evaluation horizon. Compared with our
+method, both TSMST and the Randomly Selected Spanning
+Tree method incur substantially higher traveled distance and
+
+
+--- PAGE 9 ---
+(a)
+ (b)
+ (c)
+ (d)
+Fig. 6: (a) Average per-iteration computation time of the proposed method as the number of robots increases. (b) Sensitivity of
+the proposed method to parameter c in terms of average control deviation and reconnect time. (c) Sensitivity of the proposed
+method to parameter ς in terms of average control deviation and reconnect time. (d) Success rate (i.e., whether time-aggregated
+connectivity is successfully satisﬁed) and average control deviation under different reconnect window sizes.
+control deviation, with the Randomly Selected Spanning Tree
+method consistently worse than TSMST. Besides, Fig. 2b and
+Fig. 3b further verify the efﬁciency of the proposed control
+constraints in enforcing the scheduled reconnection. Fig. 4a
+shows that all methods satisfy the desired safety requirement.
+Fig. 4b illustrates the reconnection schedule produced by our
+scheduler, where the shaded gray regions indicate reconnec-
+tions induced by the original MAPF planner, while the colored
+regions indicate reconnections between different robot pairs
+enforced by the adaptive PT-CBF. Overall, our scheduler better
+balances task efﬁciency and connectivity requirements without
+enforcing always-connected behavior.
+B. Quantitative Results
+We ﬁrst conduct large-scale quantitative evaluations in a
+128 m ⇔ 128 m environment. We randomly generate 30 obsta-
+cles and sample start and goal conﬁgurations for up to N = 60
+robots. For each method, we repeat the experiment ﬁve times
+with independent start and goal pairs. In all runs, the desired
+aggregated reconnection procedure is successfully completed.
+Fig. 5 reports the performance comparison. Our method
+achieves lower average additional travel distance ! ¯d and lower
+total control deviation across different team sizes. Overall,
+both metrics decrease as the number of robots increases. In
+contrast, TSMST and Randomly selected spanning tree incur
+substantially higher ! ¯d and control deviation, indicating less
+efﬁcient coordination under the same task setup. We also
+report runtime scaling in Fig. 6a. In the 60-robot case on a
+MacBook Air (M4), the average per-step computation time
+for solving Eq. (15) is about 15 ms, corresponding to roughly
+67 Hz. Updating TW A-MST takes about 66 ms, but this com-
+putation is only required during replanning rather than at every
+control step, indicating favorable real-time performance. We
+further evaluate the sensitivity of the proposed adaptive PT-
+CBF controller to its main parameters, c and ς, in Eq. (13),
+and the effect of reconnect window length in Fig. 6(b)–(d). As
+shown in Eq. (14), our Adaptive PT-CBF with a larger c or
+smaller ς would allow a relatively lower prescribed time upper
+bound Tp, thus enforcing shorter actual reconnect time. While
+a smaller c or a larger ς instead increases the prescribed time
+upper bound, thereby enabling the robots to have a longer re-
+connection time. Motivated by this theoretical relationship, we
+isolate the controller behavior from multi-robot coordination
+effects to enable a fair comparison of the effects of c and ς
+in a pairwise robot setting, as shown in Fig. 6(b)–(c). Fig. 6b
+conﬁrms that increasing c leads to an approximately linear
+decrease in reconnect time and the average control deviation
+over the tested range. Fig. 6c veriﬁes that increasing ς causes
+both reconnect time and average control deviation to increase
+nonlinearly. We continue to evaluate different reconnection
+window sizes in the scenario of Fig. 1. As shown in Fig. 6d,
+very short windows provide insufﬁcient time to realize the
+desired union graph, resulting in lower success rates and
+larger control deviation. While very long windows tend to
+reduce control deviation by enabling better future reconnection
+opportunities, they require increased computation and memory
+for MAPF replanning and trajectory storage. Thus, window
+length presents a practical trade-off governed by available
+computing resources and the conﬁguration of the robot team.
+V. C ONCLUSION AND FUTURE WORK
+In this paper, we propose a motion coordination framework
+for multi-robot systems that balances task execution and
+intermittent communication with time-aggregated connectivity
+guarantee. We introduced a time-window aggregated minimum
+spanning tree (TW A-MST) on the spatiotemporal multi-robot
+communication graph to identify a compact set of low-effort
+reconnection edges, together with an adaptive prescribed-time
+CBF (adaptive PT-CBF) that enforces timely reconnection
+of triggered robot pairs while minimally perturbing nominal
+motions. Theoretical analysis proves the reconnection and
+time-aggregated connectivity guarantees, and simulation re-
+sults show improved performance compared with baselines
+while scaling to large robot teams.
+Future work includes developing decentralized implementa-
+tion of our framework and extending to connectivity restora-
+tion under failures and uncertainties (e.g., localization errors),
+as well as incorporating more realistic communication models
+(e.g., line-of-sight [17] and received signal strength based
+models [23]) to capture directional and stochastic communica-
+tion effects, such as bandwidth limits, packet loss, and delays.
+
+
+--- PAGE 10 ---
+REFERENCES
+[1] Lorenzo Sabattini, Cristian Secchi, Nikhil Chopra, and
+Andrea Gasparri. Distributed control of multirobot
+systems with global connectivity maintenance. IEEE
+Transactions on Robotics , 29(5):1326–1332, 2013. URL
+https://ieeexplore.ieee.org/abstract/document/6548083.
+[2] Maira Saboia, Lillian Clark, Vivek Thangavelu, Jef-
+frey A Edlund, Kyohei Otsu, Gustavo J Correa,
+Vivek Shankar V aradharajan, Angel Santamaria-Navarro,
+Thomas Touma, Amanda Bouman, et al. Achord:
+Communication-aware multi-robot coordination with in-
+termittent connectivity. IEEE Robotics and Automa-
+tion Letters , 7(4):10184–10191, 2022. URL https://
+ieeexplore.ieee.org/document/9837416.
+[3] Yiannis Kantaros, Meng Guo, and Michael M Zavlanos.
+Temporal logic task planning and intermittent connectiv-
+ity control of mobile robot networks. IEEE Transactions
+on Automatic Control , 64(10):4105–4120, 2019. URL
+https://ieeexplore.ieee.org/abstract/document/8612974.
+[4] Ali Jadbabaie, Jie Lin, and A Stephen Morse. Coor-
+dination of groups of mobile autonomous agents using
+nearest neighbor rules. IEEE Transactions on automatic
+control, 48(6):988–1001, 2003. URL https://ieeexplore.
+ieee.org/abstract/document/1205192.
+[5] Luc Moreau. Stability of multiagent systems with time-
+dependent communication links. IEEE Transactions on
+automatic control , 50(2):169–182, 2005. URL https://
+ieeexplore.ieee.org/abstract/document/1393134.
+[6] Reza Olfati-Saber, J Alex Fax, and Richard M Mur-
+ray. Consensus and cooperation in networked multi-
+agent systems. Proceedings of the IEEE , 95(1):215–233,
+2007. URL https://ieeexplore.ieee.org/abstract/document/
+4118472.
+[7] Alejandro Cornejo, Fabian Kuhn, Ruy Ley-Wild, and
+Nancy Lynch. Keeping mobile robot swarms connected.
+In International Symposium on Distributed Comput-
+ing, pages 496–511. Springer, 2009. URL https://link.
+springer.com/chapter/10.1007/978-3-642-04355-0 50.
+[8] Michal ˇC´ap, Peter Nov ´ak, Alexander Kleiner, and Martin
+Seleck`y. Prioritized planning algorithms for trajectory
+coordination of multiple mobile robots. IEEE trans-
+actions on automation science and engineering , 12(3):
+835–849, 2015. URL https://ieeexplore.ieee.org/abstract/
+document/7138650.
+[9] Luke Antonyshyn, Jefferson Silveira, Sidney Givigi, and
+Joshua Marshall. Multiple mobile robot task and motion
+planning: A survey. ACM Computing Surveys , 55(10):
+1–35, 2023. URL https://dl.acm.org/doi/full/10.1145/
+3564696.
+[10] Viswanath Gunturi, Shashi Shekhar, and Arnab Bhat-
+tacharya. Minimum spanning tree on spatio-temporal
+networks. In International Conference on Database and
+Expert Systems Applications , pages 149–158. Springer,
+2010. URL https://link.springer.com/chapter/10.1007/
+978-3-642-15251-1 11.
+[11] Alysson Ribeiro Da Silva, Luiz Chaimowicz, Thales C
+Silva, and M Ani Hsieh. Communication-constrained
+multi-robot exploration with intermittent rendezvous. In
+2024 IEEE/RSJ International Conference on Intelligent
+Robots and Systems (IROS) , pages 3490–3497. IEEE,
+2024. URL https://ieeexplore.ieee.org/abstract/document/
+10802343.
+[12] Wenhao Luo, Sha Yi, and Katia Sycara. Behavior
+mixing with minimum global and subgroup connectivity
+maintenance for large-scale multi-robot systems. In
+2020 IEEE International Conference on Robotics and
+Automation (ICRA), pages 9845–9851. IEEE, 2020. URL
+https://ieeexplore.ieee.org/abstract/document/9197429.
+[13] Beatrice Capelli and Lorenzo Sabattini. Connectivity
+maintenance: Global and optimized approach through
+control barrier functions. In 2020 IEEE International
+Conference on Robotics and Automation (ICRA) , pages
+5590–5596. IEEE, 2020. URL https://ieeexplore.ieee.org/
+abstract/document/9197109.
+[14] Y upeng Y ang, Yiwei Lyu, Y anze Zhang, Sha Yi, and
+Wenhao Luo. Decentralized Multi-Robot Line-of-Sight
+Connectivity Maintenance under Uncertainty. In Pro-
+ceedings of Robotics: Science and Systems , Delft, Nether-
+lands, July 2024. doi: 10.15607/RSS.2024.XX.005. URL
+https://arxiv.org/abs/2406.12802.
+[15] Imoleayo Abel, Drew Steeves, Miroslav Krsti ´c, and
+Mrdjan Jankovi ´c. Prescribed-time safety design for
+strict-feedback nonlinear systems. IEEE Transactions
+on Automatic Control , 69(3):1464–1479, 2023. URL
+https://ieeexplore.ieee.org/abstract/document/10288378.
+[16] Tom´aˇs Rou ˇcek, Martin Pecka, Petr ˇC´ıˇzek, Tom ´aˇs
+Petˇr´ıˇcek, Jan Bayer, V ojtˇech ˇSalansk`y, Daniel Heˇrt, Matˇej
+Petrl´ık, Tom ´aˇsB ´aˇca, V oj ˇech Spurn `y, et al. Darpa
+subterranean challenge: Multi-robotic exploration of un-
+derground environments. In International Conference
+on Modelling and Simulation for Autonomous Systems ,
+pages 274–290. Springer, 2019. URL https://link.
+springer.com/chapter/10.1007/978-3-030-43890-6 22.
+[17] Y upeng Y ang, Yiwei Lyu, and Wenhao Luo. Minimally
+constrained multi-robot coordination with line-of-sight
+connectivity maintenance. In 2023 IEEE International
+Conference on Robotics and Automation (ICRA) , pages
+7684–7690. IEEE, 2023. URL https://ieeexplore.ieee.org/
+document/10161401.
+[18] Li Wang, Aaron D Ames, and Magnus Egerstedt. Safety
+barrier certiﬁcates for collisions-free multirobot systems.
+IEEE Transactions on Robotics , 33(3):661–674, 2017.
+URL https://ieeexplore.ieee.org/document/7857061.
+[19] Aaron D Ames, Samuel Coogan, Magnus Egerstedt, Gen-
+naro Notomista, Koushil Sreenath, and Paulo Tabuada.
+Control barrier functions: Theory and applications. In
+2019 18th European control conference (ECC) , pages
+3420–3431. Ieee, 2019. URL https://ieeexplore.ieee.org/
+document/8796030.
+[20] Yi-Hsuan Chen, Shuo Liu, Wei Xiao, Calin Belta, and
+Michael Otte. Control barrier functions via minkowski
+
+
+--- PAGE 11 ---
+operations for safe navigation among polytopic sets. In
+2025 IEEE 64th Conference on Decision and Control
+(CDC), pages 4481–4488. IEEE, 2025. URL https:
+//ieeexplore.ieee.org/document/11312188.
+[21] Anqi Li, Li Wang, Pietro Pierpaoli, and Magnus Egerst-
+edt. Formally correct composition of coordinated behav-
+iors using control barrier certiﬁcates. In 2018 IEEE/RSJ
+International Conference on Intelligent Robots and Sys-
+tems (IROS) , pages 3723–3729. IEEE, 2018. URL
+https://ieeexplore.ieee.org/document/8594302.
+[22] Yimin Tang, Sven Koenig, and Jiaoyang Li. Ita-ecbs:
+A bounded-suboptimal algorithm for combined target-
+assignment and path-ﬁnding problem. In Proceedings of
+the International Symposium on Combinatorial Search ,
+volume 17, pages 134–142, 2024. URL https://arxiv.org/
+abs/2404.05223.
+[23] Y upeng Y ang, Yiwei Lyu, Y anze Zhang, Ian Gao, and
+Wenhao Luo. Integrating online learning and connec-
+tivity maintenance for communication-aware multi-robot
+coordination. In 2024 IEEE/RSJ International Confer-
+ence on Intelligent Robots and Systems (IROS) , pages
+5770–5776. IEEE, 2024. URL https://ieeexplore.ieee.org/
+document/10802189.

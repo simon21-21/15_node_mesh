@@ -34,15 +34,18 @@ def main():
     nav.update(air=air,ground=ground,regions=region,site=site,note='Configured 2.5D cave footprint with full-height partition walls and a west-mouth opening. No overflight. Geometric demonstration, not a surveyed traversability map.')
     (ASSETS/'navigation.json').write_text(json.dumps(nav,separators=(',',':')),encoding='utf8')
     meta=json.loads((ASSETS/'map-meta.json').read_text())
-    # Keep each node on its original side of the partition while moving off blocked cells.
+    # Fixed monitoring nodes belong to the U corridor and west-mouth space.
+    # The enclosed middle of the U is excluded even when its cells are traversable.
+    layout_targets={11:(12.65,-2.8),12:(10.23,-2.75),13:(7.15,-2.55),14:(2.97,-1.1),15:(5.39,-2.53)}
     for node in meta['nodes']:
-        zone=int(inside([node['x'],node['y']],wall))
-        choices=[i for i,v in enumerate(air) if v and region[i]==zone]
+        if meta.get('default_layout_version',0)<5 and node['id'] in layout_targets:
+            node['x'],node['y']=layout_targets[node['id']]
+        choices=[i for i,v in enumerate(air) if v and region[i]==0]
         i=min(choices,key=lambda i:math.hypot(origin[0]+(i%w+.5)*r-node['x'],origin[1]+(i//w+.5)*r-node['y']))
         node.update(x=round(origin[0]+(i%w+.5)*r,3),y=round(origin[1]+(i//w+.5)*r,3),z=nav['floor'][i])
-    meta['default_layout_version']=4
+    meta['default_layout_version']=max(5,meta.get('default_layout_version',0))
     meta['navigation'].update(ground_cells=sum(ground),air_cells=sum(air),common_cells=sum(air),topology_version=site['version'])
-    for p,n in zip(meta['node_placements'],meta['nodes']):p['position']=[n['x'],n['y']]
+    meta['node_placements']=[dict(id=n['id'],position=[n['x'],n['y']],placement='west-mouth/open-entrance' if n['x']<3 else 'U-corridor-interior') for n in meta['nodes']]
     (ASSETS/'map-meta.json').write_text(json.dumps(meta,indent=2),encoding='utf8')
     print(json.dumps(meta['navigation']))
 if __name__=='__main__':main()

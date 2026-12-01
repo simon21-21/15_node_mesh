@@ -176,7 +176,11 @@ void EInkUi::showSniffer(uint8_t nodeId, uint32_t packetCount,
     gDisplay.fillScreen(GxEPD_WHITE);
     gDisplay.setFont(&FreeMonoBold9pt7b);
     gDisplay.setCursor(4, 18);
+#if defined(SNIFFER_ROLE_UAV)
+    gDisplay.printf("LORA UAV N%u", nodeId);
+#else
     gDisplay.printf("LORA SNIFFER N%u", nodeId);
+#endif
     gDisplay.setFont(&FreeMono9pt7b);
     gDisplay.setCursor(4, 42);
     gDisplay.printf("Radio:%s Pkts:%lu", radioOk ? "OK" : "ER",

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CAVE / 洞穴风险监测</title><meta name="description" content="LiDAR cave observatory · fixed sensing and cooperative robotic inspection">
-<link rel="stylesheet" href="styles.css"><script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/controls/OrbitControls.js":"./vendor/OrbitControls.js"}}</script></head>
+<link rel="stylesheet" href="styles.css"><script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/controls/OrbitControls.js":"./vendor/OrbitControls.js"}}</script><link rel="stylesheet" href="sensor-risk.css"></head>
 <body><main id="app">
 <header class="topbar"><a class="brand" href="./" aria-label="CAVE 首页"><svg viewBox="0 0 32 32"><path d="M3 25 11 7l6 12 5-8 7 14Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10 25 7-6 6 6" fill="none" stroke="currentColor"/></svg><span>CAVE<span class="brand-slash"> / </span><small>RISK OBSERVATORY</small></span></a>
 <nav><button class="nav active" id="overview">空间监测 <span>01</span></button><button class="nav" id="configure">节点配置 <span>02</span></button><button class="nav" id="mission-tab">协同巡检 <span>03</span></button></nav>
@@ -14,19 +14,46 @@
 <div class="map-caption"><span class="crosshair">＋</span><span>LiDAR RECONSTRUCTION</span><b id="point-count">—</b><span class="caption-rule"></span><span>白色柱高 / 估计风险</span></div>
 <div class="view-hint">拖动旋转 · 右键平移 · 滚轮缩放 · 点击节点编辑</div>
 <div class="scale"><div></div><span>2 m</span></div>
+<div id="uav-live-hud" class="uav-live-hud" hidden>
+ <div class="uav-hud-header">
+  <span class="uav-hud-title"><i id="uav-hud-dot" class="uav-hud-dot"></i><b>UAV 实时缺陷分割</b><small id="uav-hud-fps" class="mono">-- FPS</small></span>
+  <div class="uav-hud-btns"><button type="button" id="uav-hud-capture" title="将当前分割图像标记到三维地图">抓拍挂点</button><button type="button" id="uav-hud-expand" title="放大画面">⤢</button><button type="button" id="uav-hud-toggle" title="折叠/展开">−</button></div>
+ </div>
+ <div id="uav-hud-body" class="uav-hud-body">
+  <div class="uav-hud-media"><img id="uav-live-img" alt="无人机实时裂缝剥落分割画面"><span id="uav-hud-defect" class="uav-hud-badge">等待视频流</span></div>
+  <div class="uav-hud-metrics mono">
+   <div><span>裂缝 Crack</span><b id="uav-crack-pct" style="color:#ff6b6b">0.00%</b></div>
+   <div><span>剥落 Peeling</span><b id="uav-peeling-pct" style="color:#ffb347">0.00%</b></div>
+   <div><span>置信度</span><b id="uav-seg-conf">--</b></div>
+  </div>
+  <div class="uav-hud-pose mono"><span id="uav-pose-readout">位姿：等待定位话题</span><span id="uav-traj-count">轨迹 0 点</span></div>
+ </div>
+</div>
 </section>
 <aside class="sidebar">
+<section id="dataset-panel" class="dataset-panel" hidden>
+ <div class="section-title"><b>Dataset0</b><span class="synthetic-tag">SYNTHETIC / 合成</span></div>
+ <div class="dataset-view-tabs"><button id="dataset-view-monitor" class="active">长期监测</button><button id="dataset-view-inspection">巡检 1×</button></div><p id="dataset-summary">正在载入四天数据</p><strong id="dataset-stage">D1 / 健康基线</strong>
+ <div class="dataset-clock mono" id="dataset-time"></div>
+ <input id="dataset-seek" aria-label="Dataset0 回放时间" type="range" min="0" max="345300" step="300" value="0">
+ <div class="dataset-actions" id="dataset-monitor-controls"><label>长期回放速度 <select id="dataset-speed"><option value="300">300×</option><option value="1800" selected>1800×</option><option value="7200">7200×</option></select></label><button id="dataset-late">查看第3天 ↗</button></div>
+ <div id="dataset-inspection-controls" hidden><label for="inspection-selector">独立巡检任务</label><select id="inspection-selector"></select><p>双平台均从左洞口进入，无人机沿下臂、无人车沿上臂，并访问回转段。监测快照冻结，巡检1×播放；高风险目标观察20秒后回传。</p></div><label class="dataset-focus"><input id="dataset-local-focus" type="checkbox" checked> 仅显示局部异常</label><p id="dataset-focus-note"></p><p>界面为300秒检查点；原始观测0.5–3秒。</p><p id="dataset-quality"></p><p id="dataset-benchmark"></p><canvas id="dataset-trend" width="520" height="130" style="width:100%;height:65px" aria-label="选中节点原始与校验后异常分数趋势"></canvas><p>选中节点：橙色原始分数 / 绿色校验后分数</p>
+ <details><summary>计算依据与适用范围</summary><p id="dataset-method"></p><p>长期监测白柱由12个固定点的振动幅值经高斯过程估计；独立巡检白柱显示场景参考风险，P01–P06是演示巡检参考点；局部视图额外筛选展示区域，未缩短模型相关尺度；相关尺度由独立合成预试验留位置校核。暗柱为展示筛选或覆盖不足。节点分数另外考虑相对位移、倾角和水浸，不等于结构失效概率。</p><p>路线由观测分数触发并经 Theta* 搜索；跨区经洞口，无人机1.10 m AGL。核验到达后，只有同单位、同位置的参考测量通过质量门控才更新偏移。图像框和参考值均为合成示意。</p><a href="assets/Dataset0/manifest.json" target="_blank">参数及文献 ↗</a> · <a href="/api/dataset0/download?file=observations.csv.gz">观测下载</a> · <a href="/api/dataset0/download?file=ground_truth.csv.gz">真值下载</a></details>
+ <div class="section-title feedback-title"><span>移动核验 / 漂移反馈</span></div><pre id="dataset-feedback"></pre>
+</section>
 <section class="system-summary"><div class="section-title"><span>监测概览</span><span class="mono muted">FIELD / 01</span></div><div class="summary-row"><div><b id="active-count">15</b><span>固定节点</span></div><div><b id="risk-count">00</b><span>待核验</span></div><div><b>02</b><span>移动平台</span></div></div><div class="status-line"><span class="live-dot"></span><span id="status-text">全部节点处于低风险</span><span class="mono" id="fps">60 FPS</span></div></section>
 <section class="layers"><div class="section-title"><span>空间图层</span><span class="mono muted">LAYERS</span></div>
-<label>稀疏点云 <input id="toggle-cloud" type="checkbox" checked><i></i></label><label>六边形风险场 <input id="toggle-field" type="checkbox" checked><i></i></label><label>协同巡检路线 <input id="toggle-routes" type="checkbox" checked><i></i></label><label>现场图像贴图 <input id="toggle-evidence" type="checkbox" checked><i></i></label><label>完整顶部点云 <input id="toggle-roof" type="checkbox"><i></i></label></section>
-<section class="demo-settings"><div class="section-title"><label for="demo-selector">演示场景</label><span class="mono muted">03 SCENARIOS</span></div><select id="demo-selector" aria-label="选择演示场景"></select><p id="demo-starts" class="mono"></p><p class="demo-limit">经洞口绕行 · 禁止跨墙及越顶<br>无人机离地 1.10 m / 上限 1.50 m</p></section>
+<label>稀疏点云 <input id="toggle-cloud" type="checkbox" checked><i></i></label><label>六边形风险场 <input id="toggle-field" type="checkbox" checked><i></i></label><label>按传感器类型显示风险 <input id="toggle-sensor-risk" type="checkbox" aria-controls="sensor-risk-controls"><i></i></label>
+<div id="sensor-risk-controls" class="sensor-risk-controls" hidden><label for="sensor-risk-type">显示类型</label><select id="sensor-risk-type"><option value="all">全部传感器类型</option><option value="distance">振动 / 位移</option><option value="inclination">振动 / 倾角</option><option value="environment">振动 / 环境</option><option value="temperature">振动 / 温湿度</option><option value="water">振动 / 水浸</option></select><div id="sensor-risk-legend" class="sensor-risk-legend" aria-label="传感器类型与风险图例"></div><p>颜色区分节点的传感器配置，柱高与数字显示综合风险（0–100）。点击图例可筛选类型；缺测显示“—”。</p></div>
+<label>协同巡检路线 <input id="toggle-routes" type="checkbox" checked><i></i></label><label>无人机实时轨迹 <input id="toggle-live-trail" type="checkbox" checked><i></i></label><label>现场图像贴图 <input id="toggle-evidence" type="checkbox" checked><i></i></label><label>完整顶部点云 <input id="toggle-roof" type="checkbox"><i></i></label></section>
+<section class="demo-settings"><div class="section-title"><label for="demo-selector">演示场景</label><span class="mono muted">03 SCENARIOS</span></div><select id="demo-selector" aria-label="选择演示场景"></select><p id="demo-starts" class="mono"></p><p class="demo-limit">空地均由左侧洞口进入 · 上下臂与回转段覆盖<br>禁止跨墙及越顶<br>无人机离地 1.10 m / 上限 1.50 m</p></section>
 <section class="planner"><div class="section-title"><span>访问路线规划</span><span class="mono muted">PLANNER</span></div>
 <div class="segmented" id="planner-options"><button data-planner="theta" class="active">Theta*</button><button data-planner="rrt">Informed RRT*</button><button data-planner="bit">BIT*</button></div>
 <div class="agent-row"><span class="route-key red"></span><div><b>UAV–01</b><small>空中巡检</small></div><span class="mono" id="uav-distance">STANDBY</span></div><div class="agent-row"><span class="route-key dashed"></span><div><b>UGV–01</b><small>地面巡检</small></div><span class="mono" id="ugv-distance">STANDBY</span></div>
 <div class="planner-meta"><span id="planning-state">等待风险触发</span><span class="mono" id="planning-time">— ms</span></div>
 <button class="text-button" id="plan-now">重新规划 <span>↗</span></button></section>
 <section class="node-section"><div class="section-title"><span>固定感知节点</span><span class="mono muted">SELECT TO EDIT</span></div><div class="node-grid" id="node-grid"></div><div id="node-editor" class="node-editor"></div></section>
-<section class="connection"><div class="section-title"><span>数据源</span><select id="source-mode"><option value="demo">演示序列</option><option value="live">真实网关</option><option value="manual">手动调试</option></select></div><div class="live-settings" id="live-settings" hidden><label for="gateway-url">网关地址</label><input id="gateway-url" value="http://127.0.0.1:8765" aria-label="网关地址"><button id="connect-live">连接</button><p id="live-message">通过本地桥接读取 /api/snapshot</p></div><div class="config-actions"><button id="export-config">导出配置 ↗</button><button id="import-config">导入配置 ↙</button><input type="file" id="config-file" accept=".json" hidden></div></section>
+<section class="connection"><div class="section-title"><span>数据源</span><select id="source-mode"><option value="dataset">Dataset0 · 长期监测 / 巡检</option><option value="demo">演示序列</option><option value="live">真实网关</option><option value="manual">手动调试</option></select></div><div class="live-settings" id="live-settings" hidden><label for="gateway-url">网关地址</label><input id="gateway-url" value="http://127.0.0.1:8765" aria-label="网关地址"><button id="connect-live">连接</button><p id="live-message">通过本地桥接读取 /api/snapshot</p></div><div class="uav-live-settings"><div class="section-title" style="margin-top:14px;margin-bottom:8px"><span>无人机实时回传</span><span class="mono muted" id="uav-conn-badge">OFFLINE</span></div><label for="uav-url" style="font-size:9px;color:#718c7b">无人机桥接地址（位姿 + 缺陷分割）</label><input id="uav-url" value="http://100.78.101.166:8090" aria-label="无人机桥接地址"><div class="uav-live-actions"><button type="button" id="connect-uav">连接无人机</button><button type="button" id="clear-uav-trail" class="secondary">清除轨迹</button></div><p id="uav-live-message">点击“连接无人机”接收实时位姿轨迹与裂缝/剥落分割图像</p></div><div class="config-actions"><button id="export-config">导出配置 ↗</button><button id="import-config">导入配置 ↙</button><input type="file" id="config-file" accept=".json" hidden></div></section>
 </aside>
 <footer class="timeline"><div class="demo-control"><button id="demo-play" aria-label="播放演示">▶</button><div><b id="demo-title">风险驱动的协同巡检</b><span id="demo-subtitle">RECONSTRUCT → SENSE → PLAN → VERIFY</span></div></div><div class="timeline-track"><div class="track-line"><div id="timeline-progress"></div></div><div class="timeline-stages"><span data-stage="0" class="active"><i></i>低风险基线</span><span data-stage="1"><i></i>局部风险升高</span><span data-stage="2"><i></i>空地协同规划</span><span data-stage="3"><i></i>现场图像验证</span></div></div><span class="mono demo-time" id="demo-time">00:00 / 01:04</span><button class="icon-button" id="demo-reset" title="重置演示">↺</button><button class="record-button" id="record-demo"><span></span>录制演示</button></footer>
 <div class="legend"><span><i class="hex"></i>固定感知 / 空间估计</span><span><i class="white-dot"></i>实测 LiDAR 边界</span><span><i class="green-square"></i>现场影像</span><span class="muted" id="mode-note">DEMO · 风险变化为演示数据</span></div>

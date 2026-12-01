@@ -1,0 +1,1520 @@
+
+--- PAGE 1 ---
+WildFiT: Autonomous In-situ Model Adaptation for
+Resource-Constrained IoT Systems
+Mohammad Mehdi Rastikerdar
+mrastikerdar@cs.umass.edu
+University of Massachusetts Amherst
+United States
+Jin Huang
+jinhuang@cs.umass.edu
+University of Massachusetts Amherst
+United States
+Hui Guan
+huiguan@cs.umass.edu
+University of Massachusetts Amherst
+United States
+Deepak Ganesan
+dganesan@cs.umass.edu
+University of Massachusetts Amherst
+United States
+Abstract
+Resource-constrained IoT devices increasingly rely on deep learn-
+ing models, however, these models experience significant accuracy
+drops due to domain shifts when encountering variations in light-
+ing, weather, and seasonal conditions. While cloud-based retraining
+can address this issue, many IoT deployments operate with lim-
+ited connectivity and energy constraints, making traditional fine-
+tuning approaches impractical. We explore this challenge through
+the lens of wildlife ecology, where camera traps must maintain
+accurate species classification across changing seasons, weather,
+and habitats without reliable connectivity. We introduce WildFiT,
+an autonomous in-situ adaptation framework that leverages the
+key insight that background scenes change more frequently than
+the visual characteristics of monitored species. WildFiT combines
+background-aware synthesis to generate training samples on-device
+with drift-aware fine-tuning that triggers model updates only when
+necessary to conserve resources. Our background-aware synthesis
+surpasses efficient baselines by 7.3% and diffusion models by 3.0%
+while being orders of magnitude faster, our drift-aware fine-tuning
+achieves Pareto optimality with 50% fewer updates and 1.5% higher
+accuracy, and the end-to-end system outperforms domain adapta-
+tion approaches by 20-35% while consuming only 11.2 Wh over 37
+days—enabling battery-powered deployment.
+1 Introduction
+Resource-constrained IoT devices increasingly rely on deep learning
+models to enable intelligent applications in remote environments.
+However, maintaining model accuracy in real-world deployments
+remains challenging due to domain shifts i.e. when the statistical
+properties of incoming data differ significantly from the training
+data [5, 67]. These shifts are particularly pronounced in outdoor IoT
+applications where environmental conditions like lighting, weather
+patterns, and seasonal changes can dramatically alter the visual
+characteristics that models rely on for inference.
+This domain shift limits the deployment of ML models on IoT
+devices. While larger, more robust models can help maintain accu-
+racy across domains, their computational demands often exceed the
+capabilities of resource-constrained devices. Recent advances in do-
+main generalization through techniques like domain alignment [35],
+meta-learning [27], and ensemble methods [2, 62]) typically require
+increased model capacity to learn and represent broader feature
+sets that distinguish different domains. This presents a fundamental
+tension between achieving high generalization performance and
+ensuring efficient inference on IoT platforms.
+We explore this challenge through the lens of wildlife ecology,
+where camera traps serve as critical tools for monitoring animal be-
+havior and populations [1, 15, 19, 39, 44, 63]. These motion-triggered
+cameras are often deployed in remote areas with limited access to
+power and network connectivity, where relying on cloud process-
+ing can lead to significant delays and costs (estimated at weeks to
+months between capture and analysis and $2.15M for field visits and
+data retrieval [48]). This has driven the development ofon-device
+animal detection and classification systems[ 4, 44, 53] that process
+images locally, enabling immediate species identification despite
+limited network connectivity.
+However, these on-device models face unique challenges that
+make them an ideal testbed for studying domain adaptation in
+resource-constrained settings. Specifically, the deployment envi-
+ronments introduce both spatial shifts arising from variations in
+lighting, vegetation, and terrain across locations, and temporal
+shifts due to weather patterns and seasonal changes - challenges
+that can severely degrade model accuracy but must be addressed
+within the computational constraints of IoT devices.
+Limitation of Existing Approaches.For resource-constrained
+IoT devices, model fine-tuning offers a promising approach to ad-
+dress domain shifts without requiring the computational overhead
+of larger, more complex models like those used for domain gen-
+eralization [35, 67]. However, enabling efficient and effective fine-
+tuning in remote deployments presents several key challenges.
+First, fine-tuning approaches fundamentally rely on collecting
+representative data from the target domain which is often difficult
+to obtain. In domains like wildlife monitoring, target domain data
+is inherently sparse - animals appear infrequently and obtaining
+ground truth labels requires manual verification [4], making it im-
+practical to build comprehensive datasets for new environments.
+Even unsupervised approaches that leverage pseudo-labels strug-
+gle, as the poor model performance after domain shifts leads to
+noisy and unreliable labels [5]. This challenge extends to many IoT
+applications where events of interest are infrequent and labeling
+requires domain expertise.
+Second, fine-tuning must be proactive to prevent accuracy degra-
+dation, yet determining when to trigger updates remains an open
+challenge. The ideal approach would adapt models before signifi-
+cant performance drops occur, but this requires predicting domain
+arXiv:2409.07796v4  [cs.CV]  18 Dec 2025
+
+
+--- PAGE 2 ---
+Mohammad Mehdi Rastikerdar, Jin Huang, Hui Guan, and Deepak Ganesan
+shifts without access to labeled target domain data. This creates a
+circular dependency - we need target domain data to detect shifts
+and trigger fine-tuning, but we want to fine-tune before collecting
+significant target domain data to maintain high accuracy. In wildlife
+monitoring, for instance, by the time enough animal images are
+collected to validate a domain shift, the model may have already
+experienced substantial accuracy degradation [44, 53].
+These limitations highlight the need for new approaches that can:
+(1) enable fine-tuning without relying on extensive target domain
+data collection, and (2) proactively trigger model updates based on
+early indicators of domain shift. Crucially, any solution must also
+workwithin the computational and energy constraintsof IoT devices
+deployed in remote environments with limited connectivity [4, 44].
+Our Approach.In this work, we introduce WildFiT, anin-situ fine-
+tuningsystem that enables camera traps to autonomously adapt
+to domain shifts through purely on-device operations, eliminating
+the need for external connectivity or resources.
+The key insight driving WildFiT is that we can leverage eas-
+ily observable background changes to anticipate and address do-
+main shifts in camera trap deployments. There are two types of
+domain shifts that occur in camera traps: environmental changes
+(like terrain, vegetation, lighting, and weather) and shifts in ani-
+mal distributions. While animal appearances are infrequent and
+unpredictable, background scenes from the static camera provide a
+continuous stream of information about environmental changes.
+By combining these background images with a compact repository
+of animal objects from the source domain, WildFiT can synthesize
+high-fidelity training data that captures current domain conditions
+without waiting to collect actual animal images.
+This synthesis capability enables a novel proactive adaptation
+approach. Rather than waiting to observe accuracy degradation
+on real animal images, WildFiT continuously generates and evalu-
+ates synthetic images that reflect current conditions. When these
+evaluations predict potential performance drops, WildFiT can im-
+mediately fine-tune the model using synthesized training data. This
+approach breaks the traditional dependency on collecting target
+domain data, allowing camera traps to adapt rapidly to changing
+conditions while operating autonomously in remote environments.
+Technical Challenges.Implementing background-aware model
+adaptation presents two fundamental challenges. The first chal-
+lenge lies in developing an efficient yet high-quality data synthesis
+method. While collecting background images is straightforward,
+generating realistic training samples by blending animals into these
+backgrounds is non-trivial on resource-constrained devices. Exist-
+ing approaches fall on opposite ends of the compute-quality spec-
+trum: diffusion models can generate photorealistic compositions
+but require significant computational resources that exceed IoT
+capabilities, while traditional augmentation methods like image
+blending and mixing are computationally efficient but produce
+low-quality samples that fail to capture the nuanced interactions
+between animals and their environments.
+The second challenge involves determining the optimal timing
+for model updates. Without direct access to labeled target domain
+data, identifying when fine-tuning is necessary becomes complex.
+Triggering updates too late (false negatives) leads to prolonged
+periods of degraded performance, while unnecessary updates (false
+positives) waste precious computational resources on devices with
+limited power budgets. This creates a need for robust criteria that
+can predict accuracy drops without relying on ground truth labels
+from the target domain.
+To address these challenges, WildFiT introduces two key inno-
+vations. First,background-aware data synthesisenables efficient
+generation of high-quality training data directly on IoT devices
+by intelligently integrating source domain animals into current
+backgrounds. Unlike computationally expensive approaches like
+diffusion models or simplistic blending techniques, our method
+preserves crucial visual relationships between animals and their
+environments while remaining lightweight enough for resource-
+constrained devices.
+Second,drift-aware fine-tuningleverages these synthesized im-
+ages to enable a powerful new approach to model adaptation. When-
+ever a potential drift is detected, drift-aware fine-tuning first in-
+vokes a drift validation module to evaluate model accuracy using
+synthesized images that reflect current environmental conditions
+and species distributions. It triggers fine-tuning only when drift
+validation confirms accuracy drops. This allows camera traps to
+anticipate and address accuracy drops before they impact wildlife
+monitoring, while carefully managing computational resources by
+triggering fine-tuning only when necessary.
+We conducted extensive evaluations across three camera trap
+datasets and four platforms. Our results show that
+• WildFiT’sbackground-aware data synthesissurpasses other
+computationally efficient approaches [64, 66] by 7.3% and
+diffusion model-based synthesis [51, 65] by 3.0% in model
+accuracy, while being several orders of magnitude faster
+(10-150 ms vs 300-600 seconds for a batch of 32 images).
+• WildFiT’sdrift-aware fine-tuningachieves Pareto optimal-
+ity in terms of fine-tuning frequency and classification ac-
+curacy under drifts. It achieves up to 1.5% higher accuracy
+and requiring 50% fewer fine-tuning rounds compared to
+periodic fine-tuning.
+• End-to-end results show that WildFiT significantly outper-
+forms several domain adaptation approaches by 20-35%,
+even surpassing methods that utilize ground-truth labels
+of animals in the new location for fine-tuning. We also
+show that a single fine-tuning iteration on a batch of 32
+images takes 2-68 seconds depending on the IoT platform,
+demonstrating its practicality for real-world deployments.
+• The drift validation module within WildFiT significantly
+reduces both energy consumption and computational la-
+tency by preventing unnecessary fine-tuning iterations, as
+it is up to 160× faster than one round of fine-tuning and
+achieves up to 200 × lower energy usage across different
+power modes on the Jetson Orin Nano Super platform.
+• The end-to-end WildFiT pipeline is highly energy-efficient
+and consumes merely 11.2 Wh for processing a real stream
+of camera trap images spanning 37 days—a consumption
+level supported by three alkaline AA batteries.
+2 Background and Motivation
+This section introduces camera trap applications and elaborates on
+the domain shift problems in this space.
+
+
+--- PAGE 3 ---
+WildFiT: Autonomous In-situ Model Adaptation for Resource-Constrained IoT Systems
+Locations
+Time
+Temporal Domain Shift
+…
+…
+Spatial Domain Shift
+…
+Loc. 1Loc. 2Loc. 3
+Figure 1: Spatial and temporal domain shifts in camera
+trap applications. Specifically, Location 2’s camera position
+shifted over time while Location 1 and 3’s backgrounds show
+seasonal changes. As we show in Table 1, these domain shift
+can cause an 9% - 60% drop in wildlife recognition accuracy.
+Camera Trap Applications.Camera traps are motion-triggered
+cameras that are widely used methods for ecological monitoring
+in remote, often inaccessible locations [7]. While cloud-based plat-
+forms can leverage powerful AI algorithms for species identifica-
+tion [1], the high costs of field visits and data retrieval (estimated
+at $2.15M for a typical monitoring program [48]) have driven in-
+creasing interest in on-device processing. These devices leverage
+machine learning (ML) models for automated species identification,
+movement tracking, and rare species detection directly on the de-
+vice [15]. Processing data locally throughon-device inferenceoffers
+three key benefits: it eliminates the substantial costs and carbon
+footprint associated with frequent field visits [48], enables real-time
+responses to time-critical events like invasive species detection [42],
+and ensures continuous monitoring even in areas with unreliable
+network connectivity [19, 43].
+The Domain Shift Problem.Domain shift occurs when the data
+encountered during deployment (target domain) differs significantly
+from that used to train the model (source domain). This mismatch
+between training and real-world conditions can severely degrade
+a model’s performance, even if it achieved high accuracy during
+training. For example, a wildlife classification model trained on
+images from sunny days may struggle when processing images
+captured in rainy conditions, as the visual features it learned no
+longer match the new environmental context.
+In camera trap applications, each new deployment site introduces
+unique environmental conditions – such as lighting, vegetation,
+terrain, and local wildlife – that lead tospatial domain shift. Further-
+more, weather patterns, seasonal variations, and other time-based
+changes contribute to atemporal domain shift, which alters the
+appearance of captured images over time. Figure 1 illustrates the
+two types of domain shift in camera trap settings.
+Domain shifts cause significant performance drop.Table 1
+shows the performance gap caused by spatial and temporal domain
+shifts when using EfficientNet-B0, a small classification model that
+is typically used on IoT platforms. To demonstrate the impact of
+spatial domain shift, we trained a wildlife classification model using
+images from 154 camera trap locations in the Serengeti S4 dataset
+Locs. Before After Acc. Before After Acc.
+Spatial Spatial Drop Temporal Temporal Drop
+Shift Shift Shift Shift
+1 78.8 66.4 12.4 80.6 52.1 28.5
+2 78.8 19.3 59.5 67.9 59.2 8.7
+3 78.8 66.3 12.5 87.9 63.8 24.1
+Table 1: The wildlife classification model accuracy before and
+after spatial and temporal domain shifts on 3 test locations
+(R06, R09, and T11) of Serengeti S4 [50]
+(a) A new location.
+ (b) A different time.
+Figure 2: The trade-off between model complexity and gen-
+eralization performance across (a) spatial and (b) temporal
+domain shifts, evaluated on five EfficientNet models (B0-B4)
+on the representative location of camera trap dataset [ 44].
+Fine-tuning is an effective approach for adapting models to
+new domains across varying model sizes.
+(details in §4.1). The "Before Spatial Shift" accuracy is measured
+on samples from the same 154 locations, excluding those used in
+training. Testing the model on three new, unseen locations reveals
+that spatial domain shifts can cause accuracy drops of 12%–60%.
+We use the same three locations to highlight the impact oftem-
+poral domain shift. The data from each location is split into three
+equal chunks. The model is trained using data from the mentioned
+154 locations, along with 20% of the beginning of the first chunk.
+"Before Temporal Shift" accuracy is computed on the remaining
+80% of the first chunk. To assess "After Temporal Shift" accuracy,
+we test on the last chunk, which likely has the greatest temporal
+shift, resulting in a 9-28% reduction in accuracy.
+We see that both these shifts can have a substantial impact on per-
+formance. A model trained on data from one location may perform
+poorly when deployed in a different environment with unfamiliar
+backgrounds or lighting conditions. In addition, the specific species
+of animals that are frequent in an area can vary across locations
+and seasons, further complicating the classification task.
+Fine-tuning restores model performance.A wide range of do-
+main generalization methods, including domain alignment [ 35],
+meta-learning [27], and ensemble learning [ 2, 62]), have proven
+effective in mitigating the effects of domain shift. They typically
+necessitate larger model architectures, as the extensive variations
+inherent in the data require increased capacity (e.g., more layers
+and parameters) to adequately learn and represent the broader set
+of distinguishing features across domains. Nonetheless, our find-
+ings indicate that fine-tuning remains a highly effective strategy for
+restoring model performance, irrespective of the model complexity.
+
+
+--- PAGE 4 ---
+Mohammad Mehdi Rastikerdar, Jin Huang, Hui Guan, and Deepak Ganesan
+Wildlife Classifier
+Class Dist.Background 
+Background-Aware Data Synthesis
+Model Finetuning
+Background Images (target) Animal Objects(source)Class: WarthogIf driftdetectedAnew dist.: {Warthog: 0.4, Zebra: 0.3, …}
+SyntheticimagesFinetunedclassifier
+DriftValidationIffine-tuningtriggered
+Anewbackground
+Syntheticimages
+Drift-AwareFine-Tuning (On Device)Drift Detection
+Figure 3: Overview of WildFiT. The system runs a lightweight
+classification model on the IoT device and maintains accuracy
+under domain shifts throughDrift-A ware Fine-Tuning, which
+usesBackground Drift DetectionandClass Distribution Drift
+Detectionto identify domain shifts, validates their impact in
+theDrift Validationmodule, and triggers on-device model
+adaptation usingBackground-A ware Data Synthesis.
+Figure 2 illustrates the benefits of fine-tuning in addressing do-
+main shifts across different model complexities within the Efficient-
+Net family [54]. Models ranging from the lightweight EfficientNet-
+B0 to the more complex EfficientNet-B4 exhibit substantial gaps in
+their generalization performance when evaluated on images col-
+lected from new locations and different time periods (shown by the
+blue curve). While larger models inherently possess better domain
+generalization capabilities, smaller models, though more computa-
+tionally efficient, tend to perform worse on unseen data. However,
+fine-tuning these models with new samples collected from the new
+locations (Figure 2(a)) and different time periods (Figure 2(b)) signif-
+icantly enhances their accuracy, regardless of their computational
+complexities (shown by the orange curve).This demonstrates the
+effectiveness of fine-tuning as a method for adapting models to new
+domains, bridging the performance gap across varying model sizes.
+3 Design of WildFiT
+WildFiT is an in-situ fine-tuning system designed to enable camera
+traps to autonomously and efficiently adapt to domain shifts. We
+now provide an overview of WildFiT and then details of the key
+system components.
+3.1 Overview of WildFiT
+Figure 3 illustrates the design of WildFiT. At its core, WildFiT runs a
+lightweight classification model that identifies animals captured by
+motion-triggered cameras on-device. To maintain accuracy as envi-
+ronmental conditions change, WildFiT implements aDrift-A ware
+Fine-Tuningpipeline that continuously monitors and responds to
+domain shifts through three key components:
+Drift Detection.The system tracks two primary sources of do-
+main shift in wildlife monitoring.Background Drift Detection(BDD)
+identifies environmental changes by analyzing variations in back-
+ground scenes, whileClass Distribution Drift Detection(CDD) mon-
+itors shifts in the distribution of observed animal species through
+the model’s recent predictions. When either module detects signif-
+icant changes, it triggers validation to assess the need for model
+adaptation.
+Animal Images (source)Object DetectionSegmentation
+Animal Objects(source)
+Background Images (target) 
+OfflineonCloudOnlineonDeviceSampledbackgroundsSampledanimalobjectsBatchofimages
+Synthesis•LocationPreserving•Herd-Aware•TimePreserving
+Animal Objects(source)
+Figure 4: The background-aware data synthesis. It illustrates
+two images produced from the Synthesizer. The animal ob-
+jects repository are frozen on IoT devices.
+Drift Validation.This component serves as an intelligent gate-
+keeper for model updates and evaluates whether detected shifts
+actually impact classification performance. It synthesizes domain-
+specific test data using current backgrounds and class distributions,
+then measures the model’s accuracy to determine if fine-tuning is
+necessary. This validation step ensures computational resources
+are only spent on essential model updates.
+Background-Aware Data Synthesis.When adaptation is needed,
+this module generates high-fidelity training data by compositing
+animal objects from the source domain onto background images
+that reflect current environmental conditions. These synthesized
+images enable effective model fine-tuning without requiring new
+labeled animal data from the target domain.
+WildFiT operates autonomously, requiring no manual interven-
+tion after deployment. The system maintains a compact repository
+of source domain animal objects and target domain backgrounds,
+enabling local synthesis and adaptation.
+3.2 Background-Aware Data Synthesis
+Background-Aware Data Synthesis (Synthesizerin short) addresses
+a fundamental challenge in adapting on-device classification mod-
+els: obtaining representative training data from the target domain.
+While collecting animal images from new environments is imprac-
+tical and time-consuming, we leverage the fact that background
+scenes are readily available and capture much of the domain shift in
+lighting, weather, and seasonal variations. The Synthesizer exploits
+this opportunity by generating high-fidelity training samples that
+blend source domain animal characteristics with target domain en-
+vironmental conditions. Figure 4 illustrates our synthesis pipeline,
+which combines an offline phase for extracting reusable animal
+objects with an online phase that creates domain-adapted training
+data during model fine-tuning.
+The offline phase.This phase creates a repository of animal
+objects by extracting them from the training images. We utilize
+MegaDetector V5 [34] to identify the bounding box around each
+object, then pass the image and the bounding box information to
+the Segment Anything model [24] to extract the object’s mask and
+isolate the object image.
+The online phase.The online phase generates synthetic training
+data by intelligently compositing animal objects with target domain
+backgrounds. Rather than using naive object placement, we leverage
+domain-specific insights about wildlife behavior and camera trap
+deployments to improve synthesis quality. Our approach addresses
+
+
+--- PAGE 5 ---
+WildFiT: Autonomous In-situ Model Adaptation for Resource-Constrained IoT Systems
+three key challenges in wildlife monitoring: spatial context, social
+behavior, and temporal patterns. (1)Location Preserving:We re-
+tain MegaDetector V5 bounding boxes from source-domain images
+and place animals at the same relative positions on target-domain
+backgrounds, as their locations are typically tied to terrain features
+and camera setup. (2)Herd-A ware:When source images contain
+multiple animals (herds), we preserve these group configurations
+including all bounding boxes. During synthesis, we sample random
+subsets from these groups to create realistic herd compositions
+while maintaining natural spatial relationships, effectively model-
+ing social dynamics. (3)Time Preserving:We match animal activities
+with appropriate temporal contexts by pairing diurnal/nocturnal
+species with corresponding day/night backgrounds. Both the source
+and target domain data include timestamps, which we leverage to
+match species with background images captured at corresponding
+times. These techniques collectively improve fine-tuning accuracy
+by 4.0%, as shown in Section 4.6.
+3.3 Drift Detection
+Reliable drift detection in images remains an unsolved problem due
+to the high dimensionality of image data. Traditional methods rely
+on computationally intensive dimensionality reduction techniques
+to identify appropriate representations for hypothesis testing [40],
+rendering them unsuitable for resource-constrained IoT devices.
+In contrast to the conventional drift detection methods discussed
+in Section 5, our approach leverages domain-specific observation
+thatdomain shifts in camera trap data arise from either background
+(environment) changes or animal class distribution changes. When
+such deviations are identified, the Drift Detection module signals
+the need for Drift Validation and, if necessary, Model Fine-Tuning.
+To effectively address these two sources of domain shifts, we
+designed separate detection modules tailored to each type.
+Background Drift Detection (BDD).The BDD module monitors
+changes in background images to identify environmental shifts that
+may impact model performance. It evaluates whether the current
+background image significantly differs from those recently collected
+and, if so, updates the background image repository.
+BDD operates on the IoT device by maintaining a sliding window
+of the last 𝑁 collected backgrounds (𝑏𝑔𝑝𝑜𝑜𝑙 ) to compare against
+each new background (𝑏𝑔𝑐𝑢𝑟 ). To ensure temporal relevance, BDD
+first identifies backgrounds from 𝑏𝑔𝑝𝑜𝑜𝑙 that were captured within
+an hour of 𝑏𝑔𝑐𝑢𝑟 (𝑏𝑔𝑐𝑢𝑟±1ℎ𝑟 ). From these candidates, it selects the
+background with the closest date as the reference ( 𝑏𝑔𝑟𝑒 𝑓 ), using
+capture time as a tiebreaker when needed. The system then employs
+the Least-Squares Density Difference (LSDD) method [ 8, 56] to
+compare pixel-level distributions between 𝑏𝑔𝑐𝑢𝑟 and 𝑏𝑔𝑟𝑒 𝑓 . If the p-
+test indicates a significant difference (p < 0.05), the new background
+is added to the device’s background repository (Background Images
+(target) in Figure 3) for use by the Synthesizer.
+Class Distribution Drift Detection (CDD).The CDD module
+tracks the distribution of predictions on the IoT device and identifies
+when a drift in class distributions occurs. This module is motivated
+by the observation that animal class distributions change across
+locations and over time.
+Figure 5 shows the class distribution of a test location in the
+Serengeti S4 dataset [50] across three consecutive time windows.
+Figure 5: Class distribution changes across time (location U10
+from Serengeti S4 dataset)
+The distributions demonstrate progressive divergence over time,
+reflecting natural changes in animal populations. Specifically, com-
+paring the T1 curve with T2 and T3 reveals increasing divergence
+as time progresses, with T3 showing a pronounced drift and T2
+exhibiting a lighter shift.
+CDD operates on the IoT device using a Chi-Squared test, which
+is particularly suited for detecting shifts in categorical distributions.
+The module accumulates predictions until it has at least 𝐶 samples,
+then compares this recent distribution against the distribution from
+the last fine-tuning cycle. When the test indicates a significant shift
+(p < 0.05), CDD triggers Drift Validation to determine if model
+fine-tuning is necessary.
+3.4 Drift Validation
+While detecting domain shifts is important, not all shifts necessitate
+model adaptation — fine-tuning is only warranted when shifts sig-
+nificantly impact classification accuracy. Drift Validation acts as an
+intelligent gatekeeper, evaluating whether detected shifts will de-
+grade model performance on incoming animal images. Since target
+domain data is unavailable at validation time, the system leverages
+the Synthesizer to generate representative test samples that reflect
+current environmental conditions and class distributions.
+However, achieving statistically significant validation requires
+evaluating the model on many synthesized images, which can be
+computationally prohibitive for resource-constrained devices. We
+address this challenge through areuse mechanismthat intelligently
+caches and reuses validation results. By maintaining statistics from
+previous validations, the system can efficiently estimate model
+performance on new domains while minimizing redundancy.
+The validation process is adaptive to the type of drift detected.
+For background drift, BDD triggers synthesis of a validation set to
+assess the current model’s accuracy against a threshold (𝑎𝑐𝑐𝑟𝑒 𝑓 −𝑡ℎ𝑟 )
+established during the previous fine-tuning. To minimize computa-
+tion, we employ a sliding window strategy that synthesizes images
+only for newly detected backgrounds, reusing inference results
+from previous validations. When the validation process detects per-
+formance degradation and triggers model fine-tuning, the newly
+fine-tuned model is evaluated on the complete set of synthesized
+images to establish a new reference accuracy (𝑎𝑐𝑐𝑟𝑒 𝑓 ).
+For class distribution drift, CDD leverages pre-computed per-
+class accuracies to efficiently estimate overall performance using
+the latest distribution, avoiding unnecessary image synthesis. The
+system compares this estimate against the threshold (𝑎𝑐𝑐𝑟𝑒 𝑓 −𝑡ℎ𝑟 )
+
+
+--- PAGE 6 ---
+Mohammad Mehdi Rastikerdar, Jin Huang, Hui Guan, and Deepak Ganesan
+to determine if fine-tuning is needed. Upon initiating a new fine-
+tuning round, it updates per-class accuracy measurements and
+establishes a new reference point (𝑎𝑐𝑐𝑟𝑒 𝑓 ) using the current set of
+synthesized images and the latest class distribution.
+Through this approach, Drift Validation efficiently maintains
+model quality by responding to both environmental and animal
+distribution changes while minimizing computational overhead.
+3.5 Model Fine-Tuning
+Fine-tuning models using images that reflect the current animal
+class distribution with recent backgrounds may lead to catastrophic
+forgetting. It is particularly problematic when certain animal classes
+have not appeared recently, resulting in poor model performance
+for these classes in the future.
+To prevent catastrophic forgetting while keeping the solution
+practical for IoT deployments, we implement two simple yet effec-
+tive techniques that are easy to deploy.First,we combine recent
+background images with historical background images to create a
+more diverse set of synthetic images. These images are stored in
+Background Images (target) illustrated in Figure 3. This ensures that
+the model retains knowledge of environmental variations over time,
+preventing it from becoming overly specialized to the most recent
+backgrounds.Second,we adjust the class distribution to prevent the
+model from over-fitting to recent class occurrences. Mathematically,
+let 𝑝(𝑐) represent the probability of an animal class 𝑐 appearing
+in the scene recently, and let 𝑁𝑐 denote the number of sampled
+images for class 𝑐 based on the class distribution. We sample animal
+classes using a softened distribution defined as 𝑁 𝑠
+𝑐 =𝑁 𝑐 +𝑇 , where
+𝑇 is a tunable temperature parameter that controls the degree of
+distribution smoothing. By default, we set 𝑇= 20throughout our
+evaluation, which we find to work effectively.
+4 Evaluation
+This section empirically evaluates the efficacy of WildFiT. We de-
+scribe the experiment settings in § 4.1, and evaluate Background-
+Aware Data Synthesis and Drift-Aware Fine-Tuning in § 4.2-4.3.
+We perform end-to-end evaluations and report longitudinal perfor-
+mance of WildFiT in § 4.4-4.5, and ablation studies in § 4.6.
+4.1 Experiment Settings
+Datasets.We utilize three datasets as shown in Table 2: two from
+the Serengeti Safari Camera Trap network (referred to as D1 and
+D2) [50], and one from the Enonkishu Camera Trap dataset (referred
+to as D3) [49]. These datasets are chosen since they have temporal
+data over relatively long durations and across several locations cap-
+tured by trail cameras, hence they exhibit real-world temporal and
+spatial domain drifts. The Camera Trap datasets normally include a
+lot of species plus an empty class whose images show a scene with
+no species in it. Since some species lack enough samples for both
+training and testing sets, we selected the 18 most frequent species
+from the Serengeti dataset and 10 from the Enonkishu dataset for
+classification and included the empty class to result in 19 and 11
+classes respectively. For simplicity, we focused on images contain-
+ing only one type of animal. Table 2 summarizes the data statistics.
+“Train” refers to locations whose images are used for training, while
+“Test” represents those for evaluating domain shifts.
+Train Test
+Dataset # Locations # Images # Locations # Images
+Serengeti S1 (D1) 153 3692 15 48063
+Serengeti S4 (D2) 154 6650 27 82263
+Enonkishu (D3) 11 1043 5 11003
+Table 2: Summary of data statistics.
+WildFiT Training.WildFiT is trained in PyTorch using a two-stage
+pipeline on the source domain data to ensure high model quality. It
+employs the EfficientNet-B0 model pre-trained on ImageNet [13].
+In the first stage, the classification head is trained for 5 epochs with
+a learning rate (lr) of 1e-3 while keeping the backbone frozen. In
+the second stage, the entire network is trained for 30 epochs with
+an lr of 1e-5, using an early stopping criterion of 2 epochs. We use
+Adam optimizer [23] and a cross-entropy loss function.
+In-situ Fine-tuning.For in-situ fine-tuning, we implement several
+optimizations to enable efficient adaptation on resource-constrained
+IoT devices.First,to minimize computational overhead, fine-tuning
+updates only three types of parameters: the fully connected layers,
+biases, and batch normalization layers. We use an initial learning
+rate of 1e-4, which is reduced to 1e-5 using a scheduler with a pa-
+tience of 2 epochs. Early stopping is employed with a threshold of
+4 epochs. Both inference and fine-tuning maintain the same input
+image resolution of512 × 512as in offline training to ensure domain
+shifts are not influenced by resolution changes.Second,fine-tuning
+uses only synthesized images without storing any source domain
+images, unless noted differently. The background repository is ini-
+tialized with 𝑁= 80images and has maximum capacities of 250,
+400, and 140 images for the D1, D2, and D3 datasets, respectively, in
+order to have balanced classes. As the Background Drift Detection
+(BDD) module identifies new samples, the oldest background image
+is replaced to maintain a fixed repository size.
+The fine-tuning process is triggered by two drift detection mech-
+anisms. Class Distribution Drift Detection (CDD) is triggered after
+every 𝐶= 100new predictions. If the dominant class is the empty
+class, the class distribution is reset. For Drift Validation, we reserve
+10% of objects per class exclusively for validation, while using the
+remaining data for fine-tuning. The model is fine-tuned only when
+the Drift Validation module detects a performance drop on syn-
+thesized data using the most recent backgrounds and current class
+distribution. For both BDD and CDD we set the p-value to 5% and
+𝑡ℎ𝑟for the Drift Validation module is 0%. We utilized a 2-day win-
+dow after the BDD triggers a drift and before the Drift Validation
+module is activated. This ensures that at least 2 days have passed
+since the last fine-tuning event before Drift Validation is triggered
+again, effectively controlling the frequency of Drift Validation for
+background drifts.
+Platforms.We use a cluster of NVIDIA L40S 48GB GPUs for
+model training to prepare the initial wildlife classifier. While this
+offline training uses powerful GPUs, we implement WildFiT’s in-
+situ fine-tuning capabilities and evaluate its runtime performance
+on resource-constrained IoT devices, using EfficientNet-B0 on Rasp-
+berry Pi 5, Jetson Orin Nano Super, Xavier NX, and Orin AGX
+developer kits.
+
+
+--- PAGE 7 ---
+WildFiT: Autonomous In-situ Model Adaptation for Resource-Constrained IoT Systems
+Methods
+Locs. Ours No FT Δ1 Mix Cut Δ2 Obj-St CC Δ3
+1 94.1 88.7 +5.4 91.3 90.5 +2.8 91.7 92.7 +1.4
+2 95.7 79.0 +16.7 90.5 89.5 +5.2 92.8 94.3 +1.4
+3 80.9 65.2 +15.7 58.2 52.6 +22.7 66.5 69.4 +11.5
+4 93.2 81.9 +11.3 90.2 91.3 +1.9 90.5 92.2 +1.0
+5 97.5 76.7 +20.8 97.9 97.5 -0.4 97.8 98.0 -0.5
+6 93.6 49.2 +44.4 92.4 92.3 +1.2 93.0 93.1 +0.5
+7 95.5 89.6 +5.9 95.4 94.7 +0.1 95.6 95.8 -0.3
+8 95.3 56.9 +38.4 94.2 94.0 +1.1 94.5 94.7 +0.6
+9 95.1 93.8 +1.3 95.4 95.2 -0.3 95.4 95.5 -0.4
+10 92.7 81.6 +11.1 82.9 85.1 +7.6 88.6 90.5 +2.2
+11 93.8 88.2 +5.6 90.8 90.9 +2.9 92.2 93.7 +0.1
+12 93.8 92.2 +1.6 91.6 90.1 +2.2 90.4 93.7 +0.1
+13 86.2 54.8 +31.4 84.0 83.6 +2.2 82.9 84.3 +1.9
+14 91.9 39.2 +52.7 89.4 89.3 +2.5 89.2 90.7 +1.2
+15 91.8 81.2 +10.6 90.6 89.5 +1.2 91.1 91.6 +0.2
+16 85.5 70.0 +15.5 55.3 43.5 +30.2 71.2 72.8 +12.7
+17 77.5 68.1 +9.4 60.5 62.5 +15.0 69.5 71.8 +5.7
+18 91.4 62.3 +29.1 58.0 61.3 +30.1 80.0 79.2 +11.4
+19 88.6 68.8 +19.8 71.8 63.8 +16.8 83.0 84.5 +4.1
+20 80.3 66.5 +13.8 70.0 66.4 +10.3 73.4 76.0 +4.3
+21 85.2 78.8 +6.4 79.9 81.1 +4.1 80.1 82.6 +2.6
+22 91.2 56.2 +35.0 91.6 88.7 -0.4 90.3 91.9 -0.7
+23 88.5 83.2 +5.3 85.6 81.6 +2.9 85.5 87.1 +1.4
+24 84.9 65.2 +19.7 58.3 58.6 26.3 66.5 71.2 +13.7
+25 98.5 3.8 +94.7 98.4 98.5 0.0 98.8 98.9 -0.4
+26 88.9 79.6 +9.3 84.4 81.0 +4.5 84.4 86.1 +2.8
+27 91.0 69.9 +21.1 86.8 83.8 +4.2 88.6 88.3 +2.4
+All 90.5 70.0 +20.5 82.8 81.4 +7.3 86.1 87.4 +3.0
+Table 3: Classification accuracy of our synthesis approach
+compared to baselines across 27 test locations in the D2
+dataset. Δ1represents the accuracy gain over no fine-tuning
+(No FT), Δ2is the gain over the best resource-efficient alter-
+native (MixUp or CutMix), and Δ3is the gain over the best
+diffusion-based model (Object-Stitch or ControlCom). The
+last row shows the average across all locations.
+4.2 Eval. of Background-Aware Synthesis
+We start by evaluating the maximum accuracy achievable by each
+synthesis method when using both source domain and synthesized
+images to fine-tune the complete EfficientNet-B0 network. The
+rest of Sections 4.3-4.6 examine the more practical IoT scenario
+where only synthesized images are used and fine-tuning is limited
+to specific model parameters.
+Baselines.We compare our approach against three classes of tech-
+niques that offer different compute-accuracy tradeoffs:
+(1)No fine-tuning(No-FT), which serves as a lower bound baseline.
+Our goal is to significantly outperform this approach, demonstrat-
+ing the clear benefits of our synthesized images.
+(2)Computationally efficient approaches, which are efficient enough
+to feasibly execute on-device on IoT hardware. These include: (a)
+CutMix[ 64] (CUT), a data augmentation technique that combines
+two images by cutting and pasting patches and mixing their la-
+bels proportionally. (b)MixUp[ 66] (MIX), a data augmentation
+technique that creates new training samples by linearly blending
+pairs of images and their labels. These approaches are in the same
+computational ballpark as our techniques. Our objective is to out-
+perform these methods in accuracy while having similar or better
+computational efficiency.
+(3)Diffusion model-based approaches, which are impractical to ex-
+ecute on-device. These include: (a)Object-Stitch(Obj-St) [ 51], an
+object compositing method based on conditional diffusion models,
+specifically designed for blending objects into background images.
+(b)ControlCom(CC) [ 65], a method that synthesizes realistic com-
+posite images from foreground and background elements using a
+diffusion model. Given the significant computational requirements
+of the diffusion models, we pre-generated all images with both
+models offline before training. Our goal with WildFiT is to match
+or exceed their synthesis quality while providing an considerably
+more efficient solution that can run directly on IoT devices.
+We run this evaluation using the D2 dataset, which has the most
+test locations. We first randomly selected 250 background images
+from each test location within the target domain and excluded them
+from the test set for each location. The selected backgrounds are
+used to synthesize animal images to fine-tune the classification
+model. The fine-tuned models are evaluated on images from the
+target domain.
+Classification Accuracy Results.Table 3 compares our synthesis
+method against baselines. We observe the following. (1) Compared
+to no fine-tuning, our synthesis scheme has a massive gain of 20.5%
+in accuracy on average (last row), indicating the importance of
+fine-tuning under domain shifts. (2) Compared to computationally
+efficient approaches like CutMix [64] and MixUp [66], our method
+has a significant advantage of 7.3% on average, with 20-30% im-
+provements in some locations where the spatial domain shift is
+large. These generic augmentation methods often strive to aug-
+ment images in a domain-agnostic way, which can improve model
+robustness but may not capture the specific characteristics of new
+deployment environments. (3) Compared to diffusion-based meth-
+ods, our approach achieves a 3% average accuracy gain (over 10%
+in some cases) with much lower computation. This improvement
+arises because diffusion models often fail to preserve backgrounds
+and sometimes produce unusable images. Moreover, their slow gen-
+eration speed prevents on-the-fly synthesis during training, forcing
+offline image composition. In contrast, our lightweight method
+supports on-the-fly synthesis for every batch alongside common
+data augmentation techniques, producing diverse variations (e.g.,
+different herd images) that enhance fine-tuning.
+4.3 Eval. of Drift-Aware Fine-Tuning
+Having established the effectiveness of our synthesis approach, we
+now evaluate the Drift-Aware Fine-Tuning pipeline that determines
+when to trigger model updates. This pipeline monitors two types of
+domain shifts – background changes and class distribution changes
+– and we evaluate how well it balances fine-tuning frequency against
+model accuracy for each type separately. For fair comparison, all
+approaches start with identical model initialization.
+Results under Background Drift.We first evaluate how well
+different approaches handle background drift while controlling for
+class distribution effects. For this comparison, all methods use a
+uniform animal class distribution and the same initial set of 80
+
+
+--- PAGE 8 ---
+Mohammad Mehdi Rastikerdar, Jin Huang, Hui Guan, and Deepak Ganesan
+(a) Background Drifts.
+ (b) Class distribution drifts.
+Figure 6: Tradeoff between model accuracy and fine-tuning
+frequency under background drift (a) and class distribution
+drift (b). Drift-aware fine-tuning triggers the least fine-tuning
+while achieving higher accuracy than counterparts. Results
+are averaged over 27 locations in the D2 dataset.
+background images. The key difference lies in how they select
+additional backgrounds over time and decide when to trigger fine-
+tuning. We compare our approach against the following baselines:
+(1)Periodic fine-tuning(Periodic), where fine-tuning occurs at fixed
+intervals of N days. The fine-tuning process utilizes randomly sam-
+pled background images. To ensure a fair comparison, the number
+of randomly sampled backgrounds is matched to the number of
+backgrounds detected by BDD. A larger N results in less fine-tuning
+but risk higher accuracy drops under background drifts.
+(2)Periodic fine-tuning with BDD(Periodic+BDD): This baseline per-
+forms fine-tuning at fixed intervals but uses backgrounds selected
+by our Background Drift Detection module rather than random sam-
+pling. By comparing it against Periodic, we can isolate the value of
+BDD’s background selection strategy. Comparing it against our full
+approach reveals the additional benefits of using Drift Validation
+to trigger fine-tuning only when necessary.
+Figure 6a illustrates the accuracy-efficiency tradeoffs achieved
+by different approaches. For the Periodic Fine-Tuning baselines,
+we vary the intervals between fine-tuning events, setting 𝑁=
+2,4,6,8,10,14,21 days to achieve different trade-off points. In con-
+trast, our approach adjusts the thresholds for acceptable accuracy
+degradation within the Drift Validation module, utilizing thresholds
+𝑡ℎ𝑟 from −6%to0%in1%increments to explore trade-off scenarios.
+Overall, our approach achieves the Pareto frontier of fine-tuning
+frequency and model accuracy under background drift. By compar-
+ingPeriodic + BDD(orange curve) againstPeriodic(green curve),
+we observe that BDD outperforms random sampling (up to 2%), par-
+ticularly as the number of fine-tuning rounds increases (smaller N).
+This highlights the effectiveness of BDD in detecting background
+drift. Comparing our approach withPeriodic + BDD, our method
+achieves higher accuracy (up to 1.5%) for the same number of fine-
+tuning rounds. To reach a specific accuracy, our approach requires
+fewer fine-tuning rounds (over 4 rounds) highlighting the effective-
+ness of the Drift Validation module. This reduction in fine-tuning
+frequency is especially useful in unattended settings, where min-
+imizing computational overhead and preserving battery life are
+paramount.
+Results under Class Distribution Drift.To ensure that the fine-
+tuning and accuracy evaluation are not influenced by background
+drifts, we pre-select 250 background images for image synthesis
+across all approaches. We compare our fine-tuning strategy (ours)
+against the following baselines.
+(1)Periodic fine-tuning with CDD(Periodic+CDD), where fine-tuning
+happens periodically after N days. It uses the smoothed class distri-
+bution in Section 3.5 in synthesizing training images.
+(2)Fine-tuning triggered with CDD(Triggered+CDD), where fine-
+tuning happens once a class distribution drift is detected. Compar-
+ing this baseline to ours highlights the effectiveness of the Drift
+Validation module.
+Figure 6b reports the trade-off between fine-tuning frequency
+and model accuracy for our proposed approach and the baselines
+under class distribution drift. For the Periodic Fine-Tuning base-
+lines, the intervals between fine-tuning events are varied, with
+𝐷=4,7,10,14,18,21,28 days, to explore different trade-off points.
+For Triggered+CDD, the p-value in the p-test is varied, with 𝑝=
+0.5%,1%,2%,3%,4%,5% . In contrast, our approach adjusts the thresh-
+olds for acceptable accuracy degradation within the Drift Validation
+module, utilizing thresholds𝑡ℎ𝑟from−6%to0%in1%increments
+as before to explore various trade-off scenarios.
+Overall, our approach achieves the Pareto frontier of fine-tuning
+frequency and model accuracy under class distribution drifts. Com-
+paringTriggered + CDDandPeriodic + CDD, we observe thatTrig-
+gered + CDDachieves the same accuracy with fewer fine-tuning
+rounds (up to 1.5 fewer on average), demonstrating the CDD mod-
+ule’s effectiveness in identifying necessary class distribution shifts
+and triggering fine-tuning. Furthermore, comparingOursandTrig-
+gered + CDDreveals that the Drift Validation module enhances the
+performance when paired with CDD, achieving higher accuracy
+(up to 1%) with the same number of fine-tuning rounds.
+4.4 End-to-End Performance
+This section reports the end-to-end evaluation of WildFiT’s perfor-
+mance in terms of accuracy and runtime performance.
+Results on Accuracy.For model accuracy, we compare the fol-
+lowing approaches: (1)Pseudolabel:This baseline assumes that
+a few target domain animal images are collected for model fine-
+tuning. As ground truth labels are unavailable, it uses the IoT model
+(EfficientNet-B0), trained on the source domain, to generate pseudo-
+labels for fine-tuning, following a Test-Time Adaptation (TTA) ap-
+proach. (2)GTlabel:This approach assumes that the target domain
+animal images have ground truth labels. While impractical, it gives
+us an upper-bound for the Pseudolabel method. (3)WildFiT:Syn:
+This approach removes drift-aware fine-tuning for domain adapta-
+tion. We start by initializing our background repository with the
+first 80 samples and perform a single round of fine-tuning. This base-
+line addresses the spatial domain shift only. (4)WildFiT:Syn+BDD:
+This approach removes only the CDD module. Like WildFiT-Syn,
+the background repository is initialized with 80 images, but new
+backgrounds are added by BDD. Fine-tuning is triggered by the Drift
+Validation module in response to detected background drift, with
+no consideration of class distribution shifts, and (5)WildFiT:All:
+This is the complete WildFiT.
+For fair comparison, we control how much data each method
+uses and when fine-tuning occurs. ThePseudolabelandGTlabel
+approaches sample the same number of images as BDD collects
+
+
+--- PAGE 9 ---
+WildFiT: Autonomous In-situ Model Adaptation for Resource-Constrained IoT Systems
+Datasets
+Methods D1 D2 D3
+Pseudolabel 55.4 58.3 39.3
+GTlabel 66.0 71.3 53.1
+WildFiT:Syn 79.8 74.7 66.0
+WildFiT:Syn+BDD 91.1 87.1 75.8
+WildFiT:All 91.6 88.9 76.2
+Table 4: Mean accuracy across test locations for end-to-end
+approaches.
+backgrounds in WildFiT, and all methods use WildFiT’s fine-tuning
+triggering mechanism to determine when to update their models.
+While using WildFiT’s timing for fine-tuning gives an advantage to
+the baselines, it ensures a controlled evaluation where all methods
+perform the same number of updates at the same points in time.
+The results in Table 4 reveal several important insights about
+the accuracy of different approaches.
+Comparison with Pseduolabel:The Pseduolabel approach per-
+forms poorly in all datasets with accuracies 55.4%, 58.3% and 39.3%
+for D1, D2 and D3, respectively. This underperformance is primarily
+due to the inaccuracy of the pseudo-labels as the starting model is
+only trained on the source domain, highlighting the importance of
+proactive fine-tuning rather than relying on reactive approaches.
+Comparison with GTlabel:Despite utilizing ground truth labels in
+the GTlabel approach, performance remains suboptimal: accuracy
+reaches only 66.0%, 71.3%, and 53.1% for D1, D2, and D3, respectively.
+This is due to the infrequent and inconsistent appearance of animals.
+Different species emerge at different times, posing a challenge in
+collecting sufficient labeled data that ensuring each animal class is
+adequately represented for effective fine-tuning.
+Compared to both the above methods, WildFiT (last row) is
+significantly better with average accuracies of 91.6%, 88.9%, and
+76.2% for D1, D2, and D3 respectively.
+WildFiT’s Performance Breakdown:The last three rows of Table 4
+demonstrates that each stage of WildFiT contributes to performance
+improvement. The background-aware synthesis approach (Syn)
+alone outperforms the performance of GTlabel and achieves 79.8%,
+74.7%, and 66.0% accuracy for D1, D2, and D3 respectively. Adding
+Background Drift Detection (BDD) with the Drift Validation Module,
+which enables model fine-tuning over time, results in significant
+gains, improving accuracy by 11.3%, 12.4%, and 9.8% for D1, D2, and
+D3 respectively. The inclusion of Class Distribution Drift Detection
+(CDD) completes our full WildFiT approach and adds about 0.4-1.8%
+accuracy improvement.
+Runtime Performance Results.Table 5 reports the runtime per-
+formance of WildFiT on four platforms representing a range of
+IoT deployment scenarios. We evaluated on the Raspberry Pi 5
+for ultra-low-power deployments, the Jetson Orin Nano Super as
+a representative of current-generation edge AI devices that we
+expect to be widely deployed in future IoT systems, the Jetson
+Xavier NX for mid-range applications, and the Jetson Orin AGX for
+high-performance edge computing. To fine-tune the model on the
+Raspberry Pi 5, Jetson Orin Nano, and Jetson Xavier NX with an
+effective batch size of 32 without OOM, we adopted a gradient accu-
+mulation technique that uses a batch size of 4 with 8 accumulation
+steps to update the weights. The synthesis latency is the time spent
+RPi-5 O.S. Nano X. NX O. AGX
+Synthesis Methods
+WildFiT:Syn(CPU) 61.6 ms 10.2 ms 149.7 ms 60.2 ms
+CutMix:Syn (CPU) 69.9 ms 6.9 ms 445.4 ms 36.7 ms
+MixUp:Syn (CPU) 100.2 ms 9.2 ms 446.5 ms 43.2 ms
+Object-Stitch:Syn (GPU) - - - 319.1 s
+Control-Com:Syn (GPU) - - - 613.2 s
+Fine-Tuning
+WildFiT:Fine-Tuning67.65 s 1.98 s 3.33 s 1.75 s
+Table 5: Latency for synthesis and Fine-Tuning (one iteration)
+on a batch of 32 images is compared across WildFiT and
+alternative approaches on four devices: Raspberry Pi 5 (8GB),
+Jetson Orin Nano Super (8GB), Jetson Xavier NX (8GB), and
+Jetson Orin AGX (32GB). CPU-based approaches for image
+synthesis use #workers = 4.
+on the image synthesis and does not include the latency introduced
+by the dataloader.
+Overall, the results show that WildFiT has very low compu-
+tational overhead and is highly practical for real-world use on
+resource-constrained platforms while allowing our wildlife classifi-
+cation system to continuously adapt to changing environments. The
+performance on the Jetson Orin Nano Super is particularly promis-
+ing, with synthesis taking only 10.2 milliseconds and fine-tuning
+requiring just 1.98 seconds per iteration, demonstrating excellent
+practicality for real-world IoT deployments. We see that WildFiT is
+extremely efficient in generating synthetic images, introducing min-
+imal overhead for model fine-tuning. For example, on the Raspberry
+Pi 5, WildFiT spends 61.6 milliseconds for synthesizing a batch of
+32 images, which is approximately three orders of magnitude faster
+than the 67.65 seconds required for training a single batch with
+EfficientNetB0. Similarly, on the Jetson Orin Nano Super, synthesis
+takes only 10.2 milliseconds, roughly three orders of magnitude
+less than the 1.98 seconds for fine-tuning. This high efficiency is
+consistent on other tested devices as well. Although data augmen-
+tation methods like CutMix and MixUp are comparably efficient
+for synthesis, they result in worse model performance due to the
+lower quality of the synthesized data, as discussed in § 4.2.
+In contrast, diffusion-based image composition techniques, de-
+spite utilizing GPUs, are exceedingly slow and cannot be executed
+on embedded devices (Pi5, Nano, NX). For instance, Control-Com
+requires 613.2 seconds to synthesize a batch of 32 images even on
+the powerful Orin AGX, making it thousands of times slower than
+WildFiT on any of our tested devices. Control-Com’s synthesis time
+on the Orin AGX is 9× slower than fine-tuning on Pi 5, 310× slower
+than fine-tuning on Orin Nano Super, 184× slower than fine-tuning
+on Xavier NX, and 350× slower than fine-tuning on Orin AGX itself.
+This extreme latency makes diffusion-based methods impractical
+for real-time or on-device adaptation in IoT settings.
+Results on Memory Requirements.Memory usage varies due to
+hardware constraints and batch size adaptation. The Orin AGX uses
+a batch size of 32 (15.1 GB GPU, 5.5 GB CPU), while other devices use
+a batch size of 4 with gradient accumulation for effective batch size
+of 32: Raspberry Pi 5 requires 4 GB CPU memory, Orin Nano Super
+uses 2 GB GPU and 2.5 GB CPU, and Xavier NX uses 2 GB GPU
+and 3.5 GB CPU memory. The difference in CPU memory usage
+between the Nano Super and Xavier NX reflects their different CPU
+
+
+--- PAGE 10 ---
+Mohammad Mehdi Rastikerdar, Jin Huang, Hui Guan, and Deepak Ganesan
+Figure 7: Longitudinal system performance on the location
+"R09" of D2 dataset. A total of 7 fine-tuning events are trig-
+gered as shown by the vertical dotted lines (BDD triggers are
+in red, and CDD triggers in green). Two BDD events occur
+close together, forming the second thick red dotted line.
+architectures and cache efficiencies, with the Nano Super benefiting
+from a newer CPU generation.
+4.5 Case Study: Longitudinal Performance
+To further illustrate how WildFiT responds to domain shifts, we
+present the longitudinal system performance of WildFiT on a real-
+world camera trap trace from the D2 dataset.
+Results on Accuracy.We compare WildFiT against the following
+two alternative methods:
+(1)Oracle: This method assumes that the wildlife classifier has been
+fully trained using the target domain data, which is hypothetically
+known beforehand. For this, we randomly sampled 10% of the data
+from the entire trace for model training, reserving the remaining
+90% for testing. To mitigate the limited size of the training dataset,
+we supplemented the training data with synthesized samples gen-
+erated by our Synthesizer. Although this approach is infeasible in
+practice due to the unavailability of target domain data a priori, it
+provides a reference for model performance on a noisy, real-world
+animal classification dataset. Our goal is to achieve comparable
+accuracy as this approach while offering a practical solution to
+overcome domain shifts.
+(2)WildFiT:Syn: This method is the same as WildFiT:Syn (Table 4).
+Figure 7 shows how accuracy changes over time for a test lo-
+cation from the D2 dataset. Each point on the accuracy curves
+represents the performance of a sliding window comprising 200
+reserved test samples. Dotted lines on the plot indicate fine-tuning
+events triggered by the Background Drift Detection (BDD) and
+Class Distribution Drift Detection (CDD) modules, in conjunction
+with the Drift Validation module. All approaches were evaluated
+on the reserved 90% of target domain data, ensuring a fair and
+statistically significant accuracy comparison.
+We observe that WildFiT closely tracks the performance of
+Oracle, demonstrating the effectiveness of WildFiT’s in-situ fine-
+tuning in addressing domain shifts. The significant performance
+gap betweenOracleandWildFiT-Synfurther supports this point,
+asWildFiT-Syndoes not handle temporal domain shifts. Notably,
+WildFiT-Syninitially aligns with the performance of WildFiT prior
+to the first model fine-tuning event triggered by a class distribu-
+tion shift (indicated by the first green dotted line from the CDD
+module). After this point,WildFiT-Synexhibits substantially worse
+Components 15W 25W MAXN
+Latency Energy Latency Energy Latency Energy
+CDD 1.8 ms 15.8 mJ 1.8 ms 22.6 mJ 1.5 ms 21.5 mJ
+BDD 68.0 ms 467.2 mJ 70.2 ms 498.3 mJ 63.6 ms 548.6 mJ
+Inference 62.8 ms 440.3 mJ 61.1 ms 455.7 mJ 54.9 ms 496.6 mJ
+Validation 1.7 s 13.8 J 1.4 s 13.2 J 1.3 s 15.1 J
+Fine-Tuning 274.9 s 2634.1 J 191.6 s 2730.4 J 182.3 s 2789.2 J
+Table 6: Average latency and energy consumption of each
+component in the WildFiT pipeline under different power
+modes, implemented and evaluated on the Jetson Orin Nano
+(8 GB) for location "R09" of D2 dataset.
+performance over time, highlighting the importance of continuous
+adaptation in dealing with real-world domain shifts.
+Fine-Tuning Time.In terms of end-to-end fine-tuning time, a
+total of 7 fine-tuning events are triggered as shown by the vertical
+dotted lines in Figure 7. Fine-tuning times range from 2.4 to 5.3
+minutes (average: 3.1 minutes) on the Jetson Orin Nano Super,
+3.5 to 7.8 minutes (average: 5.4 minutes) on the Orin AGX, and
+11.3 to 21.6 minutes (average: 14.3 minutes) on the Jetson Xavier
+NX. Since the underlying camera trap system is motion-triggered
+and animals arrive on average every 22.5 minutes at this location,
+the fine-tuning duration remains well within reasonable bounds
+relative to the natural arrival rate of wildlife events.
+Latency and Energy Under Different Power Modes.In this
+subsection, we evaluate the latency and energy consumption of the
+major components of the WildFiT system under different power
+modes of the Jetson Orin Nano Super (8 GB). Table 6 provides a
+detailed breakdown for the 15W, 25W, and MAXN (Super) config-
+urations. The MAXN Super mode represents an uncapped power
+setting that enables the maximum number of active cores and high-
+est clock frequencies across the CPU, GPU, DLA, PVA, and SoC
+components. As expected, higher power modes lead to reduced
+latency, particularly for model fine-tuning, with only a modest in-
+crease in energy consumption. Compared to the 15W mode, the
+25W and MAXN Super modes achieve 1.4× and 1.5× lower latency,
+respectively, while incurring just 3.5%and 5.9%increases in energy
+usage. This demonstrates excellent energy efficiency that allows de-
+ployments to optimize for either battery life (15W) or performance
+(MAXN) with minimal energy penalties. The results also highlight
+the efficiency of the CDD and BDD modules, which incur mini-
+mal overhead. Additionally, the validation module demonstrates
+both effectiveness and efficiency, leveraging a reuse mechanism
+and precomputed per-class accuracies (§ 3.4) to avoid unnecessary
+fine-tuning. Most importantly, the validation module consumes
+up to 200× less energy than a single fine-tuning round, making it
+highly cost-effective for filtering out unnecessary adaptations and
+preserving battery life in remote deployments.
+Results on Total Energy Consumption.We now report the total
+energy consumption of the major components of the WildFiT sys-
+tem, implemented on the Jetson Orin Nano Super (MAXN mode),
+for location R09 of the D2 dataset, collected via a camera trap over a
+37-day period. Figure 8 illustrates the energy breakdown, where ap-
+proximately one-third to one-fourth of each bar represents system
+idle energy consumption, with the remainder attributed to active
+
+
+--- PAGE 11 ---
+WildFiT: Autonomous In-situ Model Adaptation for Resource-Constrained IoT Systems
+Figure 8: Total energy consumption of each component in
+the end-to-end implementation of WildFiT on the Jetson
+Orin Nano Super (8 GB) for location R09 of the D2 dataset,
+collected over a 37-day period. Orange bars indicate the en-
+ergy consumed by the system while powered on but idle (i.e.,
+not performing any computation).
+#Animal Objects Per Class
+Methods100 150 250 300 350
+No-FT (Acc.) 70.0 70.0 70.0 70.0 70.0
+WildFiT (Acc.) 83.9 84.1 84.4 85.6 86.9
+Accuracy gain +13.9 +14.1 +14.4 +15.6 +16.9
+Table 7: Effect of the number of animal objects per class
+stored on a device on model accuracy (averaged over 27 test
+locations of D2 dataset).
+computation. As observed earlier, both the CDD and BDD modules
+remain highly lightweight in terms of energy usage. Notably, BDD
+is triggered more frequently due to background dynamics. The
+total energy consumption for 7 rounds of model fine-tuning was
+19.52 kJ. In contrast, the validation module—while incurring energy
+equivalent to approximately 5 fine-tuning rounds—was triggered
+nearly 1000 times, successfully filtering out many unnecessary fine-
+tuning attempts. This highlights its effectiveness in verifying model
+robustness against minor temporal, spatial, and class distribution
+shifts, thereby preventing excessive energy expenditure.
+Results on Battery Requirements.We evaluated energy con-
+sumption by running WildFiT on the Jetson Orin Nano Super with a
+37-day image stream from the location “R09” in the D2 dataset. The
+system consumed only 11.2 Wh total, demonstrating exceptional
+energy efficiency. This low power requirement means the system
+can operate on just three standard AA batteries, or run for approxi-
+mately six months on a compact 10,000 mAh power bank, making
+it highly practical for remote wildlife monitoring deployments.
+4.6 Ablation Studies
+Impact of the Number of Animal Objects.Background-aware
+data synthesis requires a repository of animal objects stored on
+device for data synthesis. More animal objects per class introduces
+higher storage overhead but improves synthesized image diversity
+and thus improves fine-tuning performance. Table 7 evaluates the
+effect of the number of animal objects per class stored on the device.
+The model is trained once using only synthesized data (generated
+from 250 backgrounds), without incorporating the BDD, CDD, or
+Trainable Parameters Accuracy Latency (s)
+Nano NX AGX
+FC 80.2 0.79 1.27 0.61
+FC + Bias 85.3 1.94 3.31 1.70
+FC + Bias + BatchNorm (ours)86.9 1.98 3.33 1.75
+Whole 89.5 2.20 4.01 1.99
+Table 8: Accuracy and latency of fine-tuning different param-
+eters of EfficientNet-B0 (averaged over 27 test locations of the
+D2 dataset). Latency represents the time spent on fine-tuning
+for one iteration using a batch size of 32 on 512×512 images.
+Techniques Acc. Gain
+Random Placement 82.9
+Loc. Preserving 84.0 +1.1
+Loc. Preserving + Herd 85.7 +2.8
+Loc. Preserving + Herd + Time Preserving (Ours) 86.9 +4.0
+Table 9: Effect of each synthesis technique used in WildFiT
+on accuracy (%, averaged over 27 test locations of D2 dataset).
+Drift Validation modules. The results highlight WildFiT’s robust-
+ness to reduced training data; as the number of training instances
+per class decreases from 350 to 100, WildFiT shows only a 3.0%
+drop in accuracy.
+Impact of Parameters to Fine-Tune.Table 8 summarizes the
+impact of parameters to fine-tune on accuracy and one-iteration
+latency, averaged across 27 test locations in the D2 dataset. Fine-
+tuning the Fully Connected (FC) layers, biases, and Batch Normal-
+ization (BN) layers achieves an effective balance between accuracy
+and latency for on-device fine-tuning. In particular, updating the
+BN layers is inspired by techniques from the Test-Time Adaptation
+(TTA) literature. The training latency for updating only the FC lay-
+ers and biases is comparable to our approach, but including Batch
+Normalization layers adds a 1.6% accuracy improvement. While
+training only the FC layers offers faster performance, it results in a
+significant 6.7% accuracy drop compared to our approach.
+Impact of Synthesis Techniques.Table 9 highlights how each
+technique in background-aware data synthesis improves fine-tuning
+performance. results are averaged across 27 test locations in the
+D2 dataset. Random placement is a baseline where a sampled ani-
+mal object is randomly placed on a background image. Location-
+preserving technique provides an 1.1% accuracy boost. Herd-awareness
+further improves accuracy by 1.7%, and time-preserving synthesis
+adds an additional 1.2%.
+5 Related Work
+Domain Adaptation.Domain adaptation (DA) focuses on adapting
+a model trained on the source domain to perform well on a differ-
+ent but related target domain. Typically, DA methods assume the
+availability of labeled or unlabeled target data for model adaptation,
+making them a poor fit for wildlife monitoring applications where
+data collection is labor-intensive. Some DA approaches, known as
+zero-shot DA, attempt to generalize to unseen target domains by
+leveragingauxiliary informationabout the target domain even if
+they don’t have direct access to target domain data during training.
+For example, ZDDA [38] and CoCoGAN [60] learn from the task-
+irrelevant dual-domain pairs, while Poda [14] uses natural language
+
+
+--- PAGE 12 ---
+Mohammad Mehdi Rastikerdar, Jin Huang, Hui Guan, and Deepak Ganesan
+descriptions of the target domain. These approaches cannot be ap-
+plied, as they rely on auxiliary information that is unavailable for
+wildlife animal classification tasks. Recently proposed methods, in-
+cluding ZoDi [3], Min-Max [33], and CIConv [26], target zero-shot
+adaptation for day-night or weather-induced shifts. However, these
+methods assume consistent scene layouts, which are unsuitable for
+wildlife scenarios and incur heavy computational overhead, making
+them impractical for resource-constrained deployments.
+Context-Awareness.Related to our work is the idea of context-
+aware inference [ 16, 43, 46] which aims to improve model per-
+formance by dynamically switching between specialized models
+trained for different operational contexts. Our work takes a funda-
+mentally different approach — instead of relying on target domain
+data collection, we enable proactive adaptation through efficient
+data synthesis that anticipates domain shifts before they occur. This
+distinction is particularly important where target domain data is
+scarce and domain shifts are frequent (e.g. in wildlife monitoring).
+While context-aware approaches require substantial data collection,
+our synthesis-based approach can continuously adapt even when
+target domain data is limited or unavailable.
+Domain Generalization.Domain generalization (DG) aims to
+create models that are inherently robust to domain shifts by en-
+suring good performance across various source domains. Unlike
+DA, DG assumes no access to target domain data during training.
+DG methods can be categorized into domain alignment [35], meta-
+learning [27], ensemble learning [68], and foundation models [6].
+However, achieving strong generalization often requires computa-
+tionally complex models, as seen in recent foundation models [6].
+In Section 2, we demonstrated that larger models can still benefit
+from fine-tuning in adapting to domain shifts.
+Data Augmentation.Data augmentation approaches can gener-
+ally improve the robustness of ML models. The existing literature
+roughly falls into the following groups: hand-engineered trans-
+formations [47], adversarial attacks [ 58], learned augmentation
+models [12, 21], feature-level augmentation [64, 66], and more re-
+cently generative models such as diffusion models [55]. The most
+relevant for us are feature-level augmentation techniques such as
+CutMix [64] and MixUp [ 66] that generate synthetic images by
+blending objects of interest with background images. Despite their
+efficiency, we show that these generic techniques do not produce
+high-quality synthetic animal images, resulting in limited, if any,
+performance improvement. Diffusion models, on the other hand,
+offer the potential for high quality and realistic image synthesis
+that can better match target scenes [11, 37, 51, 65]. However, these
+incur immense computational cost making them infeasible for rapid,
+in-situ adaptation to changing scenes.
+Drift Detection.Drift detection in ML traditionally focuses on
+identifying changes in data distribution that can impact model per-
+formance over time. The literature includes various approaches,
+such as statistical hypothesis testing, distance-based metrics, and en-
+semble methods [31, 56]. WildFiT leverages statistical methods such
+as Least-Squares Density Difference (LSDD), which are frequently
+employed to detect shifts in data streams [40]. These methods are
+chosen for their computational efficiency, making them suitable for
+execution on IoT devices. What sets WildFiT apart is its complete
+pipeline that combines drift detection, validation, and synthetic
+data fine-tuning to autonomously address domain shifts.
+6 Discussion
+Test-Time Adaptation (TTA).TTA [29, 30, 52, 59] enables a model
+to adjust to distribution shifts during inference by adapting a pre-
+trained source model to unlabeled target data before making predic-
+tions. The key challenge in TTA is achieving robust adaptation with
+limited or no labeled target samples, a significant problem in appli-
+cations like wildlife monitoring where data collection is expensive
+and labels are scarce. Existing TTA methods address this challenge
+through several strategies, each with distinct trade-offs. Entropy
+minimization approaches [59] encourage confident predictions by
+reducing output entropy on test samples, but become unstable when
+target data is limited. Normalization-based methods [ 28] realign
+feature distributions by updating batch normalization layers, offer-
+ing computational efficiency but only correcting shallow, feature-
+level shifts that fail under strong domain changes. Pseudo-labeling
+approaches [30] generate labels for target samples to guide self-
+training, yet reinforce errors when initial predictions are uncertain.
+We demonstrate this in our evaluation, where the Pseudolabel base-
+line (a TTA approach) performs poorly. More recent continual TTA
+methods [61] adapt sequentially in non-stationary environments,
+but require maintaining multiple models (e.g., student and teacher)
+and remain prone to catastrophic forgetting. Our synthesis-driven
+approach addresses TTA’s core limitation i.e. dependence on scarce
+target data, by generating high-quality, context-aware training sam-
+ples that capture current environmental conditions. This enables
+proactive adaptation: the model updates before performance degra-
+dation occurs rather than reacting to observed failures. Among our
+baselines, Pseudolabel represents a standard TTA approach, while
+GTlabel provides an upper bound with ground-truth labels. Our
+results show synthesis-based adaptation substantially outperforms
+these approaches, particularly in data-scarce scenarios.
+Unseen species.Our modular design naturally extends to novel or
+unseen species through two mechanisms. First, novel species detec-
+tion can leverage out-of-distribution detection [18, 20, 25, 36, 41, 45]
+or open-set recognition [10, 57], together with human review [22]
+or leveraging vision-language models (VLMs). Second, once new
+species data becomes available, the synthesis pipeline can integrate
+new animal objects, while fine-tuning can expand the classifier
+to new classes using class-incremental or few-shot learning. Prior
+work [9, 17, 32] shows that fine-tuning limited parameters (e.g.,
+FC, bias, or BN layers) effectively supports such updates without
+catastrophic forgetting.
+7 Conclusions
+This paper introduces WildFiT, an in-situ fine-tuning system ad-
+dressing domain shifts for resource-constrained IoT systems. The
+effectiveness of WildFiT in handling both spatial and temporal do-
+main shifts opens up new possibilities for wildlife monitoring in
+diverse and changing environments. While we focused on wildlife
+classification in this work, the principles of background-aware
+
+
+--- PAGE 13 ---
+WildFiT: Autonomous In-situ Model Adaptation for Resource-Constrained IoT Systems
+data synthesis and drift-aware fine-tuning have broader applicabil-
+ity in other IoT domains where environmental conditions are dy-
+namic and impact how we approach model deployment in resource-
+constrained, real-world settings.
+References
+[1] Jorge A Ahumada, Eric Fegraus, Tanya Birch, Nicole Flores, Roland Kays, Timo-
+thy G O’Brien, Jonathan Palmer, Stephanie Schuttler, Jennifer Y Zhao, Walter Jetz,
+et al. Wildlife insights: A platform to maximize the potential of camera trap and
+other passive sensor wildlife data for the planet. Environmental Conservation,
+47(1):1–6, 2020.
+[2] Devansh Arpit, Huan Wang, Yingbo Zhou, and Caiming Xiong. Ensemble
+of averages: Improving model selection and boosting performance in domain
+generalization. Advances in Neural Information Processing Systems, 35:8265–
+8277, 2022.
+[3] Hiroki Azuma, Yusuke Matsui, and Atsuto Maki. Zodi: Zero-shot domain adap-
+tation with diffusion-based image transfer, 2024.
+[4] Sara Beery, Grant Van Horn, and Pietro Perona. Recognition in terra incognita.
+In Proceedings of the European conference on computer vision (ECCV), pages
+456–473, 2018.
+[5] Gilles Blanchard, Gyemin Lee, and Clayton Scott. Generalizing from several
+related classification tasks to a new unlabeled sample. Advances in neural
+information processing systems, 24, 2011.
+[6] Rishi Bommasani, Drew A Hudson, Ehsan Adeli, Russ Altman, Simran Arora,
+Sydney von Arx, Michael S Bernstein, Jeannette Bohg, Antoine Bosselut, Emma
+Brunskill, et al. On the opportunities and risks of foundation models. arXiv
+preprint arXiv:2108.07258, 2021.
+[7] Tom Bruce, Zachary Amir, Benjamin L Allen, Brendan F Alting, Matt Amos, John
+Augusteyn, Guy-Anthony Ballard, Linda M Behrendorff, Kristian Bell, Andrew J
+Bengsen, et al. Large-scale and long-term wildlife research and monitoring using
+camera traps: a continental synthesis. Biological Reviews, pages 000–000, 2024.
+[8] Li Bu, Cesare Alippi, and Dongbin Zhao. A pdf-free change detection test based
+on density difference estimation. IEEE Transactions on Neural Networks and
+Learning Systems, 29(2):324–334, 2018.
+[9] Han Cai, Chuang Gan, Ligeng Zhu, and Song Han. Tinytl: Reduce memory,
+not parameters for efficient on-device learning. In H. Larochelle, M. Ranzato,
+R. Hadsell, M.F. Balcan, and H. Lin, editors, Advances in Neural Information
+Processing Systems, volume 33, pages 11285–11297. Curran Associates, Inc.,
+2020.
+[10] Guangyao Chen, Peixi Peng, Xiangqian Wang, and Yonghong Tian. Adversarial
+reciprocal points learning for open set recognition. CoRR, abs/2103.00953, 2021.
+[11] Xi Chen, Lianghua Huang, Yu Liu, Yujun Shen, Deli Zhao, and Hengshuang Zhao.
+Anydoor: Zero-shot object-level image customization, 2024.
+[12] Jaehoon Choi, Taekyung Kim, and Changick Kim. Self-ensembling with gan-
+based data augmentation for domain adaptation in semantic segmentation.
+In Proceedings of the IEEE/CVF international conference on computer vision,
+pages 6830–6840, 2019.
+[13] Jia Deng, Wei Dong, Richard Socher, Li-Jia Li, Kai Li, and Li Fei-Fei. Imagenet: A
+large-scale hierarchical image database. In 2009 IEEE conference on computer
+vision and pattern recognition, pages 248–255. Ieee, 2009.
+[14] Mohammad Fahes, Tuan-Hung Vu, Andrei Bursuc, Patrick Pérez, and Raoul
+De Charette. Poda: Prompt-driven zero-shot domain adaptation. In Proceedings
+of the IEEE/CVF International Conference on Computer Vision, pages 18623–
+18633, 2023.
+[15] Greg Falzon, Christopher Lawson, Ka-Wai Cheung, Karl Vernes, Guy A Ballard,
+Peter JS Fleming, Alistair S Glen, Heath Milne, Atalya Mather-Zardain, and
+Paul D Meek. Classifyme: a field-scouting software for the identification of
+wildlife in camera trap images. Animals, 10(1):58, 2019.
+[16] Boyuan Feng, Yuke Wang, Gushu Li, Yuan Xie, and Yufei Ding. Palleon: A
+runtime system for efficient video processing toward dynamic class skew. In
+2021 USENIX Annual Technical Conference (USENIX ATC 21), pages 427–441.
+USENIX Association, July 2021.
+[17] Jonathan Frankle, David J. Schwab, and Ari S. Morcos. Training batchnorm
+and only batchnorm: On the expressive power of random features in {cnn}s. In
+International Conference on Learning Representations, 2021.
+[18] Yarin Gal and Zoubin Ghahramani. Dropout as a bayesian approximation:
+Representing model uncertainty in deep learning. In Maria Florina Balcan and
+Kilian Q. Weinberger, editors,Proceedings of The 33rd International Conference
+on Machine Learning, volume 48 of Proceedings of Machine Learning Research,
+pages 1050–1059, New York, New York, USA, 20–22 Jun 2016. PMLR.
+[19] Paul Glover-Kapfer, Carolina A Soto-Navarro, and Oliver R Wearn. Camera-
+trapping version 3.0: current constraints and future priorities for development.
+Remote Sensing in Ecology and Conservation, 5(3):209–223, 2019.
+[20] Dan Hendrycks and Kevin Gimpel. A baseline for detecting misclassified and
+out-of-distribution examples in neural networks. 2016.
+[21] Xun Huang and Serge Belongie. Arbitrary style transfer in real-time with adap-
+tive instance normalization. InProceedings of the IEEE international conference
+on computer vision, pages 1501–1510, 2017.
+[22] K J Joseph, Salman Khan, Fahad Shahbaz Khan, and Vineeth N Balasubrama-
+nian. Towards open world object detection. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR), pages 5830–
+5840, June 2021.
+[23] Diederik P Kingma. Adam: A method for stochastic optimization. arXiv preprint
+arXiv:1412.6980, 2014.
+[24] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao, Chloe Rolland, Laura
+Gustafson, Tete Xiao, Spencer Whitehead, Alexander C Berg, Wan-Yen Lo, et al.
+Segment anything. In Proceedings of the IEEE/CVF International Conference
+on Computer Vision, pages 4015–4026, 2023.
+[25] Balaji Lakshminarayanan, Alexander Pritzel, and Charles Blundell. Simple and
+scalable predictive uncertainty estimation using deep ensembles. In Proceedings
+of the 31st International Conference on Neural Information Processing Systems,
+NIPS’17, page 6405–6416, Red Hook, NY, USA, 2017. Curran Associates Inc.
+[26] Attila Lengyel, Sourav Garg, Michael Milford, and Jan C. van Gemert. Zero-shot
+day-night domain adaptation with a physics prior, 2021.
+[27] Da Li, Yongxin Yang, Yi-Zhe Song, and Timothy Hospedales. Learning to gen-
+eralize: Meta-learning for domain generalization. In Proceedings of the AAAI
+conference on artificial intelligence, volume 32, 2018.
+[28] Yanghao Li, Naiyan Wang, Jianping Shi, Jiaying Liu, and Xiaodi Hou. Revisiting
+batch normalization for practical domain adaptation, 2016.
+[29] Jian Liang, Ran He, and Tieniu Tan. A comprehensive survey on test-time
+adaptation under distribution shifts. International Journal of Computer Vision,
+133(1):31–64, July 2024.
+[30] Jian Liang, Dapeng Hu, and Jiashi Feng. Do we really need to access the
+source data? source hypothesis transfer for unsupervised domain adaptation.
+In Proceedings of the 37th International Conference on Machine Learning,
+ICML’20. JMLR.org, 2020.
+[31] Zachary Lipton, Yu-Xiang Wang, and Alexander Smola. Detecting and correcting
+for label shift with black box predictors. InInternational conference on machine
+learning, pages 3122–3130. PMLR, 2018.
+[32] Mingxuan Liu, Subhankar Roy, Zhun Zhong, Nicu Sebe, and Elisa Ricci. Large-
+scale pre-trained models are surprisingly strong in incremental novel class dis-
+covery, 2024.
+[33] Rundong Luo, Wenjing Wang, Wenhan Yang, and Jiaying Liu. Similarity min-max:
+Zero-shot day-night domain adaptation, 2023.
+[34] Dan Morris. Megadetector. https://github.com/agentmorris/MegaDetector/tree/
+main. Accessed: 2024-08-28.
+[35] Krikamol Muandet, David Balduzzi, and Bernhard Schölkopf. Domain gener-
+alization via invariant feature representation. In International conference on
+machine learning, pages 10–18. PMLR, 2013.
+[36] Jay Nandy, Wynne Hsu, and Mong Li Lee. Towards maximizing the repre-
+sentation gap between in-domain &amp; out-of-distribution examples. In
+H. Larochelle, M. Ranzato, R. Hadsell, M.F. Balcan, and H. Lin, editors, Advances
+in Neural Information Processing Systems, volume 33, pages 9239–9250. Curran
+Associates, Inc., 2020.
+[37] Li Niu, Wenyan Cong, Liu Liu, Yan Hong, Bo Zhang, Jing Liang, and Liqing
+Zhang. Making images real again: A comprehensive survey on deep image
+composition. arXiv preprint arXiv:2106.14490, 2021.
+[38] Kuan-Chuan Peng, Ziyan Wu, and Jan Ernst. Zero-shot deep domain adaptation.
+In Proceedings of the European Conference on Computer Vision (ECCV), pages
+764–781, 2018.
+[39] JL Price Tack, BS West, CP McGowan, SS Ditchkoff, SJ Reeves, AC Keever, and
+JB Grand. Animalfinder: A semi-automated system for animal detection in
+time-lapse camera trap images. ecol inform 36, 145–151, 2016.
+[40] Stephan Rabanser, Stephan Günnemann, and Zachary Lipton. Failing loudly:
+An empirical study of methods for detecting dataset shift. Advances in Neural
+Information Processing Systems, 32, 2019.
+[41] Maithra Raghu, Katy Blumer, Rory Sayres, Ziad Obermeyer, Bobby Kleinberg,
+Sendhil Mullainathan, and Jon Kleinberg. Direct uncertainty prediction for med-
+ical second opinions. In Kamalika Chaudhuri and Ruslan Salakhutdinov, editors,
+Proceedings of the 36th International Conference on Machine Learning, vol-
+ume 97 of Proceedings of Machine Learning Research, pages 5281–5290. PMLR,
+09–15 Jun 2019.
+[42] David SL Ramsey, John P Parkes, David Will, Chad C Hanson, and Karl J Campbell.
+Quantifying the success of feral cat eradication, san nicolas island, california.
+New Zealand Journal of Ecology, pages 163–173, 2011.
+[43] Mohammad Mehdi Rastikerdar, Jin Huang, Shiwei Fang, Hui Guan, and Deepak
+Ganesan. Cactus: Dynamically switchable context-aware micro-classifiers for effi-
+cient iot inference. In Proceedings of the 22nd Annual International Conference
+on Mobile Systems, Applications and Services, pages 505–518, 2024.
+[44] LILA Science. Lila datasets. https://lila.science/datasets, 2024. Accessed: 2024-
+08-21.
+[45] Divya Shanmugam, Davis Blalock, Guha Balakrishnan, and John Guttag. Better
+aggregation in test-time augmentation. 2020.
+
+
+--- PAGE 14 ---
+Mohammad Mehdi Rastikerdar, Jin Huang, Hui Guan, and Deepak Ganesan
+[46] Haichen Shen, Seungyeop Han, Matthai Philipose, and Arvind Krishnamurthy.
+Fast video classification via adaptive cascading of deep models. In Proceedings
+of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR),
+July 2017.
+[47] Yichun Shi, Xiang Yu, Kihyuk Sohn, Manmohan Chandraker, and Anil K Jain. To-
+wards universal representation learning for deep face recognition. InProceedings
+of the IEEE/CVF conference on computer vision and pattern recognition, pages
+6817–6826, 2020.
+[48] James Smith, Ashleigh Wycherley, Josh Mulvaney, Nathan Lennane, Emily
+Reynolds, Cheryl-Ann Monks, Tom Evans, Trish Mooney, and Bronwyn Fan-
+court. Man versus machine: cost and carbon emission savings of 4g-connected
+artificial intelligence technology for classifying species in camera trap images.
+Scientific Reports, 14(1):14530, 2024.
+[49] Snapshot Enonkishu. Snapshot enonkishu dataset. https://lila.science/datasets/
+snapshot-enonkishu.
+[50] Snapshot Serengeti. Snapshot serengeti dataset. https://lila.science/datasets/
+snapshot-serengeti. Accessed: 2024-08-28.
+[51] Yizhi Song, Zhifei Zhang, Zhe Lin, Scott Cohen, Brian Price, Jianming Zhang,
+Soo Ye Kim, and Daniel Aliaga. Objectstitch: Object compositing with diffusion
+model. In Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, pages 18310–18319, 2023.
+[52] Yu Sun, Xiaolong Wang, Zhuang Liu, John Miller, Alexei Efros, and Moritz
+Hardt. Test-time training with self-supervision for generalization under distri-
+bution shifts. In Hal Daumé III and Aarti Singh, editors, Proceedings of the 37th
+International Conference on Machine Learning, volume 119 of Proceedings of
+Machine Learning Research, pages 9229–9248. PMLR, 13–18 Jul 2020.
+[53] Michael A Tabak, Mohammad S Norouzzadeh, David W Wolfson, Steven J
+Sweeney, Kurt C VerCauteren, Nathan P Snow, Joseph M Halseth, Paul A Di Salvo,
+Jesse S Lewis, Michael D White, et al. Machine learning to classify animal
+species in camera trap images: Applications in ecology. Methods in Ecology and
+Evolution, 10(4):585–590, 2019.
+[54] Mingxing Tan and Quoc Le. EfficientNet: Rethinking model scaling for convo-
+lutional neural networks. In Kamalika Chaudhuri and Ruslan Salakhutdinov,
+editors, Proceedings of the 36th International Conference on Machine Learning,
+volume 97 of Proceedings of Machine Learning Research, pages 6105–6114.
+PMLR, 09–15 Jun 2019.
+[55] Brandon Trabucco, Kyle Doherty, Max Gurinas, and Ruslan Salakhutdinov. Effec-
+tive data augmentation with diffusion models. arXiv preprint arXiv:2302.07944,
+2023.
+[56] Arnaud Van Looveren, Janis Klaise, Giovanni Vacanti, Oliver Cobb, Ashley Scilli-
+toe, Robert Samoilescu, and Alex Athorne. Alibi detect: Algorithms for outlier,
+adversarial and drift detection, 2019.
+[57] Sagar Vaze, Kai Han, Andrea Vedaldi, and Andrew Zisserman. Open-set recogni-
+tion: A good closed-set classifier is all you need. In International Conference on
+Learning Representations, 2022.
+[58] Riccardo Volpi, Hongseok Namkoong, Ozan Sener, John C Duchi, Vittorio Murino,
+and Silvio Savarese. Generalizing to unseen domains via adversarial data aug-
+mentation. Advances in neural information processing systems, 31, 2018.
+[59] Dequan Wang, Evan Shelhamer, Shaoteng Liu, Bruno Olshausen, and Trevor Dar-
+rell. Tent: Fully test-time adaptation by entropy minimization. In International
+Conference on Learning Representations, 2021.
+[60] Jinghua Wang and Jianmin Jiang. Conditional coupled generative adversarial
+networks for zero-shot domain adaptation. In Proceedings of the IEEE/CVF
+international conference on computer vision, pages 3375–3384, 2019.
+[61] Qin Wang, Olga Fink, Luc Van Gool, and Dengxin Dai. Continual test-time
+domain adaptation. In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 7201–7211, June 2022.
+[62] Teresa Yeo, Oğuzhan Fatih Kar, and Amir Zamir. Robustness via cross-domain en-
+sembles. In Proceedings of the IEEE/CVF International Conference on Computer
+Vision, pages 12189–12199, 2021.
+[63] Hayder Yousif, Jianhe Yuan, Roland Kays, and Zhihai He. Animal scanner:
+Software for classifying humans, animals, and empty frames in camera trap
+images. Ecology and evolution, 9(4):1578–1589, 2019.
+[64] Sangdoo Yun, Dongyoon Han, Seong Joon Oh, Sanghyuk Chun, Junsuk Choe, and
+Youngjoon Yoo. Cutmix: Regularization strategy to train strong classifiers with
+localizable features. In Proceedings of the IEEE/CVF international conference
+on computer vision, pages 6023–6032, 2019.
+[65] Bo Zhang, Yuxuan Duan, Jun Lan, Yan Hong, Huijia Zhu, Weiqiang Wang, and
+Li Niu. Controlcom: Controllable image composition using diffusion model.
+arXiv preprint arXiv:2308.10040, 2023.
+[66] Hongyi ZHANG. mixup: Beyond empirical risk minimization. arXiv preprint
+arXiv:1710.09412, 2017.
+[67] Kaiyang Zhou, Ziwei Liu, Yu Qiao, Tao Xiang, and Chen Change Loy. Domain
+generalization: A survey. IEEE Transactions on Pattern Analysis and Machine
+Intelligence, 45(4):4396–4415, 2022.
+[68] Zhi-Hua Zhou. Ensemble methods: foundations and algorithms. CRC press,
+2012.

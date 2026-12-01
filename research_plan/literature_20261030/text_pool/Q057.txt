@@ -1,0 +1,1020 @@
+
+--- PAGE 1 ---
+Robotics: Science and Systems 2026
+Sydney, Australia, July 13–17, 2026
+1
+Provably Guaranteed Polytopic Uncertainty
+Quantification for SLAM
+Guangyang Zeng 1,2, Yulong Gao 3, Yuan Shen 1, Lingpeng Chen 1, Haoying Li 1, Guodong Shi 4, and Junfeng Wu 1,2
+1School of Data Science, The Chinese University of Hong Kong, Shenzhen
+2School of Artificial Intelligence, The Chinese University of Hong Kong, Shenzhen
+3Department of Electrical and Electronic Engineering, Imperial College London
+4School of Aerospace, Mechanical and Mechatronic Engineering, The University of Sydney
+Mapping
+Relative pose tracking
+Local point cloud
+𝑇𝑇𝑘𝑘
+𝑘𝑘−1
+Localization Smoothing
+Loop 
+closure
+𝑇𝑇𝑘𝑘
+𝑘𝑘−1
+𝑇𝑇𝑘𝑘−1 𝑇𝑇𝑘𝑘
+Registration
+(Forward UQ)
+𝑇𝑇𝑘𝑘
+map points
+poses
+link by relative poses
+link by loop closure
+𝑇𝑇𝑘𝑘−1 𝑇𝑇𝑘𝑘
+(Pose compound)
+Global pose 
+tracking
+(Backward UQ)
+(Backward UQ)
+Figure 1: Our guaranteed polytopic SLAM uncertainty quantification (UQ) framework. For global robot localization, there are
+two alternatives: (i) relative pose tracking followed by pose compound (marked as dashed purple lines), and (ii) global pose
+tracking (marked as dashed orange lines).
+Abstract—In safety-critical robotics applications, guaranteed
+and practical uncertainty quantification (UQ) in perception is
+vital. Many existing works either offer no formal containment
+guarantee, rely on restrictive modeling assumptions, or focus
+only on pose estimation rather than a complete SLAM pipeline.
+This paper presents provably guaranteed UQ algorithms for
+3D-3D landmark-based SLAM. The algorithms consist of three
+basic UQ modules: forward UQ for mapping, backward UQ
+for pose tracking, and pose compound. Each module produces
+a certified uncertainty set; when the input uncertainty bounds
+are deterministic, the output sets inherit deterministic guaran-
+tees, i.e., they provably contain the true poses and landmarks.
+Specifically, we use polytopes to represent uncertainty sets,
+enabling tractable computations and a unified treatment of
+pose uncertainty. To enhance algorithms’ practical usability,
+we incorporate conformal prediction to calibrate measurement
+uncertainty from data with prescribed probability. Simulations
+and experiments demonstrate that the proposed algorithms
+provide both strong theoretical guarantees and practical usability.
+The code is open-sourced at https://github.com/LIAS-CUHKSZ/
+Polytopic-SLAM-Uncertainty-Quantification.
+I. INTRODUCTION
+Simultaneous localization and mapping (SLAM) has found
+widespread applications in robotics. In recent years, substantial
+progress has been made, with research primarily improving
+accuracy [1], robustness [2], and efficiency [3], among other
+aspects. Most SLAM algorithms calculate optimal point esti-
+mates for the robot state and the environment map. However,
+forsafety-criticalapplications such as autonomous driving and
+unmanned aerial vehicle navigation, point estimates alone are
+insufficient. Reliableuncertainty quantification(UQ) is needed
+so that downstream planning and control can explicitly account
+for perception risk and make safety-aware decisions.
+Probabilistic UQtypically assumes measurement errors
+follow a Gaussian distribution. Approaches in this domain
+often estimate parameters via maximum likelihood and ap-
+proximate uncertainty covariance using the inverse Fisher
+information matrix (FIM) or Hessian [4, 5, 6]. However, these
+methods face several limitations: real-world noise is often non-
+Gaussian, particularly in dynamic scenes [7, 8], and reliance
+on local approximations like the FIM can underestimate un-
+certainty [9]. Furthermore, the resulting covariance ellipsoids
+offer no formal guarantee of containing the true parameter.
+On the other hand,deterministic UQ, orset-membership
+estimation (SME), models uncertainty using hard bounds to
+identify the set of all parameters consistent with measure-
+ments. This approach offers provable guarantees of con-
+taining the true parameter without assuming specific error
+distributions, gaining traction in robotics through interval-
+based formulations [10, 11, 12]. Recently, conformal pre-
+diction (CP) has been introduced to calibrate measurement
+error bounds statistically [13, 14]. However, computing the
+resulting feasible parameter set exactly remains difficult due to
+
+
+--- PAGE 2 ---
+non-convexity. While tractable approximations exist for pose
+estimation [15, 16, 7], extending these methods to a complete
+SLAM pipeline is still an open challenge.
+Detailed related work is in Sec.I of suppl. material.
+Contributions.In our work, we develop a novel framework
+that bridges distribution-free calibration with SME to enable
+tractable,provably guaranteedUQ for 3D-3D landmark-based
+SLAM. Unlike heuristic approaches, our method guarantees
+that estimated sets contain the true parameter with a prescribed
+probability. A key novelty is the framework’s duality and
+modularity: it seamlessly transitions between probabilistic
+confidence sets (via CP) and strict deterministic enclosures
+by simply interchanging the bounding module.
+Technically, as illustrated in Figure 1, we realize this via
+three primitives: forward UQ (mapping), backward UQ (pose
+tracking), and pose compound. Each primitive presents distinct
+challenges, and the associated uncertainties entangle mutually
+due to the propagation between landmarks and poses. We
+resolve them with tractable algorithms and then integrate them
+for full SLAM UQ. In particular, by implementing these
+primitives using polytopic sets, we leverage mature tools to
+ensure computational tractability via linear constraints, while
+enabling a unified representation of rotation and translation
+uncertainty. Simulations and experiments demonstrate that our
+algorithms contain the true parameters with certified guaran-
+tees, achieve tighter uncertainty sets than recent guaranteed
+pose UQ methods, and apply to complete SLAM pipelines.
+Notations:LetXandYbe two sets,X+YandX ·Ydenote
+their Minkowski sum and Minkowski product, respectively.
+The closed Euclidean ball centered at pointp 0 ∈R n with
+radiusr≥0is denoted asB(p 0, r). For a setXin a Euclidean
+space, its convex hull is denoted byconv(X). Let2 X be the
+collection of all subsets ofX. A set-valued functionf:X →
+2Y will be rewritten asf:X →
+→ Yto emphasize its set-
+valuedness. The image ofC ⊂Xunderfis defined asf(C) =S
+x∈C f(x). The preimage ofCis defined asf −1(C) ={x:
+f(x)∩C ̸=∅}. For two vectorsxandy,⟨x, y⟩represents their
+inner product,col(x, y) = [x ⊤, y⊤]⊤ for short, andx≤y
+means the element-wise inequality.
+II. PRELIMINARIES
+A. Rigid Transformation
+In 3D Euclidean space, a rigid transformation includes a
+translationt∈R 3 and a rotationR∈SO(3). It preserves the
+distances between points and the orientation of rigid bodies.
+The groupSO(3)forms a smooth manifold, and the tangent
+space at the identity is the Lie algebra, denoted asso(3), which
+is comprised of all3×3skew-symmetric matrices. Every3×3
+skew-symmetric matrix can be generated from a vector—say
+s∈R 3—via thehatoperators ∧ ∈so(3). The exponential
+mapexp :so(3)→SO(3)coincides with standard matrix
+exponential. We letExp :R 3 →SO(3)be the composition of
+the hat operator followed byexp, that is,Exp(s) = exp(s ∧).
+The inverse operation ofExpis denoted asLog : SO(3)→
+{s∈R 3 | ∥s∥ ∈[0, π)}. The geodesic distance between two
+rotations is defined as
+dis(R1, R2) = cos−1
+tr(R1R⊤
+2 )−1
+2
+
+∈[0, π].
+B. Conformal Prediction
+CP is a lightweight statistical tool for UQ [17, 13]. Let
+s0, s1, . . . , sL beL+ 1exchangeablerandom variables 1,
+andC(s 1, . . . , sL) = Quantile 1−δ(s1, . . . , sL,∞), which
+is the(1−δ)-quantile over the empirical distribution of
+s1, . . . , sL,∞. Lets L+1 =∞, and without loss of generality,
+assumes 1, . . . , sL are sorted in non-decreasing order. Then,
+we have
+C(s 1, . . . , sL) =s p, p=⌈(1−δ)(L+ 1)⌉,(1)
+where⌈·⌉is the ceiling function.
+Lemma 1(Marginal coverage [17, 13]).With the choice of
+Cin(1), it holds thatProb(s 0 ≤C(s 1, . . . , sL))≥1−δ.
+C. Polytopes
+GivenA= [a 1, . . . , aM]⊤ ∈R M×n andb=
+[b1, . . . , bM]⊤ ∈R M , define the set
+P(A, b) :={x∈R n |Ax≤b}.(2)
+IfP(A, b)is bounded, we call it a polytope. Next, we
+introduce some definitions and polytope operations.
+Definition 1(Polytope diameter).For a polytopeP ⊂R n, its
+diameterd(P)is defined asd(P) = max p1,p2∈P ∥p1 −p 2∥.
+Definition 2(Chebyshev ball and Chebyshev center).For
+a polytopeP, the Chebyshev ball is the unique minimal
+enclosing ball. Its center is denotedcent (P), and its radius
+r(P)is given bymin x0,r{r:∥x 0 −x∥ ≤r,∀x∈ P}.
+Definition 3.Given three polytopesP,P 1,P 2 ⊂R n, a linear
+mapH∈R m×n, and a vectorq∈R m, define
+•(Affine Map)HP+q:={Hx+q|x∈ P};
+•(Minkowski Sum)P 1 +P 2 :={x+y|x∈ P 1, y∈ P 2};
+•(Intersection)P 1 ∩ P2 :={x|x∈ P 1 andx∈ P 2};
+•(Set projection to subspaceR d)π Rd(P) ={x∈R d |
+∃y∈R n−d,col(x, y)∈ P}.
+These operations can be defined for arbitrary sets, however,
+within the context of polytopes, they are closed, i.e., the result
+is again a polytope. Thorough preliminaries on the above three
+aspects are provided in Sec.II of suppl. material.
+III. BASICUNCERTAINTYQUANTIFICATIONS
+We study three fundamental UQ primitives that form the
+core building blocks for Sec.IV .
+Consider a rigid transformationT=
+ R t
+0⊤
+3 1
+
+ofSE(3),
+which acts on points inR 3 via a left group actionϕ:
+1The random variabless 0, . . . , sL are said to be exchangeable if the joint
+distribution ofs 0 . . . , sL is the same to that ofs σ(0), . . . , sσ(L) for any
+permutationσon indices.
+
+
+--- PAGE 3 ---
+SE(3)×R 3 →R 3. We denotex(T) := col(vec(R), t)∈R 12
+as the vectorization ofT. In robotics, ifTmaps a local
+frame to a reference frame andpis a point in the local
+frame, thenϕ(T, p) =Rp+tgives the point in the reference
+frame. Define the mapϕ p : SE(3)→R 3, T7→ϕ(T, p).
+The basic problems to be discussed involve the forward and
+backward transfer of uncertainty between the argument ofϕ p
+(elements ofSE(3)) and its image inR 3. The forward UQ
+aims to propagate uncertainty fromSE(3)toR 3, whereas the
+backward UQ infers the uncertainty onSE(3)from that onR 3.
+We will also investigate the fundamental UQ problem for pose
+compound. Before proceeding, we introduce the following
+definition. For a given setSof points, define a set-valued
+functionϕ S : SE(3)→
+→R3 by
+ϕS(T) ={ϕ p(T) :p∈ S}.(3)
+A. Forward Uncertainty Quantification
+The forward UQ problem is interpreted as follows: given a
+fixed, known and bounded setS, for a setT ⊂SE(3), find
+the imageϕ S(T). For tractability and computational issues,
+we restrictSto a polytopeP(A 1, b1) ={p∈R 3 |A 1p≤b 1}
+and focus on the rigid transformation uncertainty form as
+T={T∈SE(3)|Hx(T)≤d}. In the SLAM context
+in Sec.IV,pdenotes a landmark’s local coordinates, with
+uncertaintyP(A 1, b1)provided by CP, and the setTfor a
+robot pose can be obtained by backward UQ in each iteration.
+The forward UQ derived fromTandP(A 1, b1)is to
+compute the set
+Q:={q=ϕ(T, p)|T∈ T, p∈ P(A 1, b1)}.(4)
+However, due to the bilinear property ofϕand non-convex
+SO(3)constraint, the setQis hard to characterize. In what
+follows, we instead compute a tight and computationally
+efficient polytopic approximationP(A 2, b2)ofQ.
+Fo computational efficiency, we fix the matrixA 2 =
+[a1, . . . , aM]⊤ a prior, where eacha m is aunit normal. One
+way to selectA 2 is from the regular 3D polytope withM
+sides. Now the problem of computingP(A 2, b2)boils down
+to computing the smallestb 2 giving the tightest approximation.
+We need to solveMoptimization problems in form of
+[b2]m = max
+q,T,p
+a⊤
+mq(5a)
+s.t. Hx(T)≤d, A 1p≤b 1,(5b)
+q=ϕ(T, p), T∈SE(3).(5c)
+This problem can be simplified by only considering the
+vertices ofP(A 1, b1)forp, as shown in the following lemma.
+Lemma 2.LetV={v i}N
+i=1 be the vertex set ofP(A 1, b1),
+whereNis the vertex number. Problem(5)is equivalent to
+[b2]m = max
+vi∈V
+max
+q,T
+a⊤
+mq(6a)
+s.t. Hx(T)≤d, q=ϕ(T, v i),(6b)
+T∈SE(3).(6c)
+Proofs of all lemmas, theorems, and propositions in the main
+manuscript are provided in Sec.IV in suppl. material.
+In Lemma 2, we enumerate all verticesv i ∈ Vand solve the
+inner problem in (6) at each iteration. The maximum objective
+value overVis selected as[b 2]m. However, the inner problem
+is still non-convex due to theSE(3)constraint. We can relax
+it to an SDP and obtain a certifiable upper bound. Lety=
+col(x(T),1)andX=yy ⊤. Then, the relaxed SDP is
+[ˆb2]m = max
+vi∈V
+max
+X∈S 13
+tr(Qm,0X)(7a)
+s.t. X⪰0,[X] 13,13 = 1,(7b)
+tr(QiX) = 0, i= 1, . . . ,6,(7c)
+tr(FiX)≤0, i= 1, . . . , d T ,(7d)
+whered T is the dimension ofd. The data matrices
+Qm,0, Qi, Fi are given in Sec.III of suppl. material. The
+time complexity to solve (7) using interior-point algorithms
+isO(n 3.5N dT +n 2.5N d2
+T +n 0.5N d3
+T )[18] (n= 13in our
+problem). Since the data matrices are sparse and the constraint
+numbers in polytopic description is typically moderate in our
+problem, the SDP can be efficiently solved by off-the-shelf
+solvers such asMOSEK. To tighten the SDP relaxation, the
+automatic method in [19] can also be adopted, which aug-
+ments the formulation with automatically generated redundant
+constraints.
+Finally, we conclude with the followingguaranteedresult
+of the whole procedure. The forward propagation algorithm is
+summarized in Algorithm 1 in suppl. material.
+Theorem 1.The setP(A 2,ˆb2)is a guaranteed approximation
+forQin(4), that is,Q ⊆ P(A 2,ˆb2).
+B. Backward Uncertainty Quantification
+The backward UQ problem can be interpreted as follows:
+given a fixed bounded setS, for a target subsetQ ⊂R 3 find
+the preimageϕ −1
+S (Q)in the manifold ofSE(3). The following
+theorem provides an upper bound on this preimage by relating
+it to the preimage of a single-valued mapϕ s for somes∈ S.
+Theorem 2.For anys∈ S,ϕ −1
+S (Q)⊆ϕ −1
+s (Q+)for all
+Q+ ⊇ Q+B(0, d(S)). In particular, whens= cent(S),
+ϕ−1
+S (Q)⊆ϕ −1
+s (Q+)for allQ + ⊇ Q+B(0, r(S)).
+WhenSandQare arbitrary sets, the preimage is generally
+difficult to characterize. Although Theorem 2 provides an
+upper bound on this preimage, obtaining a closed-form ex-
+pression remains impractical. For further analysis, we restrict
+Qto be a polytope. A useful lemma is
+Lemma 3.Give a polytopeP(A, b), for any real numberϵ >
+0, it holds thatP(A, b) +B(0, ϵ)⊂ P(A, b+ϵ1).
+An immediate benefit of restrictingQto a polytope repre-
+sented inH-form asP(A 2, b2)is that the setQ+B(0, r(S))
+can be bounded by a polytopeP(A 2, b2 +r(S)1)as estab-
+lished in Lemma 3 by considering the Chebyshev ball ofS.
+Moreover, by Theorem 2, fixings= cent(S)rendersϕ s linear,
+ensuring that the preimage of a polytope underϕ s remains a
+
+
+--- PAGE 4 ---
+polytope. In addition, ifSitself is constrained to be a polytope
+P(A 1, b1), locating its Chebyshev ball is computationally
+efficient. In the SLAM context in Sec.IV,P(A 1, b1)for local
+pointpcan be provided by CP, andP(A 2, b2)for global
+map coordinateqcan be obtained by previous forward UQ
+rounds. The backward UQ fromP(A 1, b1)andP(A 2, b2)is
+to compute the set
+T:={T∈SE(3)| ∃p∈ P(A 1, b1), q∈ P(A 2, b2)
+such thatq=ϕ(T, p)}.(8)
+From Theorem 2 and Lemma 3, by settings=cent
+(P(A 1, b1)), for anyT∈ϕ −1
+s (P(A 2, b2 +r(P(A 1, b1)1)),
+we haveA 2ϕ(T, s)≤b 2 +r(P(A 1, b1)1. It follows that
+Tr ={T∈SE(3)|Hx(T)≤d},(9)
+whereH= [A 2(s⊤ ⊗I 3), A2]andd=b 2 +r(P(A 1, b1)1.
+Theorem 2 also allows for a looser bound based on the
+polytope diameter, which is computationally simpler as it
+bypasses the computation of the Chebyshev center. Choosing
+arbitrarys∈ P(A 1, b1), and the preimageϕ −1
+s (P(A 2, b2 +
+d(P(A 1, b1)1))is given by
+Td ={T∈SE(3)|Hx(T)≤d},(10)
+whereH= [A 2(s⊤ ⊗I 3), A2]andd=b 2 +d(P(A 1, b1)1.
+In summary, we conclude with the following result on the
+guaranteeof the whole procedure.
+Theorem 3.BothT r in(9)andT d in(10)are guaranteed
+approximations forTin(8), that is,T ⊂ T r,T d. Moreover,
+Tr is the unique minimum set that
+1) can be written asSE(3)∩ P(H,·)with templateH=
+[A2(s⊤ ⊗I 3), A2], s=cent (P(A 1, b1));
+2) enclosesT;
+3) is enclosed by any other set satisfying 1) and 2).
+Our backward UQ is reported in Algorithm 2 in suppl.
+material.
+C. Rigid Transformation Uncertainty Compound
+The rigid transformation uncertainty compound problem is
+formulated as follows: find a setT 3, if there exists one, of
+SE(3)for uncertainty setsT 1,T 2 ⊂SE(3)such that
+ϕS(T3) =ϕ ϕS (T2)(T1)(11)
+holds for any bounded point setS. The problem is well-defined
+only ifT 3 exists and is unique. The composition of the group
+actionϕonR 3 is compatible with the group multiplication
+inSE(3). Specifically, forT 1, T2 ∈SE(3),ϕ ϕp(T2)(T1) =
+ϕp(T1T2). Consequently, the compound of these uncertainties
+can be fully characterized using the Minkowski product,
+establishing that the problem is well-defined.
+Lemma 4.For two setsT 1,T 2 ⊂SE(3),T 3 ⊂SE(3)
+satisfies(11)for any bounded setSif and only ifT 3 =T 1 · T2.
+By Lemma 4, the problem of compounding uncertainties
+in rigid transformations can be conveniently reformulated as
+a set product problem. To facilitate further analysis, let us
+restrict our attention to the polytopic uncertainty setsT 1 =
+{T∈SE(3)|A 1x(T)≤b 1}onT 1 andT 2 ={T∈SE(3)|
+A2x(T)≤b 2}onT 2. Assume thatP(A 1, b1)andP(A 2, b2)
+are given. The polytopic structure is not generally preserved
+under the group product. We propose two methods—one direct
+and one indirect—to compute enclosures forT 1 · T2.
+1) Direct Computation Method:In this part, we are inter-
+ested in developing an algorithm to compute a tight polytopic
+setP(A 3, b3) ={x∈R 12 |A 3x≤b 3}onx(T 3).
+Similar to the forward UQ in Sec.III-A, we fix the template
+A3 = [a 1, . . . , aM]⊤ a priorto improve the computational
+efficiency. Here eacha m is aunit normal. Then, the problem
+to be solved is
+[b3]m = max
+T1,T2,T3
+a⊤
+mx(T3)(12a)
+s.t. T 3 =T 1T2, A 1x(T1)≤b 1,(12b)
+A2x(T2)≤b 2, T 1, T2 ∈SE(3).(12c)
+This bilinear optimization problem is hard to be globally
+solved. Lety= col(x(T 1), x(T2),1)andX=yy ⊤. We have
+the following relaxed SDP giving a certifiable upper bound.
+[ˆb3]m = max
+X∈S 25
+tr(Qm,0X)(13a)
+s.t. X⪰0,[X] 25,25 = 1,(13b)
+tr(QiX) = 0, i= 1, . . . ,12,(13c)
+tr(FiX)≤0, i= 1, . . . , b 1,T ,(13d)
+tr(GiX)≤0, i= 1, . . . , b 2,T ,(13e)
+whereb 1,T andb 2,T are the dimensions ofb 1 andb 2, re-
+spectively, and the data matricesQ m,0, Qi, Fi, Gi are given
+in Sec.III of suppl. material. The time complexity to solve the
+SDP using interior-point algorithms isO(n 3.5b1,T +n2.5b2
+1,T +
+n0.5b3
+1,T +n 3.5b2,T +n 2.5b2
+2,T +n 0.5b3
+2,T )[18] (n= 25in
+this problem). Similarly, this SDP can be tightened using the
+method in [19] and solved by off-the-shelf solvers likeMOSEK.
+Theorem 4.The set{T 3 ∈SE(3)|A 3x(T3)≤ ˆb3}is a
+guaranteed approximation for the original setT 3.
+Our direct pose uncertainty compound algorithm is summa-
+rized in Algorithm 3 in suppl. material.
+2) Indirect Computation Method:Sincex(T 3)∈R 12, its
+polytopic templateA 3 can be complex (i.e.,Mis large), and
+solvingMSDPs (13) may become prohibitive. We instead
+propose an efficient indirect method. This approach decom-
+poses the polytopeP(A, b)via set projection into translation
+P(A t, bt)and rotationP(A r, br)(wherer= vec(R)), and
+then further relax the rotation uncertainty.
+We begin with over-approximatingP(A r, br)using the
+polytopic setX:={Exp(θw)|w∈S 2, θ∈[0, θ ′]}(defined
+by one-dimensional uncertaintyθ). The following proposition
+characterizes this set.
+Proposition 1.Consider the polytopeP(A r, br)whereA r =
+[a1, . . . , aM]⊤ andb r = [b 1, . . . , bM]⊤. Then, the set ¯RX
+is a guaranteed approximation for the set{R∈SO(3)|
+
+
+--- PAGE 5 ---
+vec(R)∈ P(A r, br)}, whereX:={Exp(θw)|w∈
+S2, θ∈[0, θ ′]}. Here, ¯R∈SO(3)is obtained from¯rvia
+inverse vectorization and singular value decomposition-based
+SO(3)projection [20] andθ ′ = cos−1
+
+max{ c∗−1
+2 ,−1}
+
+. In
+particular,¯ris the Chebyshev center ofP(A r, br), andc ∗ is
+obtained by solving the problem
+c∗ = max
+X∈S 10
+tr(Q0X)(14a)
+s.t. X⪰0,[X] 10,10 = 1,(14b)
+tr(QiX) = 0, i= 1, . . . ,6,(14c)
+tr(FiX)≤0, i= 1, . . . , M.(14d)
+The data matricesQ 0, Qi, Fi are provided in Sec.III in suppl.
+material.
+Now let us consider the pose compoundT 3 =T 1T2, as
+defined before. Suppose that the uncertainties on the poseT i
+are characterized by the set ¯RiXi on the rotationR i and the
+setP(A ti , bti)on the translationt i, whereX i ={Exp(θ iw)|
+w∈S 2, θi ∈[0, θ ′
+i]}. According to the pose compound
+operation, we have thatR 3 =R 1R2 andt 3 =R 1t2 +t 1.
+From a set-valued perspective, we have
+R3 ∈( ¯R1X1 ¯R2)· X 2, t 3 ∈ ¯R1X1 · P(A t2 , bt2) +P(A t1 , bt1).
+Next we develop an efficient method to compute tight un-
+certainty sets ¯R3X3 ={ ¯R3Exp(θ3w)|w∈S 2, θ3 ∈[0, θ ′
+3]}
+onR 3 andP(A t3 , bt3) ={t∈R 3 |A t3 t≤b t3 }ont 3. The
+following lemma gives the exact characterization of ¯R3X3.
+Lemma 5.Letθ ′
+3 =θ ′
+1 +θ ′
+2 and ¯R3 = ¯R1 ¯R2. Then, the
+uncertainty set ¯R3X3 is equivalent to( ¯R1X1 ¯R2)· X 2, i.e.,
+¯R3X3 = ( ¯R1X1 ¯R2)· X 2.
+The following lemma gives a polytopic overapproximation
+of the uncertainty setP(A t3 , bt3)overt 3.
+Lemma 6.Given a matrixA= [a 1, . . . , aM]⊤ where each
+am is a normal vector, the setP(A t3 , bt3) =P(A ¯R⊤
+1 , b) +
+P(A t1 , bt1)is a guaranteed approximation for the uncertainty
+set ont 3, i.e., ¯R1X1 · P(A t2 , bt2) +P(A t1 , bt1). Here,
+[b]m = max
+v∈V2
+
+max
+θ1∈[0,θ′
+1],w∈S2
+⟨Exp(θ1w)am, v⟩
+
+,(15)
+whereV 2 is the vertex set ofP(A t2 , bt2).
+As illustrated in Figure 2, the inner maximization in (15)
+has a closed-form solution:
+max
+θ1∈[0,θ′
+1],w∈S2
+⟨Exp(θ1w)am, v⟩
+=
+(
+∥v∥,if∠(a m, v)≤θ ′
+1,
+∥v∥cos(∠(a m, v)−θ ′
+1),if∠(a m, v)> θ ′
+1,
+(16)
+where∠(a m, v)denotes the angle betweena m andv. This
+enables efficient set computation.
+The above two lemmas ensures aguaranteedresult for the
+uncertainty set onT 3 via pose compound.
+Theorem 5.The set{T 3 ∈SE(3)|R 3 ∈ ¯R3X3, t3 ∈
+P(A t3 , bt3)}is a guaranteed approximation for the setT 3.
+Our indirect pose uncertainty compound algorithm is sum-
+marized in Algorithm 4 in suppl. material.
+Figure 2: Illustration of Eq. (16). When∠(a m, v)≤θ ′
+1, the
+optimal rotationExp(θ ∗
+1w∗)alignsa m to the direction ofv;
+when∠(a m, v)> θ ′
+1, the optimal rotationExp(θ ∗
+1w∗)rotates
+am along the optimal axisw ∗ byθ ∗
+1 =θ ′
+1 such that the rotated
+vector has an angle of∠(a m, v)−θ ′
+1 relative tov.
+IV. UNCERTAINTYQUANTIFICATION FORSLAM
+In the section, we construct a guaranteed SLAM UQ
+pipeline based on the basic UQ primitives in Sec.III. Here we
+focus on 3D-3D landmark-based SLAM (joint pose-landmark
+estimation) [21, 22] as a representative formulation.
+A. Algorithm Overview
+An overview of our algorithm is shown in Figure 1. The
+robot is assumed to possess metric-scale 3D perception capa-
+bilities, enabled by sensors such as stereo cameras, RGB-D
+cameras, or LiDARs, for local point cloud generation. The
+proposed algorithm consists of the following key components:
+1)Local point cloud generation: extracting point clouds in
+the local frame from the raw sensor data.
+2)Localization: estimating the global poses of the robot.
+3)Mapping: estimating the global landmark positions.
+4)Smoothing: leveraging loop closures to correct the esti-
+mated robot’s trajectory and map landmarks.
+As illustrated in Figure 1, the localization module can be im-
+plemented as arelative framework, which estimates relative
+poses between consecutive frames and compound it with the
+previous global localization, or aglobal framework, which
+executes direct pose tracking by establishing correspondences
+between the local point cloud and the global map.
+Next, we will utilize CP and the basic UQ in Sec.III to
+illustrate how to quantify uncertainty in each component.
+B. Uncertainty Quantification for Local Point Cloud
+We employ CP to provide polytopic uncertainty sets for
+local point clouds. When a new frame arrives, the robot
+generates a local point cloud using onboard sensors. Letp i
+be the coordinates of thei-th local 3D point. The objective
+is to characterize its uncertainty by constructing a polytopic
+uncertainty setP(A i, bi) ={p i |A ipi ≤b i}. The derivation
+of ellipsoidal uncertainty sets for points directly measured by
+LiDARs or RGB-D cameras using CP has been studied in [7],
+
+
+--- PAGE 6 ---
+which can be easily adapted for polytopic uncertainties. In
+Sec.V of the suppl. material, we present a CP-based approach
+for uncertainty modeling of 3D points reconstructed from
+stereo image measurements.
+C. Localization
+1) Relative pose tracking followed by pose compound:
+When a new frame arrives, we perform relative pose tracking,
+i.e., estimating the relative pose between thek-th frame and
+the previous frame, denoted byT k−1
+k . After feature matching,
+we have point correspondences{p k,i, qk,i}nk
+i=1, wherep k,i and
+qk,i are coordinates in thek-th frame and the previous frame,
+respectively. They have the relationshipq k,i =ϕ(T k−1
+k , pk,i).
+The uncertainty setsP(A pk,i , bpk,i)forp k,i andP(A qk,i , bqk,i)
+forq k,i are provided by CP. Applying the backward UQ in
+Sec.III-B givesT k−1
+k ={T k−1
+k ∈SE(3)|H k−1
+k vec(T k−1
+k )≤
+dk−1
+k }. Note thatT k =T k−1T k−1
+k . The uncertainty set
+Tk−1 ={T k−1 ∈SE(3)|H k−1vec(Tk−1)≤d k−1}for
+Tk−1 is stored by the previous frame localization. Quantifying
+the uncertainty ofT k requires UQ through pose compound.
+We can apply either direct or indirect rigid transformation
+uncertainty compound in Sec.III-C to compute the setT k =
+{Tk ∈SE(3)|H kvec(Tk)≤d k}forT k.
+2) Global pose tracking:As an alternative, we can directly
+estimate the global pose by tracking points in the global map.
+After feature matching between consecutive frames, we can
+obtain point correspondences{p k,i, qk,i}nk
+i=1, wherep k,i and
+qk,i are coordinates in thek-th frame and the global frame,
+respectively. They have the relationshipq k,i =ϕ(T k, pk,i).
+The uncertainty setsP(A pk,i , bpk,i)forp k,i andP(A qk,i , bqk,i)
+forq k,i are provided by CP and the mapping function, re-
+spectively. We can utilize our backward UQ in Sec.III-B for
+global pose estimation and computeT k ={T k ∈SE(3)|
+Hkvec(Tk)≤d k}.
+D. Mapping
+Once an arriving frame has been localized, the mapping
+module is invoked to incorporate the newly observed local
+points into the global map. Letp Ne
+k,i andq Ne
+k,i be the coor-
+dinates of thei-th newly observed point in thek-th robot
+frame and the global frame, respectively, which is related by
+qNe
+k,i =ϕ(T k, pNe
+k,i). The uncertainty setP(A Ne
+pk,i , bNe
+pk,i)forp Ne
+k,i
+is provided by CP and the uncertainty setT k ={T k ∈SE(3)|
+Hkvec(Tk)≤d k}forT k is provided by the localization
+function. We can apply the forward propagation in Sec.III-A
+to compute the uncertainty setP(A Ne
+qk,i , bNe
+qk,i)forq Ne
+k,i.
+E. Smoothing
+Upon loop closure detection, the trajectory and map are
+jointly optimized to mitigate accumulated drift and improve
+global consistency. As shown in Figure 1, the frames that
+involve in the loop closures may additionally link to more
+map points, denoted by dashed factors in the figure. Then, we
+jointly optimize all frame poses and map points within the loop
+closures. Specifically, we adopt an alternating optimization
+scheme: at each iteration, we first update the map points
+and subsequently refine the frame poses. For each map point,
+we incorporate all associated frames and execute the forward
+UQ in Sec.III-A to refine the map uncertainty set. To update
+each frame pose, we utilize all visible points and apply the
+backward UQ in Sec.III-B. Because both the pose and map
+point sets decrease monotonically and are bounded below
+by the empty set, the iteration is guaranteed to converge.
+As detailed in the supplementary pseudocode, we employ a
+maximum of three iterations or stop when the uncertainty
+set refinement becomes negligible. It is noteworthy that if
+an incorrect loop closure is introduced, the uncertainty sets
+may shrink incorrectly, possibly losing containment or even
+becoming empty. Note that empty uncertainty sets can indicate
+an incorrect loop closure and thus support rejection.
+The pseudo code for the whole pipeline is provided in
+Sec.VI in suppl. material.
+Remark 1.Our algorithm relies on the exchangeability as-
+sumption of calibration and test data to construct statistically
+valid uncertainty sets via CP . In SLAM, this assumption
+holds when both datasets originate from the same underlying
+process, encompassing the sensor model, front-end pipeline,
+and environmental distribution. Outliers do not inherently
+violate exchangeability, provided the contamination mecha-
+nism remains consistent across both datasets; however, higher
+outlier rates typically yield looser uncertainty sets. As the core
+building blocks in our SLAM UQ pipeline, three primitives
+(forward UQ, backward UQ, and pose compound) require no
+specialized assumptions. Our theoretical derivation rigorously
+shows that if the input uncertainty sets are valid, then the
+outputs are guaranteed to contain the true values. While we
+integrate these primitives with CP here, they remain agnostic
+to the specific local point cloud calibration method used.
+V. SIMULATION ANDEXPERIMENT
+A. Basic Uncertainty Quantification Simulation
+1) Forward uncertainty quantification:To test our forward
+UQ in Sec.III-A, six random trials are performed. In each
+trial, we randomly generate a poseT∈SE(3)and a point
+p∈R 3. Uncertainty generation forTandpand more detailed
+settings can be found in Sec.VII in suppl. material. To verify
+the conservatism of our algorithm, we randomly sample1000
+points from the original setQforq=ϕ(T, p)and test whether
+they fall inside our estimated setP(A 2,ˆb2). The result is that
+all samples belong to the estimated set, and Figure 3 visualizes
+one of the trials, which validates our guaranteed UQ.
+2) Backward uncertainty quantification:In this part, we
+evaluate our backward UQ in Sec.III-B and compare it with the
+pose UQ methodsCLOSURE[7] andGRCC[15].CLOSURE
+produces an inner approximation of the original set, whereas
+GRCCgives an outer approximation. Six random trials are
+conducted, where the detailed setting can be found in Sec.VII
+in the suppl. material. ForCLOSURE, we adopt the default
+reasonable parameter configuration provided in [7], without
+tuning its hyperparameters in the random walk sampling. The
+conservatism test results are presented in Table I. All pose
+
+
+--- PAGE 7 ---
+Figure 3: Forward propaga-
+tion. Samples fromQall lie
+within our estimated polytope.
+Figure 4: Sampling-based
+pose uncertainty visualization
+in pose compound.
+samples drawn from the original setTlie within the sets
+given by our algorithm andGRCC, validating the guaranteed
+property of the two methods. However, sinceCLOSUREonly
+gives an inner approximation ofT, some samples fall outside
+its estimated set. In addition, the conservatism ofCLOSURE
+varies a lot in different random trails, resulting in inconsistent
+containment rates.
+We note thatCLOSUREandGRCCquantify translation and
+rotation uncertainties separately. The translation uncertainty is
+represented by a Euclidean ball{t∈R 3 | ∥t− ¯t∥ ≤r t},
+and the rotation uncertainty by a geodesic ball{R∈SO(3)|
+dis(R, ¯R)≤r R}. To enable a direct comparison, we follow
+the convention used by the baselines by projecting our es-
+timated polytopesP(H, d)onto the rotation and translation
+polytopes. We then enclose each rotation polytope within
+a geodesic ball; note that this representation tends to favor
+the baseline methods by changing our polytopic bounds. For
+visualization, we map rotation matrices toR 3 via theLog
+operation and plot the rotation uncertainty as the Euclidean
+ball{s∈R 3 | ∥s−Log( ¯R)∥ ≤r R}. The translation
+and rotation uncertainties in the first trial are visualized in
+Figure 5. Our projected results are more conservative than
+CLOSUREfor both translation and rotation and more conser-
+vative thanGRCCfor rotation. For complete pose uncertainty
+visualization, we adopt a sampling-based method. Specifically,
+we draw1000poses from the estimated set, transform a
+ball of radius0.01m using these poses, and visualize the
+union of the transformed balls. The ball center is set as
+[1 0 0] ⊤,[0 1 0] ⊤,[0 0 1] ⊤,[1 1 1] ⊤, respectively, and the
+results in the first trial with ball center[1 1 1] ⊤ are shown
+in Figure 6. The full results are available in Sec.VII in suppl.
+material. Interestingly, unlike Figure 5, the pose uncertainty of
+our method is comparable toCLOSUREand tighter thanGRCC.
+The reason may be attributed to the conservatism introduced
+by the comparison adaptation to ensure a direct comparison.
+3) Pose compound:We perform six trials. In each trial,
+we randomly generate posesT 1 andT 2 and use the same
+uncertainty-generation procedure as in the forward UQ exper-
+iments. To assess conservatism, we draw1000samples from
+the original setT 3 and verify that all samples lie within the
+pose uncertainty sets provided by both the direct method and
+Figure 5: Visualization of uncertainties for translation (left)
+and rotation (right) in backward UQ.
+Figure 6: Sampling-based pose uncertainty visualization in
+backward UQ. A ball centered at[1 1 1] ⊤ with radius0.01m is
+transformed by1000poses sampled from the estimated pose
+set, and the union of the transformed balls is plotted.
+the indirect method in Sec.III-C. We plot the translation and
+rotation uncertainties in the first trial in Figure 8. The direct al-
+gorithm yields a more conservative translation uncertainty but
+a tighter rotation uncertainty. Part of the higher rotation conser-
+vatism of the indirect method is attributed to its geodesic-ball
+approximation. We then use a sampling-based approach for
+complete pose uncertainty visualization. We draw1000poses
+from the estimated set and transform a ball of radius0.2m. The
+ball center is set as[10 0 0] ⊤,[0 10 0] ⊤,[0 0 10] ⊤,[10 10 10] ⊤,
+respectively, and the results in the first trial with ball center
+[10 10 10] ⊤ are shown in Figure 4. The full results are
+available in Sec.VII in suppl. material. We see that the direct
+algorithm achieves a tighter pose uncertainty.
+
+
+--- PAGE 8 ---
+(a) Relative framework
+ (b) Global framework
+ (c) Loop closure
+ (d) Global framework ablation
+Figure 7: Guaranteed SLAM simulation results. In the relative framework, “direct” and “indirect” denote the direct pose
+compound and the indirect pose compound results, respectively, and the map are constructed based on direct pose compound
+results. The loop closure results are obtained by feeding the “direct” results into the smoothing module. The global framework
+ablation uses the setting that each frame registers all visible (instead of newly observed) landmarks into the global map.
+Table I: Conservatism test for backward UQ: the percentage
+of 1000 samples from the original setTthat lie within the
+estimated set.
+Trial 1 2 3 4 5 6
+CLOSURE 87.1% 59.6% 32.8% 71.3% 73.2% 10.4%
+GRCC 100% 100% 100% 100% 100% 100%
+Ours 100% 100% 100% 100% 100% 100%
+Figure 8: Visualization of uncertainties for translation (left)
+and rotation (right) in pose compound.
+B. Numerical SLAM Simulation
+We evaluate the proposed guaranteed SLAM UQ algorithms
+using synthetic data. We uniformly scatter 3D landmarks
+within a50m×50m×50mworkspace and randomly gen-
+erate a circular robot trajectory. The robot’s field of view
+is60 ◦ horizontally,60 ◦ vertically, and[0.5,5]min depth.
+For each visible landmark, we impose box uncertainties on
+the visual measurements, where the box size is proportional
+to the landmark’s distance from the robot. The results are
+shown in Figure 7. In the relative framework, uncertainties
+for both robot poses and landmark positions accumulate over
+time. Notably, the pose uncertainty in the indirect compound
+algorithm grows more rapidly than in the direct one, aligning
+with the results from the previous subsection. We note that
+the map and trajectory uncertainties in the global framework
+are much smaller than those in the relative framework. This
+phenomenon occurs because, during motion, the robot may
+observe previously registered landmarks with low uncertainty;
+these observations mitigate current pose uncertainties. To
+substantiate this explanation, we conduct an ablation study in
+which each frame registers all visible landmarksp k,i, rather
+than only newly observed landmarksp Ne
+k,i, into the global map.
+Under this modification, previously registered landmarks are
+re-registered whenever they become visible in a new frame and
+thus may have a larger uncertainty set. The ablation results
+show that the estimated uncertainty increases significantly,
+especially when the trajectory returns to the starting point,
+which verifies our claim. Moreover, when a loop closure is
+detected and smoothing is performed, the uncertainties of
+both the trajectory and the map can be significantly reduced.
+Finally, we observe that all ground-truth poses and landmarks
+lie within their corresponding uncertainty sets.
+We also evaluate the computational complexity of our algo-
+rithm. When the average number of points per frame is 19, the
+average runtime of each module (MATLAB implementation
+on a computer with 32 GB RAM and an Intel Core Ultra 7
+265 CPU) is as follows: forward UQ (9.3s), backward UQ
+(0.0036s), direct pose compound (12s), indirect pose com-
+pound (0.5s), and loop-closure smoothing (29.55s per frame,
+591s over20frames). The primary computational bottleneck
+in our framework arises from the repeated SDP optimizations
+required for forward UQ and direct pose compound. While our
+current MATLAB implementation is a research prototype not
+yet intended for real-time use, it remains usable and effective
+for offline applications like uncertainty-aware mapping.
+For comparison with probabilistic counterparts, we imple-
+ment a probabilistic baseline that computes the exact posterior
+in a linear-Gaussian setting withoutSE(3)constraints. We
+conduct open-loop comparisons under both global and relative
+frameworks. Unlike our algorithm, this baseline provides no
+formal containment guarantee. We represent its uncertainty
+sets by covariance-induced ellipsoids at the99% confidence
+level. In the global framework, with a moderate number of
+points per frame (∼15), by frame20, the baseline fails to
+
+
+--- PAGE 9 ---
+Est map
+Est trajectory
+GT trajectory
+(a) Relative framework (direct)
+Est map
+Est trajectory
+GT trajectory
+ (b) Global framework
+Figure 9: Replica experiment results. The proposed relative framework using the direct pose compound method (left); the
+proposed global framework (right).
+cover the ground truth in9/20pose estimates and26/120
+map points, whereas our method achieves full containment.
+The probabilistic baseline generally exhibits lower uncertainty
+than our method. However, since it ignoresSE(3)constraints,
+in the relative framework, its uncertainty grows faster when
+only a few points are visible. For∼5points per frame, by
+frame30, the translation ellipsoid volume is3.12, whereas our
+polytope volume is1.2, showing about3×slower growth.
+C. SLAM Experiment
+We evaluate our method on the Replica dataset [23], which
+provides photo-realistic indoor environments. For any camera
+pose, it renders an RGB image and a dense depth map,
+which we back-project to generate a point cloud. To calibrate
+CP, we randomly generate three trajectories, each containing
+hundreds of frames. When a new frame arrives, we extract
+ORB features [22] from the current and previous frames
+and perform feature matching. To ensure tighter uncertainty
+bounds, we apply RANSAC-based outlier rejection. We reject
+outliers using the feature depths and the ground-truth relative
+pose provided by the dataset. For each 3D correspondence
+(pl, ql), we transformp l using the relative pose(R, t)and
+define the nonconformity score ass l =∥q l −Rp l −t∥.
+We set the target miscoverage level in CP toδ= 0.01to
+calibrate local point uncertainties. During testing, we use the
+same feature extraction and matching pipeline. Loop closure
+detection is not involved. To balance runtime and accuracy,
+we randomly retain15correspondences for each pair of
+consecutive frames. In our feature-matching setting, the global
+framework works in the same way as in the ablation study
+in Figure 7. As shown in Figure 9, the estimated trajectories
+and maps enclose their ground truths well. An interesting
+phenomenon is that the global framework achieves tighter
+map uncertainty but more conservative trajectory (translation)
+uncertainty than the relative framework. The reason is that
+although the marginally projected translation uncertainty of
+the global framework is larger, its joint pose uncertainty in
+the form{T∈SE(3)|Hx(T)≤d}is smaller due to the
+coupling between translation and rotation. To verify this, we
+conduct a sampling-based pose uncertainty test. As shown in
+Figure S4 in the suppl. material, the poses sampled from the
+relative framework-generated uncertainty sets span a ball to a
+larger volume, indicating its larger pose uncertainty. Overall,
+the uncertainty sets of both frameworks expand relatively
+rapidly in the absence of loop-closure smoothing.
+VI. CONCLUSION AND FUTURE WORK
+In this paper, we proposed SME-based UQ for 3D-3D
+SLAM pipelines. We identified three UQ primitives—forward
+UQ, backward UQ, and pose compound—and derived uncer-
+tainty sets with guarantees for each. By integrating them with
+CP, we obtain a complete SLAM UQ algorithm. Representing
+uncertainties as polytopes further enables tractable computa-
+tion and a unified treatment of pose uncertainty.
+Future work will focus on three directions. (i) Tightness:
+In our tests, the uncertainty sets expand relatively quickly.
+We plan to incorporate sliding-window bundle adjustment and
+develop tighter SDP formulations to slow this growth. We are
+also interested in providing a rigorous theoretical analysis of
+the uncertainty set growth rate. (ii) Real-time performance:
+While tractable, the current algorithms are still in an early
+stage; future iterations will target real-time performance by
+transitioning to C++ and incorporating parallel SDP compu-
+tation, keyframe mechanisms, and customized solver designs.
+(iii) Practical utility: Our current implementation is limited
+to 3D-3D landmark-based SLAM. Extending the approach to
+more sensor modalities (e.g., IMUs and range sensors) and
+validating it in complex, large-scale (loop-closure) scenarios
+remain promising directions.
+ACKNOWLEDGEMENT
+This work was supported in part by NSFC under Grants
+62273288 and 62336005, in part by the Shenzhen Science and
+Technology Program under Grants JCYJ20241202124010014
+and JCYJ20240813113609013, and in part by Australian
+Research Council (ARC) under Grants DP190103615,
+LP210200473, and DP230101014.
+
+
+--- PAGE 10 ---
+REFERENCES
+[1] Igor Cviši ´c, Ivan Markovi ´c, and Ivan Petrovi ´c. Soft2:
+Stereo visual odometry for road vehicles based on a
+point-to-epipolar-line metric.IEEE Transactions on
+Robotics, 39(1):273–288, 2022.
+[2] Heng Yang, Jingnan Shi, and Luca Carlone. Teaser: Fast
+and certifiable point cloud registration.IEEE Transac-
+tions on Robotics, 37(2):314–333, 2020.
+[3] Haoyu Han and Heng Yang. Building rome with convex
+optimization. InProceedings of Robotics: Science and
+Systems, pages 1–19, 2025.
+[4] Jakob Engel, Thomas Schöps, and Daniel Cremers. LSD-
+SLAM: Large-scale direct monocular SLAM. InPro-
+ceedings of European Conference on Computer Vision,
+pages 834–849, 2014.
+[5] David M Rosen, Luca Carlone, Afonso S Bandeira, and
+John J Leonard. SE-Sync: A certifiably correct algorithm
+for synchronization over the special euclidean group.The
+International Journal of Robotics Research, 38(2-3):95–
+125, 2019.
+[6] Joshua G Mangelson, Maani Ghaffari, Ram Vasudevan,
+and Ryan M Eustice. Characterizing the uncertainty
+of jointly distributed poses in the Lie algebra.IEEE
+Transactions on Robotics, 36(5):1371–1388, 2020.
+[7] Yihuai Gao, Yukai Tang, Han Qi, and Heng Yang.
+Closure: Fast quantification of pose uncertainty sets. In
+Proceedings of Robotics: Science and Systems, pages 1–
+13, 2024.
+[8] Devansh Ramgopal Agrawal, Ruichang Chen, and Dim-
+itra Panagou. gatekeeper: Online safety verification and
+control for nonlinear systems in dynamic environments.
+IEEE Transactions on Robotics, 40:4358–4375, 2024.
+[9] Richard Szeliski.Computer Vision: Algorithms and
+Applications. Springer Nature, 2022.
+[10] Mohamed Mustafa, Alexandru Stancu, Nicolas De-
+lanoue, and Eduard Codres. Guaranteed SLAM—an
+interval approach.Robotics and Autonomous Systems,
+100:160–170, 2018.
+[11] Raphael V oges and Bernardo Wagner. Interval-based
+visual-lidar sensor fusion.IEEE Robotics and Automa-
+tion Letters, 6(2):1304–1311, 2021.
+[12] Aaronkumar Ehambram, Raphael V oges, Claus Brenner,
+and Bernardo Wagner. Interval-based visual-inertial Li-
+DAR SLAM with anchoring poses. InProceedings of
+International Conference on Robotics and Automation,
+pages 7589–7596, 2022.
+[13] Lars Lindemann, Yiqi Zhao, Xinyi Yu, George J Pappas,
+and Jyotirmoy V Deshmukh. Formal verification and
+control with conformal prediction: Practical safety guar-
+antees for autonomous systems.IEEE Control Systems,
+45(6):72–122, 2025.
+[14] Anastasios N Angelopoulos, Stephen Bates, et al. Con-
+formal prediction: A gentle introduction.Foundations
+and Trends® in Machine Learning, 16(4):494–591, 2023.
+[15] Yukai Tang, Jean-Bernard Lasserre, and Heng Yang.
+Uncertainty quantification of set-membership estimation
+in control and perception: Revisiting the minimum en-
+closing ellipsoid. InProceedings of Annual Learning for
+Dynamics & Control Conference, pages 286–298, 2024.
+[16] Heng Yang and Marco Pavone. Object pose estimation
+with statistical guarantees: Conformal keypoint detection
+and geometric uncertainty propagation. InProceedings of
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 8947–8958, 2023.
+[17] Glenn Shafer and Vladimir V ovk. A tutorial on confor-
+mal prediction.Journal of Machine Learning Research,
+9(3):371–421, 2008.
+[18] Yurii Nesterov and Arkadii Nemirovskii.Interior-point
+polynomial algorithms in convex programming. SIAM,
+1994.
+[19] Frederike Dümbgen, Connor Holmes, Ben Agro, and
+Timothy Barfoot. Toward globally optimal state esti-
+mation using automatically tightened semidefinite relax-
+ations.IEEE Transactions on Robotics, 40:4338–4358,
+2024.
+[20] Guangyang Zeng, Yuan Shen, Ziyang Hong, Yuze Hong,
+Viorela Ila, Guodong Shi, and Junfeng Wu. Bias-
+eliminated PnP for stereo visual odometry: Provably
+consistent and large-scale localization.IEEE Robotics
+and Automation Letters, 10(11):11840–11847, 2025.
+[21] Ji Zhang, Sanjiv Singh, et al. LOAM: Lidar odometry
+and mapping in real-time. InProceedings of Robotics:
+Science and Systems, pages 1–9, 2014.
+[22] Orb-slam3: An accurate open-source library for visual,
+visual–inertial, and multimap SLAM.
+[23] Julian Straub, Thomas Whelan, Lingni Ma, Yufan Chen,
+Erik Wijmans, Simon Green, Jakob J Engel, Raul Mur-
+Artal, Carl Ren, Shobhit Verma, et al. The replica
+dataset: A digital replica of indoor spaces.arXiv preprint
+arXiv:1906.05797, 2019.

@@ -1,0 +1,1640 @@
+
+--- PAGE 1 ---
+Modality Plug-and-Play: Runtime Modality Adaptation
+in LLM-Driven Autonomous Mobile Systems
+Kai Huang∗
+University of Pittsburgh
+USA
+k.huang@pitt.edu
+Xiangyu Yin∗
+University of Pittsburgh
+USA
+eric.yin@pitt.edu
+Heng Huang
+University of Maryland
+USA
+heng@umd.edu
+Wei Gao
+University of Pittsburgh
+USA
+weigao@pitt.edu
+Abstract
+MultimodalreasoningbyLLMsiscriticaltoautonomousmo-
+bile systems, but the growing diversity of input data modali-
+tiespreventsincorporatingall modalitiesinto LLMs.Instead,
+only the useful modalities should be adaptively involved
+at runtime, based on the current environmental contexts
+and task requirements. Existing work on runtime modality
+adaptation uses fixed connections between data encoders
+and LLM’s input layer, but results in high training costs and
+ineffective cross-modal interaction. In this paper, we present
+MPnP, a new modality adaptation technique that connects
+data encoders to a flexible set of last LLM blocks and makes
+such latent connections fully trainable at runtime. Evalu-
+ation results show that MPnP has high compute and data
+efficiency, with 3.7×FLOPs reduction and 30% memory us-
+age reduction compared to best baselines. It requires only
+few hundreds of training samples at runtime, and completes
+modality adaptation within few minutes on weak devices.
+CCS Concepts
+•Computer systems organization→ Embedded and
+cyber-physical systems;• Computing methodologies
+→ Artificial intelligence.
+Keywords
+Autonomous Systems, Large Language Models, Multimodal
+Reasoning, Modality Adaptation, Cross-Modal Interaction
+∗Both authors contributed equally to the paper.
+This work is licensed under a Creative Commons Attribution 4.0 Interna-
+tional License.
+ACM MOBICOM ’25, Hong Kong, China
+© 2025 Copyright held by the owner/author(s).
+ACM ISBN 979-8-4007-1129-9/2025/11
+https://doi.org/10.1145/3680207.3723491
+ACM Reference Format:
+Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao. 2025. Modal-
+ity Plug-and-Play: Runtime Modality Adaptation in LLM-Driven
+Autonomous Mobile Systems. InThe 31st Annual International Con-
+ference on Mobile Computing and Networking (ACM MOBICOM ’25),
+November 4–8, 2025, Hong Kong, China.ACM, New York, NY, USA,
+16 pages. https://doi.org/10.1145/3680207.3723491
+1 Introduction
+MultimodalLargeLanguageModels(LLMs)havebeenwidely
+appliedinautonomousmobilesystems,includingself-driving
+vehicles, drones and robots. In these systems, LLMs are used
+to perceive the physical world from input data and allow
+intelligent embodied agents’ multimodal reasoning based on
+the environmental contexts and task needs [
+33, 63]. Such ca-
+pability of multimodal reasoning has significantly enhanced
+thecapabilityofautonomousnavigationandactionsinmulti-
+pleindustrysystems,includingGoogle’sPaLM-E[
+19],Meta’s
+Habitat [57] and Qualcomm’s EDGI [7].
+The major challenge of democratizing such multimodal
+reasoning in practical systems, however, is the rapidly grow-
+ing diversity of input data modalities available on these sys-
+tems, which has recently expanded from texts, RGB images
+[24,32]andaudios[ 76]toLiDARpointclouds[ 26],mmWave
+radar images [36, 77], ultrasound signals [48] and motion
+sensory data [59]. For each modality, a pre-trained data en-
+coderisusedfirsttoextracttask-relevantfeatures,andthese
+featuresfrommultiplemodalitiesarefusedintoLLMforper-
+ception and reasoning. However, since the volumes of input
+data in many new modalities are very large1, incorporating
+all modalities on resource-constrained autonomous mobile
+systems is computationally expensive or even infeasible.
+To address this challenge and minimize the on-device
+computing cost, only the useful modalities should be adap-
+tivelyinvolvedatruntime,becausetheusefulnessofdifferent
+1For example, LiDAR point cloud [58] and mmWave radar signal [37]a r e
+high-dimensional data in gigabytes per sec when continuously generated.
+
+
+--- PAGE 2 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+Q: Is there a car ahead?
+A: Yes.
+Q: Is there a car ahead?
+A: No.
+Q: Is there a car ahead?
+A: Yes.
+RGB Camera View
+RGB Camera View
+LiDAR Point Cloud
+LLM for QA
+RGB 
+encoder
+LLM for QA
+LLM for QA
+RGB 
+encoder
+LiDAR 
+encoder
+Correct answer
+Correct answer
+Wrong answer
+Figure 1: Runtime modality adaptation with environ-
+mentalcontextchanges:Indaytime,usingRGBimages
+cansufficientlyenablevisualperceptionforLLM.How-
+ever,itcannotprovideusefulinformationinnighttime
+with low visibility, and we switch to LiDAR to provide
+distance perception for accurate QA.
+modalities could greatly vary when the environmental con-
+texts change, even on the same system. An example of such
+runtime modality adaptation for multimodal question an-
+swering(QA)tasksinautonomousdrivingisshowninFigure
+1. Recent autonomous system efforts, such as DeepMind’s
+AutoRT [2], have allowed real-time collection of training
+data, which makes runtime modality adaptation the key en-
+abler for using multimodal LLM to enhance the capability of
+autonomous mobile systems in the future.
+A straightforward approach to such runtime modality
+adaptation is to pre-train a set of single-modal encoders and
+projectors offline and selectively deploy them at runtime.
+However, adding or removing encoders without runtime
+retraining can introduce alignment issues across different
+modalities and lead to significant performance degradation.
+Alternatively, one can jointly retrain all the data encoders
+with LLM when a new modality is inserted or an existing
+modalityisremoved,toaligninputmodalitieswiththenatu-
+rallanguagedomain[
+8,19,76],butdoingsoistooexpensive
+for runtime. Instead, we can freeze encoders and LLM, but
+only train the inserted projectors in between. As shown in
+Figure 2 - Top, existing work connects encoders to LLM’s
+input layerthrough a trainable projector [43,85], and then
+applies parameter-efficient fine-tuning [27, 30, 31, 49, 65]t o
+improve model accuracy. However, they still require back-
+propagationthroughouttheentireLLMandincurlargetrain-
+ing costs. The connection also requires the projected mul-
+timodal features to be aligned with LLM input layer’s text
+embedding,butsuchalignmentcanbeinefficientinbridging
+the semantic gap across modalities, because text representa-
+tions in early LLM blocks are too superficial to match input
+details[62].Recentwork[ 61]exploredconnectionstoLLM’s
+Text input
+Output
+Added modality
+Text input
+RGB 
+encoder
+Output…
+LLM
+LLM
+…
+LiDAR 
+encoder
+Added modality
+……
+Most existing work 
+Ours: mPnP
+proj.
+proj.
+proj.
+proj.
+Weighting 
+RGB 
+encoder
+LiDAR 
+encoder
+Figure 2: Existing work vs. MPnP for modality adapta-
+tion, where encoders are connected to LLM via train-
+able projectors.
+intermediate layers, but such connections are arbitrarily de-
+cided offline and could hence impair the model accuracy in
+dynamic runtime conditions.
+To address these limitations, in this paper we present
+ModalityPlug-and-Play(MPnP) ,anewtechniquethataimsto
+maximize the compute and data efficiency of runtime modal-
+ityadaptation,i.e.,toretaintheLLM’staskperformancewith
+the minimum computing costs and requirement of training
+data. As shown in Figure 2 - Bottom, our basic idea is to con-
+nect unimodal encoders to a flexible set of last LLM blocks
+and make such latent connections fully trainable at runtime.
+In this way, MPnP can flexibly shorten the backpropaga-
+tion depth and hence reduce the gradient propagation cost,
+by shifting the modality insertion points closer to LLM’s
+output layer. We can also adjust the amount of LLM blocks
+being connected to balance between accuracy and training
+cost, and optimize the efficiency of cross-modal interaction
+by controlling the amount of information injected in each
+connection with a trainable weighting module at runtime.
+In this paper, we assume that the need for modality adap-
+tation and the modalities to be used can be decided by either
+the human user or direct interpretation of sensory data, and
+we focus on how to enable the needed modality adaptation
+with high compute and data efficiency. In practice, such de-
+cisions in most autonomous mobile systems can be made by
+applying simple and pre-defined criteria. For example in the
+autonomous driving scenario in Figure 1, the need for adapt-
+ing from RGB camera to LiDAR modality can be decided
+from the ambient lighting conditions. The LiDAR modality,
+similarly, is not applicable in rainy or foggy weather.
+The major challenge of MPnP design, however, is how to
+ensure efficient injection of multimodal information to LLM,
+sothatsufficientinformationcanbeavailableformultimodal
+reasoning even if only some LLM blocks are connected. To
+addressthischallenge,weenforcefullnon-linearityinkey&
+
+
+--- PAGE 3 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China
+value aligners that project encoder outputs to K-V pairs, to
+ensure expressivity of feature representations. Afterwards,
+we project multimodal tokens via plug-in projectors into
+MHA modules of LLM blocks, so that trainable weights of
+suchprojectioncanbedirectlyappliedtomultimodaltokens.
+In this way, we can effectively minimize the semantic gap
+across different modalities when being connected to LLM.
+We implemented MPnP on NVidia Jetson AGX Orin de-
+vices,andevaluateditsperformancewithmultipleLLMsand
+vision-QA (VQA) datasets, because VQA is the most repre-
+sentative LLM-driven task in autonomous mobile systems
+[
+19] and more complicated uses of multimodal generative
+AI (e.g., behavior planning on humanoid robots [21]) are
+derived from VQA. Based on experiment results, our major
+contributions are as follows:
+•To our best knowledge, MPnP is the first work that
+enables runtime modality adaptation in LLM-driven
+autonomous mobile systems.
+•MPnP has high compute efficiency. Compared to the
+existingschemes,itsruntimetrainingreducestheFLOPs
+by 3.7×and GPU memory usage by 30% while retain-
+ing on-par task accuracy, or it can improve the task
+accuracy by up to 4% with the same compute budget.
+Its compute efficiency becomes higher when larger
+LLMs or more complicated system tasks are involved.
+•MPnP is data efficient. It achieves high compute effi-
+ciency with only few hundreds of training samples,
+well satisfying the timing and resource constraints of
+runtime modality adaptation.
+•With such high compute and data efficiency, MPnP
+completes modality adaptation within few minutes on
+weakedgedevices,upto3.75 ×fasterthantheexisting
+schemes when measured in wall-clock time.
+2 Background & Motivation
+We first motivate the need for runtime modality adaptation
+withquantitativestudies.Then,wediscussthepossibilitiesof
+connectingdataencoderstoLLM,andmotivateourdesignof
+reducingtheruntimetrainingcostsbyshowingthenecessity
+of shortening the backpropagation depth.
+In the rest of this paper, we focus on decoder-only LLMs,
+which is the dominant LLM architecture due to stronger
+generative power [13] and has been widely adopted by most
+existing LLMs, ranging from BLOOMZ-1.1B [53] and OPT-
+1.3B [84] to GPT3-175B [10] and Llama3-405B [20].
+2.1 Need for Runtime Modality Adaptation
+To tackle the possible environmental context changes in
+autonomous mobile systems (e.g., shown in Figure 1), one
+intuitive solution is to include all the available input data
+modalities, so that sufficient information can be provided
+Scaled Dot-Product 
+Attention
+Scaled Dot-Product 
+Attention
+FFN
+LayerNorm
+LayerNorm
+Self-MHA
+K VQ
+Cross MHA
+LayerNorm
+Q
+K
+V
+Decoder 
+block
+Unavailable in 
+decoder-only 
+LLMs
+MHA
+Linear
+Scaled Dot-Product 
+Attention
+Concat
+Linear
+K Q
+Linear Linear
+× H
+Self-MHA: Internal K, V
+Cross-MHA: External K, V
+V
+Figure 3: LLM architecture. Left: In MHA, K and V se-
+quences can be provided either internally (self-MHA)
+or externally (cross-MHA). Right: Cross-MHA is un-
+available in decoder-only LLMs.
+for LLM’s reasoning in any case. However, as shown in Ta-
+ble 1, this method incurs high amounts of GPU memory
+usage and computing cost, mainly due to large volume of in-
+put data sizes. In particular, data encoders, especially when
+taking high-volume data as input (e.g., for LiDAR), incur
+higher GPU memory usage and computing costs in both
+inference and training, compared to those incurred by LLM.
+Suchhighcostsmakeitdifficulttosimultaneouslyinvolving
+all data modalities, especially those with large input data,
+on resource-constrained mobile devices used in autonomous
+mobilesystems(e.g.,autonomousdronesandrobots)[
+29,71].
+Another practical difficulty of involving all data modal-
+ities is the lack of multimodal training data. Such training
+data is necessary for retraining the encoders with LLM to
+align input modalities, but is usually unavailable due to the
+increasing number of data modalities and difficulty for data
+labeling.Instead,abetteroptionistoadaptivelyinvolveonly
+the useful modalities at runtime, so that only input data of
+selected modalities is needed. A key research issue, then,
+is how to minimize the runtime computing costs of such
+modality adaptation, which require runtime training efforts
+to connect the corresponding data encoders to LLM.
+2.2 Connecting Data Encoders to LLM
+To better explain how modality adaptation can be done in
+transformer-based LLMs, we will introduce the structure
+of transformer blocks and then discuss the possibilities of
+connecting new modalities to LLM. LLMs [14,60,69,84]a r e
+stacked by transformer blocks [70], each of which contains
+Multi-Head Attention (MHA) modules, LayerNorms, and a
+Feed-Forward Network (FFN). As shown in Figure 3 - Left,
+MHA receives𝐻segments of Key (K), Value (V), and Query
+(Q)tokensequencesandperformsattentionthrough 𝐻heads.
+The scaled dot-product attention mimics database search by
+weighted-summing Values using Keys’ similarity to Query.
+
+
+--- PAGE 4 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+Model (# of parameters) Input size (input type) Memory usage Inference cost Training cost with LoRA [27]
+Encoders
+ViT-Base [18] (86M) 3x224x224 (RGB image) 2.09 GB 53.938 87.171
+RangeViT [3] (22M) 5x32x2048 (point cloud) 7.02 GB 641.201 1440.161
+Wav2Vec2-Base [5] (95M) 93,680 (audio samples) 2.22 GB 79.955 129.911
+LLMs
+OPT-350M [84] 13 (text tokens) 1.96 GB 8.566 17.273
+BLOOMZ-1.1B [60] 13 (text tokens) 4.76 GB 25.652 51.211
+OPT-1.3B 13 (text tokens) 5.64 GB 34.204 68.521
+OPT-2.7B 13 (text tokens) 11.89 GB 58.248 102.309
+OPT-6.7B 13 (text tokens) 25.55 GB 172.951 345.342
+Llama-3.1-8B [20] 13 (text tokens) 30.67 GB 195.322 390.179
+Table 1: Computational complexity of different data encoders and LLMs. The model’s inference and training costs
+are both measured for one single forward/backword pass in GFLOPs.
+Layer 1
+Layer 2
+Layer 3
+Layer 4
+Input Pred.
+Labeldyସdyଷdyଶ
+dwଵ dwଶ dwଷ dwସ
+yଵ yଶ yଷ yସ
+forward
+backward
+Figure 4: Backpropagation of a 4-layer dense NN
+AnintuitivesolutiontoconnectinganencodertotheLLM
+istousetheK-Vpairsincross-MHA.However,cross-MHAis
+only available in encoder-decoder LLMs [14]. Decoder-only
+LLMs do not contain pre-trained MHA modules for cross-
+attention purposes2. Alternatively, prompt tuning methods
+prepend trainable tokens to the input text [40] or intermedi-
+ateK-Vpairs[ 46,50],buttheyonlyapplytothetextdomain.
+Inspired by these existing efforts, we further expand the
+scope of adaptation to multiple modalities, by projecting
+multimodal tokens via plug-in projectors and then inserting
+them as new K-V pairs into MHA modules of LLM blocks.
+2.3 Reducing the Backpropagation Cost
+Our design of MPnP is inspired by the backpropagation cost
+in LLM training. Typically, the FLOPs of backpropagation
+can be decomposed into two parts using the chain rule. As
+shown in Figure 4, when training a 4-layer dense neural net-
+work, each layer computes𝑖) the activation gradientdyi and
+passes it backward, and𝑖𝑖) computes the weight updatedwi
+using dyi+1 from the upstream layer. Freezing some layers
+can eliminate the FLOPs of computing these layers’ weight
+updates, but activation gradients will still be computed. For
+example, when freezing layer 2 to 4, the activation gradients
+fromdy2 to dy4 still need to be computed for layer 1 to com-
+pute its weight update. Due to the generality of the chain
+rule, this mechanism applies to any other types of models,
+including transformer blocks in LLMs.
+Existing work connects new modalities into LLM’s input
+layer through trainable projectors [43, 85], and the inserted
+2Althoughitispossibletore-purposetheself-MHAforcross-MHAbyusing
+external K-V pairs, it requires expensive retraining at runtime.
+projectors can be considered as the model’s first layer. Even
+when all the LLM layers are frozen, the projector still needs
+activationgradientstobepassedthroughtheentireLLMand
+incurs backpropagation costs for all transformer blocks in
+LLM. Instead, our design connects input modalities into the
+last layers of LLM, to minimize the training cost at runtime.
+3 MPnP Design
+OurdesignofMPnPaimstomaximizethecomputeanddata
+efficiency of runtime modality adaptation, while retaining
+theLLM’staskperformance.Ourdesignisgenericandappli-
+cabletodifferenttypesofdecoder-onlyLLMsandgenerative
+tasks. In this paper, we use the multimodal QA task in au-
+tonomous driving [58] as an illustrative example to explain
+ourdesign.Weassumethattheneedformodalityadaptation
+and the modalities needed are decided in advance by the hu-
+manuserordirectinterpretationofsensorydata,andinstead
+focus on systematic execution of such modality adaptation.
+As shown in Figure 5, MPnP adapts new input modalities
+and connects the corresponding unimodal encoders to LLM
+blocks by retraining two major components at runtime:
+(1) Key&ValueAligners ,whichprojectencoderoutputs
+(i.e., multimodal tokens) to K-V pairs.
+(2) TrainableLatentConnections ,whichdecidetowhich
+LLM blocks and to what extent should the multimodal
+information in the generated K-V pairs be injected.
+Such retraining is done using the training data of newly
+inserted input modalities, which can be collected at runtime
+by existing robotic system efforts such as AutoRT [2].
+3.1 Unimodal Encoders and Feature
+Representations
+Today’s unimodal encoders for most input data modalities
+arepre-trainedtransformer-basedencoders,suchasViT[ 18]
+forRGBimages,AST[ 23]foraudios,Point-BERT[ 81]for3D
+point cloud data and Autoformer [75] for time-series data,
+which extract modality-specific features into token repre-
+sentations. With such token representations, when doing
+
+
+--- PAGE 5 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China
+RGB 
+Encoder
+LiDAR 
+Encoder
+Key 
+Aligner
+Value 
+Aligner
+LiDAR 
+keys
+LiDAR 
+values
+Key 
+Aligner
+Value 
+Aligner
+RGB 
+keys
+RGB 
+values
+Multimodal 
+keys
+Multimodal 
+values
+Modality 2: LiDAR Point Cloud
+Modality 1: RGB Camera View
+LLM Block
+LLM Block
+LLM Block
+MHA
+K V Q
+Q: Are there any pedestrians 
+at the right sidewalk?
+A: Yes
+LLM Decoder
+Concat
+×ଵ
+×ଶ
+×ே
+Trainable latent 
+connection
+Environment 
+Changes
+day Æ night
+mount
+Unimodal Encoders on Disk
+Figure 5: An example of MPnP’s modality adaptation for multimodal QA task between two input modalities: RGB
+camera view and LiDAR point cloud. The text tokenizer, detokenizer, input and output embedding layers of the
+LLM are omitted for simplicity.
+runtimemodalityadaptation,weonlyneedtoreshapethedi-
+mensionsoftokenembeddingwhendesigningprojectorsfor
+inserting new modalities into LLM. Other legacy encoders
+basedonMLP,CNNandLSTMnetworkscanalsobeadopted
+by MPnP, with extra efforts on reshaping their feature vec-
+tors or feature maps to token representations for LLM.
+Mosttransformer-basedencodersextractfeaturesintothe
+[CLS] token sequences, and we further follow recent studies
+[61] to extract [CLS] tokens from multiple intermediate lay-
+ers of encoders, to form a multi-level feature representation
+for more opportunities to align with the text features. For
+other transformers that do not contain usable [CLS] tokens,
+such as those trained using Masked Auto-Encoder (MAE)
+[24, 26] or other non-classification tasks [3, 47], we will use
+the averaged-pooled tokens for feature representation.
+3.2 Key & Value Aligners
+Whenever we switch input modalities at runtime, the align-
+ers of the newly inserted modality (e.g., LiDAR in Figure 5)
+will need to be retrained, to ensure alignment of the new
+modality’s key (K) & value (V) representations in the LLM’s
+embeddingspace.Themoststraightforwarddesignchoiceof
+the key & value aligners is to use linear projections [61, 85].
+However, since our design of MPnP injects the multimodal
+information to last LLM blocks as shown in Figure 5, such
+injectionrequireshigherexpressivityforaccuratealignment,
+which cannot be achieved by linear projection. Instead, we
+introduce non-linearity in the aligner’s projection to effi-
+ciently bridging the semantic gap between input modalities
+and the LLM’s natural language domain, while incurring
+negligible computing costs.
+AsshowninFigure6,bothkeyandvaluealignersinMPnP
+are point-wise multilayer perceptron (MLP) networks, with
+two linear transformations (namely weights and biases) and
+anonlinearactivationfunctioninbetween.Thetwoaligners’
+parameters,however,are independentandseparatelytrained.
+Each aligners’ operation can then be written as:
+࢞
+௘
+ܮof 
+tokens
+encoderoutputs
+ଵ
+ᇱ
+௘
+weights
+ଵ
+ᇱ
+ܮ
+biases
+Linear Layer 1Encoder 
+embedding 
+size
+ଶ
+௟
+ᇱ
+weights
+ଶ
+௟
+ܮ
+biases
+Linear Layer 2
+ᇱ
+ᇱ
+ܮ
+latent features
+Intermedi
+ate size
+࢟
+௟
+ܮ
+aligner outputs
+LLM 
+embedding 
+size
+Key / Value Aligner
+Activation
+Figure 6: The design of key & value aligners
+Aligner(x) = Act(x𝑊1 +𝑏1)𝑊2 +𝑏2, (1)
+where𝑊1,𝑊2,𝑏1,𝑏2 are trainable parameters andAct(·) is
+theactivationfunction.ThisarchitectureissimilartotheFFN
+inmosttransformerblocks,butweaimtoalignthetokenrep-
+resentation and match its shape to the LLM. Specifically, the
+alignerconvertstheembeddingsizeoftokenrepresentations
+xfrom data encoder’s dimension (𝐷𝑒) to LLM’s dimension
+(𝐷𝑙), while keeping the sequence length𝐿unchanged.
+Besides, being different from the existing plug-and-play
+approaches [9, 16, 61, 66] that require re-implementation of
+LLM’s source codes, MPnP inserts the projected multimodal
+tokens as new key-value pairs into the multi-head attention
+(MHA) module of LLM block. Since such interfacing is well
+supported in popular LLM frameworks (e.g., HuggingFace
+Transformers [74]), we can avoid any manual programming
+and reconfiguration efforts at runtime. MPnP, hence, fully
+satisfies the plug-and-play requirement for LLMs [15].
+To further justify our design choices made above, we con-
+ducted an detailed ablation study in Section 6.3, which sys-
+tematically evaluates the impact of different design modifi-
+cations on the overall system performance.
+3.3 Trainable Latent Connection
+As shown in Figure 5, we inject the aligned K-V pairs to a
+flexible set of last LLM blocks to reduce the depth of back-
+propagation and hence save the runtime training cost, and
+
+
+--- PAGE 6 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+LLM Block
+LLM Block
+ଵ
+ଶ
+Modality #1
+Modality #2
+⋮
+ெModality #M
+௠௠௠௠
+ଵ
+ଶ
+⋮
+ெ
+ଵ
+ଶ
+⋮
+ெ
+ே
+ଶ
+ଵ
+⋮
+Trainable
+⋮
+࢚࢚࢞ࡷ
+௠௠
+࢚࢚࢞ࢂ
+௠௠
+࢚࢚࢞ࡽ
+LLM Block
+⋮
+LLM Block
+⋮
+LLM Block
+Last N 
+blocks
+LLM
+Figure7: Trainable connectionsfromK-Vpairs toLLM
+use a lightweight post-weighting module to optimize the
+amount of multimodal information that flows to each LLM
+block. More specifically, as shown in Figure 7, the aligners’
+outputs of unimodal key and value tokens are concatenated
+into multimodal keys and values:
+Kmm = [𝐾1;𝐾2;...,𝐾𝑀]+ Tpos
+k
+Vmm = [𝑉1;𝑉2;...,𝑉𝑀]+ Tpos
+v ,
+where𝑀isthenumberofnewmodalitiesand {𝐾𝑗},{𝑉𝑗} are
+unimodal key-value pairs. Adding the learnable positional
+embedding Tpos
+k,v is optional and depends on the specific task.
+For example, when there are multiple camera views around
+an autonomous vehicle and each view is mapped to an in-
+dividual K-V pair, the order of K-V pairs is then critical to
+answer a question like “Is there any pedestrian on myleft
+side?”. Only with positional embedding, the model can iden-
+tify which K-V pair corresponds to the view of "left".
+Afterwards, to reduce the backpropagation depth and
+hence computing costs in runtime training, we only inject
+multimodalinformationintothelast 𝑁LLMblocks.Todoso,
+Kmm and Vmm are duplicated𝑁times, and each duplication
+is multiplied by a trainable weight to tune its intensity. Such
+weighting procedure can be represented as:
+K′mm = [𝛼1Kmm,𝛼2Kmm,...,𝛼𝑁Kmm]
+V′mm = [𝛼1Vmm,𝛼2Vmm,...,𝛼𝑁Vmm],
+where 𝑁is the selected number of LLM blocks to inject
+multimodalinformation,andeach 𝛼𝑗isvaluedbetween0and
+1 to decide the amount of information being injected to the
+𝑗-th LLM block. More specifically, each𝛼𝑗= sigmoid(𝑤𝑗/𝑇)
+is parameterized by a trainable weight𝑤𝑗, and we use the
+temperature𝑇asahyper-parametertocontrolthesharpness
+of 𝛼𝑗. Existing work [22, 35] opts to learn an exact binary
+representationof 𝛼𝑗usingthestraight-throughestimator[ 6],
+but may cause unstable training. Instead, we aim to enable
+continuous tuning of the intensity of injected multimodal
+information, so that each LLM block can flexibly retrieve
+different amounts of multimodal information as needed.
+The weighted multimodal K-V pairs are then appended to
+the projected text K-V pairs in the corresponding LLM block.
+For LLM block𝑗, the K-V pairs for MHA are extended as:
+Kext = [𝛼𝑗Kmm; Ktxt]
+Vext = [𝛼𝑗Vmm; Vtxt].
+When𝛼𝑗=1,informationin Kmm and Vmm arefedwithout
+any decay to LLM. Otherwise,𝛼𝑗= 0 degrades the impact of
+suchinformationtozero,duetoMHA’sattentioncalculation:
+Out = softmax( Q[𝛼𝑗Kmm; Ktxt]⊤
+√
+𝑑
+)[𝛼𝑗Vmm; Vtxt]. (2)
+As long as𝛼𝑗Vmm = 0, the involvement ofKmm and Vmm
+is zeroed in MHA calculation. This property is important
+because it allows eliminating the impact of some modality’s
+information if it impairs accuracy. Weighting on both keys
+and values also avoids complex designs of attention masks.
+Such concatenation does not modify LLM’s computing
+graph. Current transformer frameworks (e.g., HuggingFace
+[74]) implemented interfaces to pass𝛼𝑗Kmm and𝛼𝑗Vmm for
+internal concatenation. Users only need to extend the atten-
+tion mask, and LLM can attend to inserted keys and values.
+3.4 Deciding the Number of Connections
+In our design, the multimodal information is injected to the
+last 𝑁LLM blocks, and the training cost hence depends on
+the value of𝑁. Specifically, the backpropagation FLOPs can
+be calculated as:
+𝑇backprop(𝑁) =𝑇Aligners
+dw +𝑇Emb
+dy +𝑁/𝐿·𝑇LLM
+dy , (3)
+where 𝑇Aligners
+dw is the FLOPs to compute weight updates
+of aligners,𝑇Emb
+dy is the FLOPs to pass activation gradients
+through LLM’s output embedding layer, and𝑇LLM
+dy is the
+FLOPs to pass activation gradients through all the LLM
+blocks. In practice, due to much higher complexity of the
+LLM blocks, we have𝑇Aligners
+dw +𝑇Emb
+dy ≪𝑇LLM
+dy . The ratio of
+training cost with respect to connecting to all𝐿LLM blocks
+canbeapproximatedas 𝑟=𝑇backprop(𝐿)/𝑇backprop(𝑁)≈𝐿/𝑁.
+In this way, the user can flexibly control the training cost
+at runtime, by tuning𝑁based on different application re-
+quirements and the local system resource conditions. More
+specifically, to reduce𝑁at runtime, we can simply discard
+the excessive connections and their corresponding trainable
+weights. Reversely, to increase𝑁and add new connections
+atruntime,wecanappendnewtrainableweightsbetweenin-
+put modalities’ encoders and the corresponding LLM blocks.
+In either way, no extra computing cost will be incurred.
+4 Practical Workflow
+As summarized in Algorithm 1, in practical systems, the
+process of modality adaption consists of two phases: offline
+preparation and online adaptation. Both phases involve ef-
+forts of model training, and we elaborate each of them in
+detail below.
+
+
+--- PAGE 7 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China
+4.1 Offline Preparation
+In practical autonomous mobile systems, before actual sys-
+tem deployment, the mobile devices should have unimodal
+encoders and aligners for all input modalities pre-loaded
+locally, depending on the specific task being assigned (e.g.,
+multimodal QA shown in Figure 5) and the available sen-
+sors on the device. Afterwards, the initial modalities to be
+connected to the LLM can be decided by either the human
+user or direct interpretation of sensory data. For example,
+in the scenario of autonomous driving in Figure 5, we can
+solely enable the RGB cameras at daytime, and connect the
+pre-trained RGB encoder to LLM accordingly.
+Algorithm 1Modality Adaptation in MPnP
+Input: : A set of pre-trained encodersE = {𝐸1,𝐸2,... } and
+thecorrespondingaligners A = {𝐴1,𝐴2,... }storedonlocal
+external storage; a pre-trained LLM loaded in memory;
+trainable latent connections𝛼1,...,𝑁
+/* Offline preparation */
+E0, A0 ← Select(E, A) //Load initial encoders
+LLM ← Reconnect(E0, A0) //Connect to LLM
+Train(LLM𝑘,𝑣, A0,𝛼1,...,𝑁) //Offline training
+/* Online adaptation */
+while𝑡<𝑇
+end do
+E𝑡, A𝑡← Select(E, A) //Reload encoders
+LLM ← Reconnect(E𝑡, A𝑡) //Reconnect
+Train(LLM𝑘1,...,𝑁,𝑣1,...,𝑁, A𝑡,𝛼1,...,𝑁) //Adapt
+end while
+Toinitializesuchconnectionandtheadaptationtoprompt
+structures,inMPnPweconductanofflinepre-trainingphase
+usingarelevantbasedataset.Forexample,fordomain-specific
+QAtasksasshowninFigure5,pre-trainingcanbedonewith
+agenericdataset(e.g.,OKVQA[
+52])toequipthemodelwith
+basicQAcapabilities.Bydoingso,weensurethatinruntime
+modality adaptation later, any newly adapted modalities can
+be correctly recognized by LLM. In particular, all the K &
+V projectors in the LLM are also trained to quickly adapt
+to input and output prompt structures, such as “Given the
+question: Q, the answer is:”.
+During the offline pre-training, only the encoder is frozen
+and all other components, including the aligners, connec-
+tions,andLLM,arejointlytraine d.Toimp rovesuch training
+efficiency, we allow the LLM to generate the entire sequence
+of output tokens in a single forward pass by adopting the
+teacher-forcing method [
+38] Causal masks are applied to
+MHA’s attention scores, so that each output token can be
+predicted from the label tokens at previous positions. In this
+way, when being fine-tuned, LLMs can be trained in a stan-
+dard way like any feed-forward models, which only need
+one forward-backward pass to update the model weights.
+4.2 Online Adaptation
+Afterwards at runtime, whenever a new modality is needed
+due to environmental changes, we correspondingly load the
+data encoder and aligners into memory and connect them
+to the LLM, by retraining the aligner and latent connections
+as described in Section 3. The LLM itself also needs to be
+updated to distinguish newly inserted tokens from existing
+ones, but we only need to update theK&Vp r o j ectors of
+those connected LLM blocks, hence involving a very small
+portion of trainable parameters.
+Transformer 
+Decoder Block
+FFN
+QKV
+Output projector
+FC1
+FC2
+Majority of 
+model weights
+Q K V
+Attention Layer
+Trainable 
+projectors
+Figure 8: Composition of model weights in an trans-
+former decoder block
+As shown in Figure 8, compared to the large output pro-
+jector and fully connected (FC) layers, the matrices in K & V
+projectors are much smaller. For example, in OPT-1.3B, the
+K&Vp r o j ectors only contribute 15.3% of model parame-
+ters. In larger models like Llama-8B which have more fully
+connected layers in FFN, this percentage is as low as 3.3%.
+To further reduce the runtime training cost, we adopted
+LoRA [27], a technique used to fine-tune large models in a
+more memory-efficient and computationally efficient man-
+ner, to decompose the weight matrices inK&Vp r o j ectors
+into much smaller ones. In this way, the amount of trainable
+parametersintheLLMcanbereducedbyuptoanother100 ×.
+In practice, repetitive adaptation may be needed among
+the same set of modalities (e.g., day→ night → day). MPnP
+does not repeat the same runtime training, but caches and
+reuses the modules that have been previously trained at
+runtime. The small parameter sizes of these modules ensure
+that they incur little storage costs on mobile devices.
+Duringonlineadaptation,MPnPrequireslabeledandaligned
+training data corresponding to the new modalities being in-
+serted. Nevertheless, MPnP is highly data efficient by design,
+because the model has sufficiently acquired general knowl-
+edge through offline pre-training. In Section 6.5, we will
+further show experiment results on MPnP’s data efficiency,
+such that it only requires few hundreds of training samples
+for online adaptation, hence minimizing the runtime mem-
+ory and computing costs.
+
+
+--- PAGE 8 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+Question: How many parked trucks are to the back of the construction vehicle? Answer: 4
+Front
+Front Left
+ Front Right
+Back
+Back Left
+ Back Right
+LiDAR Top
+Figure 9: A data sample from the nuScenes-QA dataset
+5 Dataset Preparation
+To evaluate MPnP in autonomous mobile systems with mul-
+tiple input modalities, we adopt the nuScenes-QA dataset
+built for multimodal visual QA in autonomous driving [58]
+. As shown in Figure 9, each data sample contains 6-view
+RGB camera captures, a 5D LiDAR point cloud, and a corre-
+sponding text QA pair. Each LiDAR point cloud includes 5
+dimensions of data about distance, intensity, X/Y/Z axes.
+SincetheoriginalnuScenes-QAdatasetistoolarge( ∼460k
+QA pairs) for runtime training, we build and use a smaller
+dataset, namely nuScenes-QA-mini, on top of the nuScenes-
+QA benchmark, as the overlapping part between nuScenes-
+QAdatasetandmini-splitoforiginalnuScenesdatabase[ 11].
+Figure 10: An example of darkening and blurring the
+RGB view in the original nuScenes-QA dataset
+InmostRGBimagesinthenuScenes-QAdataset,asshown
+inFigure10-Left,thelightingconditionsinnightscenesare
+stillabundant(e.g.,withstreetlights).Hence,tocreateachal-
+lenging evaluation scenario in which modality adaptation
+from RGB camera view to liDAR point cloud is necessary
+in night scenes, we further reduce the brightness of RGB
+camera captures in night scenes by 80% and apply Gauss-
+ian blur with a radius of 7, as shown in Figure 10 - Right.
+By applying such preprocessing to the RGB views in night-
+scenesamplesofournuScenes-QA-minidataset,weobtained
+the training and validation splits of night scenes, with 659
+samples for each split. On the other hand, the RGB views
+in daytime scenes remain unchanged: the daytime split in
+the dataset contains 2,229 for training and 2,229 for valida-
+tion, respectively. These amounts of data samples align with
+thoseinotherpopularlanguageunderstandingdatasets(e.g.,
+285 for Winograd [41], 976 for MBPP [4], and 164 for penAI
+HumanEval [12]) for large generative models.
+6 Performance Evaluation
+Our evaluations use a workstation with a Nvidia RTX A6000
+48GB GPU for offline preparation, and a Nvidia AGX Orin
+edge device with a Nvidia Ampere GPU for online adapta-
+tion. In our evaluations, we further cast the QA task as an
+open-ended text generation task, which more challenging
+thanthecommonlyusedclassificationtaskoverapredefined
+answerset[
+11].Weusethe exactmatchratio astheaccuracy
+metric, which measures how many generated answers by
+LLM exactly match the ground truth. Note that, achieving
+high in such sentence-level correctness is difficult, and exist-
+ing work showed that accuracy at around 50% is satisfiable
+to ensure semantically correct text answers [34].
+Datasets.We primarily use the nuScenes-QA-mini dataset
+describedabovetoevaluatetheperformanceofMPnP’sadap-
+tation between modalities of RGB camera captures and Li-
+DAR point cloud. In addition, since most of today’s multi-
+modal LLMs are designed mainly for text and RGB image
+modalities, we also evaluate MPnP’s generic performance in
+bridging these two modalities on multiple VQA datasets in
+other domains, including VQA-Rad [39] and Path-VQA [25]
+for QA on medical images and Instructional GQA [44] for
+generic QA on real-world image captures.
+Encoders and LLMs.For the RGB camera modality, we use
+a ViT-Base [18] encoder pre-trained on ImageNet-1k [17]t o
+extract RGB tokens. The RGB images are resized to 224×224
+tomatchViT-Base’sinputrequirement.Foreachofthe6RGB
+camera views in a data sample, we extract the [CLS] tokens
+from the last 4 transformer blocks of the encoder. For the
+LiDAR point cloud modality, we use a RangeViT [3] encoder
+pre-trained on the nuScenes segmentation tasks to extract
+rich object-level information from the LiDAR point cloud.
+Each LiDAR point cloud is projected to a 5×32×2048 tensor
+internally by RangeViT, and we average pool the RangeViT
+outputinto4tokenstorepresentfeaturesofLiDARmodality.
+To perform QA tasks on multimodal data, we adopt pre-
+traineddecoder-onlyLLMs,includingOPT[ 84]andBLOOMZ
+[53]. These LLMs offer different variants of parameter sizes
+(125M-176B),andweselectmodelswithparametersizesfrom
+350Mto2.7B,totakedifferentresourceconstraintsofmobile
+devices into consideration. For answer generation, we adopt
+thepromptstructure“question:{Q} </s>answer:{A}</s>”,where
+“</s>” is the EOS token that has been already included in
+the pre-trained embeddings of OPT and BLOOMZ models.
+Baselineschemes. Existingmodularandparameter-efficient
+multimodal learning schemes are the most competitive base-
+lineswithMPnP.Theyadopttrainableprojectorsandadapters
+(e.g., prompt tuning [40]) for plug-and-play encoders. We
+compare MPnP with the following baselines3:
+•Full LLM[9, 19] connects multimodal encoders with
+the LLM input layer, and trains the projector and fine-
+tunes the entire LLM for modality adaptation. It is
+3We did not include those methods that hard-code model structures for
+adapting to a specific downstream task [56,72], because their designs lack
+generality but require redesigning and training a new model from scratch.
+
+
+--- PAGE 9 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China
+Figure 11: Performance of MPnP vs. baseline schemes w.r.t different scenes (Day/Night) and modalities (C: 6 RGB
+camera views, L: LiDAR point cloud) using the OPT-1.3B model, by connecting with different numbers of LLM
+blocks (𝑁). The OPT-1.3B model has 24 LLM blocks in total.
+the most expensive and data-hungry method, but can
+potentially lead to the highest task accuracy.
+•PromptFuse[49]connectsencoderswithLLM’sinput
+layer.Toreducethetrainingcost,insteadoffine-tuning
+allparameters,itusesprompttuningtoadapttheLLM.
+•eP-ALM[61]applieshard-codedconnectionsbetween
+encoders’ [CLS] tokens and intermediate LLM blocks,
+and uses prompt tuning to adapt LLM. Since LiDAR
+encoder does not provide well-trained [CLS] tokens,
+we feed its average-pooled output tokens to LLM.
+6.1 Modality Adaptation Cost & Accuracy
+We evaluate MPnP on OPT-1.3B using nuScenes-QA-mini.
+The model is offline trained on the day-train split to connect
+RGBmodalitytoLLM,andtestedonbothday-testandnight-
+test splits. Test accuracies in these two cases are indicated
+asDay (C)andNight (C). Then, two modality adaptations
+are evaluated on the night-test split: 1)Night (C→ C+L )
+mounts LiDAR modality and keeps RGB modality; 2)Night
+(C→L)mountsLiDARmodalitybutdetachesRGBmodality.
+ResultsinFigure11showthatinofflinetraining-Day(C),
+MPnP achieves 5%-15% higher test accuracy. When being
+zero-shot evaluated on Night (C), the accuracy drops and
+demonstrates the need of modality adaptation. After having
+adapted to the LiDAR modality, MPnP can resume accuracy
+by up to 8%, but uses 20%-45% less training FLOPs and 25%
+less GPU memory, as shown in Figure 12.
+Compared to the significant performance improvements
+over baseline methods on RGB images in daytime, the ob-
+servedsmallerperformancegaponLiDARdataduringnight-
+time transitions could be due to the model’s limited repre-
+sentation power, as we are using a backbone LLM with a
+small parameter size. The LLM itself struggles to understand
+the complicated modalities like LiDAR, especially when𝑁
+is small, i.e., only little LiDAR information is injected.
+Furthermore, including both RGB and LiDAR modalities
+in nighttime (C→ C + L) surprisingly impairs accuracy, es-
+pecially when fully training the LLM. The possible reason is
+that keeping the uninformative RGB modality confuses the
+LLM inference. Note that the task accuracy with different
+Figure12:ComputationalcostandGPUmemoryusage
+of MPnP vs. baseline schemes, with different numbers
+of LLM blocks (𝑁) on OPT-1.3B model
+input modalities could be inherently different, depending on
+the knowledge being provided. For example, RGB images
+contain fine-grained object information (e.g., color and tex-
+ture), but LiDAR point clouds are sparse and only provide
+informationaboutdistancesand3Dobjectstructures.Hence,
+theaccuracywithLiDARmodalityatnighttimeislowerthan
+that with RGB modality at daytime.
+Inparticular,FullLLMhaslowaccuracywhenundertaking
+LiDAR modality, due to the large semantic gap between
+LiDARmodalityandthetextdomain.DirectlyfeedingLiDAR
+modality to LLM’s input layer makes it hard for LLM to
+correctlyunderstandthecontext.Thisobservationhighlights
+thenecessityofourlatenttrainableconnections,toefficiently
+bridge the gap between distant modalities.
+H3$/0
+P3Q3Q 
+P3Q3Q 
+(a) OPT-1.3B
+H3$/0
+P3Q31 
+P3Q31 
+(b) OPT-2.7B
+Figure 13: Accuracy-compute tradeoff w.r.t the modal-
+ity adaptation of Night (C→ L)
+Figure13furthershowsthatMPnPachievesbetteraccuracy-
+compute efficiency, which measures how the task accuracy
+evolves with respect to the training FLOPs when adapting C
+→ C + L. MPnP reduces the FLOPs by 3.6× to achieve 40%
+
+
+--- PAGE 10 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+accuracy compared to PromptFuse, and reduces the FLOPs
+by 1.7× to achieve 45% accuracy compared to eP-ALM. On
+OPT-2.7B, the FLOPs reduction is further enlarged to 3.7×.
+Figure14:ComputationalcostandGPUmemoryusage
+of MPnP vs. baseline schemes, with different numbers
+of LLM blocks (𝑁) on OPT-350M model
+Figure15:ComputationalcostandGPUmemoryusage
+of MPnP vs. baseline schemes, with different numbers
+of LLM blocks (𝑁) on OPT-2.7B model
+6.2 Impact of LLM Size
+When being applied to LLMs in different sizes, as shown in
+Figures 16 and 17, MPnP results in higher accuracy improve-
+ments on bigger LLMs. With the OPT-2.7B model, eP-ALM
+suffers a significant accuracy drop on Night (C→ L), while
+MPnP can retain performance compared to the OPT-1.3B
+cases due to the trainable connections. Essentially, as shown
+in Figure 14 and 15 with different values of𝑁, the training
+costs of MPnP have been very close to the backpropaga-
+tion costs of encoders and LLM blocks. Hence, training the
+aligners and latent connections in MPnP is very lightweight.
+The peak GPU memory usage is mainly decided by the
+large activation size in the LiDAR encoder, which can be
+16×largerthantheLLM’sactivationsizewhenusingasmall
+contextwindow(64tokens).SinceMPnPfreezestheencoders
+in runtime training, its memory savings only stem from
+the smaller backpropagation cost and are hence limited to
+20% when the LLM size is small (350M and 1.3B). However,
+as shown in Figure 15, the memory savings increase with
+largermodelsandlargercontextwindows.OnOPT-2.7B,the
+memory savings can increase by another 10-15%.
+6.3 Ablation Study
+We conduct an ablation study to verify the effectiveness of
+our different design choices in MPnP. Table 2 shows that
+disablingthetrainingoftheK,Vprojectorcausesthehighest
+accuracydrop,duetotherequiredupdatesofK,Vprojectors
+to correctly distinguish newly inserted tokens from existing
+tokens. The same phenomena are observed in the existing
+work [61] when adopting LLM adapters. Accuracy drop due
+to ablation is lower when connecting to more LLM blocks,
+because higher representation power is present when the
+multimodal tokens go through more LLM blocks. Similarly,
+when the latent connections between data encoders and
+LLM are not trainable, the model accuracy also drops by
+5%, demonstrating the necessity of using trainable latent
+connections in modality adaptation.
+Ablated module Acc. ( 𝑁= 13) Acc. ( 𝑁= 17)
+Base
+None 42.2% 46.0%
+Aligner Structure
+MLP→Linear 37.8% 42.9%
+Aligner Activation Function
+GeLU→ReLU 41.8% 46.7%
+GeLU→SiLU 43.0% 44.1%
+Latent Connection
+trained → fixed 36.5% 41.7%
+K,V projector
+trained → fixed 33.8% 35.4%
+Table 2: Ablation study of MPnP with OPT-2.7B model
+When replacing the MLP aligner with a single linear pro-
+jector, the accuracy also drops significantly for 3-5%. Such
+results verify the necessity of introducing full non-linearity
+in the design of key & value pairs. On the other hand, we
+also evaluated the performance of MPnP using different acti-
+vationfunctionsinthekey&valuepairs,andresultsinTable
+2 show that the choice of activation function leads to minor
+changes in the task performance, but generally using GeLU
+activation function provides the most reliable performance.
+Overall, our approach is able to strike a flexible balance
+betweencomputationalcomplexityandsystemperformance,
+making it suitable for practical deployment in diverse sce-
+narios with different conditions of system resources and
+application requirements.
+6.4 Data Efficiency
+Dataefficiencyisimportanttominimizethetraininglatency
+in runtime modality adaptation, and is also crucial for au-
+tonomousmobilesystemswhereonlyaverylimitedamount
+of training data may be available on mobile devices. We
+demonstrated that MPnP can outperform baseline schemes
+by using a small amount (659) of runtime training samples,
+and Figure 18 further shows MPnP’s advantage when such
+amountofsamplesreducesbyanother40%.Whenusingonly
+527trainingsamples,MPnPcanstillachieveon-paraccuracy
+
+
+--- PAGE 11 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China
+Figure 16: Performance of MPnP vs. baseline schemes w.r.t scenes (Day/Night) and modalities (C: 6 RGB camera
+views, L: LiDAR point cloud) using OPT-350M by connecting with different numbers of LLM blocks (𝑁). The
+OPT-350M model has 16 LLM blocks in total.
+Figure 17: Performance of MPnP vs. baseline schemes w.r.t scenes (Day/Night) and modalities (C: 6 RGB camera
+views,L:LiDARpointcloud)usingOPT-2.7BbyconnectingwithdifferentnumbersofLLMblocks( 𝑁).TheOPT-2.7B
+model has 32 LLM blocks in total.
+Figure 18: Data efficiency in runtime modality adapta-
+tion, using the OPT-1.3B model
+witheP-ALMusing659trainingsamples,butfurtherreduces
+training FLOPs by 20%.
+In addition, even without runtime modality adaptation,
+MPnP can retain a moderate level of zero-shot accuracy,
+whichisatleast15%higherthanthatofbaselinesandonly3%
+lowerthanthetaskaccuracyachievedusing100%oftraining
+samples. Similarly, such accuracy in MPnP approximates to
+the peak even before it has iterated over all training samples.
+6.5 Generic Cross-Modal Performance
+We evaluate MPnP’s generic performance of bridging be-
+tween the text and RGB image modalities in LLMs, by using
+itinLLMfine-tuningwithmultipleVQAdatasetsindifferent
+problem domains, including VQA-Rad [39] and Path-VQA
+[25] for QA on medical images and Instructional GQA [44]
+Figure 19: Model accuracy and computing costs of fine-
+tuning the OPT-1.3B model on text-image VQA tasks
+for generic QA on real-world image captures4. Since these
+VQA datasets only contain one extra data modality other
+than texts, we cannot conduct evaluation on modality adap-
+tation as we did on the nuScenes-QA-mini dataset. Instead,
+inourexperiments,wefreezeboththeencodersandtheLLM
+but train the latent connections in between, and then eval-
+uate the VQA task accuracy with such trained connections.
+Standard evaluation frameworks and benchmarks are used
+as instructed in these datasets.
+As shown in Figure 19, MPnP improves accuracy by up
+to 4% and reduces the training FLOPs by 20%. Note that, al-
+thoughexistingFullLLMmethodsachievesuperioraccuracy
+on VQA-Rad, their models are intensively trained on>180M
+4We measure accuracy using F1-score on the Instrucional GQA dataset.
+
+
+--- PAGE 12 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+data samples. Due to MPnP’s good accuracy-compute effi-
+ciency shown in Figure 13, we expect that it can achieve
+higher accuracy when applied to similarly trained models.
+LLM
+& Method
+Day (C)
+Acc. (%)
+Night (C→ L)
+Acc. (%) / PFLOPs / Mem.
+OPT-1.3B
+Full LLM 32.5 3.5 / 1.58 / 29.9
+PromptFuse 33.3 39.2 / 1.09 / 26.0
+eP-ALM 34.7 44.7 / 1.11 / 27.6
+MPnP (𝑁= 10) 49.1 41.9 / 0.81 / 24.5
+MPnP (𝑁= 13) 49.2 46.4 / 0.87 / 23.1
+BLOOMZ-1.1B
+Full LLM 34.0 0.0 / 1.16 / 32.2
+PromptFuse 35.4 26.6 / 0.90 / 25.7
+eP-ALM 27.1 26.0 / 0.91 / 28.7
+MPnP (𝑁= 10) 39.4 25.8 / 0.73 / 22.7
+MPnP (𝑁= 13) 44.0 27.0 / 0.76 / 25.8
+Table 3: Task accuracy & runtime training cost on dif-
+ferent types of LLMs
+6.6 Performance with Different Types of
+LLMs
+Table3showsthatMPnPachieveshighertaskaccuracythan
+baseline schemes on both OPT and BLOOMZ models. Note
+that, since the cross-lingual pre-training in BLOOMZ could
+reduce the LLM’s performance on a specific language when
+the model complexity is low [51], the overall task accuracy
+on BLOOMZ is lower than OPT.
+6.7 On-Device Performance
+The number of floating point operations (FLOPs) should
+be generally proportional to the wall-clock time. However,
+FLOPs cannot reflect the memory access overhead, which
+depends on specific hardware performance (e.g., GPU mem-
+ory and its bandwidth). Today’s GPUs are becoming more
+powerfulandthediscrepancybetweenFLOPsandwall-clock
+time is smaller. Especially for the existing mobile AI plat-
+forms (e.g., Nvidia Jetson series), they adopt shared memory
+architectures for on-board CPU and GPU, hence reducing
+the data transmission cost for memory access.
+To evaluate the on-device performance of MPnP, we con-
+duct experiments on the Nvidia Jetson AGX Orin device, by
+running the device at medium power mode, with an aver-
+age power consumption of 26W. As shown in Figure 20 and
+21, on a weak mobile computing device (Nvidia Jetson AGX
+Orin), MPnP iterates through 60% of training samples in the
+nuScenes-QA-minidatasetwithinfewminutes.Comparedto
+the existing baselines, it achieves on-par or better accuracy
+with 3.1×-3.75× wall-clock time speedup. Since MPnP can
+retain a good level of zero-shot accuracy as shown in Figure
+18, such speedup ensures runtime modality adaptation to
+be smoothly operated in real autonomous mobile systems,
+which can still use the RGB modality during the process of
+adaptation to retain the task performance.
+Figure 20: Task accuracy on a Nvidia Jetson AGX Orin
+device
+Figure 21: Computing latency of runtime modality
+adaptation on a Nvidia Jetson AGX Orin device
+7 Related Work
+Inserting multimodal information into LLM.Having
+connected encoders to LLM’s transformer blocks, there are
+multiple choices of inserting multimodal information from
+encoders to LLM. Insertion into LLM’s latent space enables
+more efficient cross-modal interaction [54,61], by interact-
+ing with different levels of feature representations. Early
+work adopts FiLM-like weighting schemes [9,16,28,56]t o
+condition one modality on others in intermediate layers, but
+require structure designs from scratch. Later schemes used
+cross-MHA mechanisms [45, 66, 67, 78], but cannot be ap-
+plied on decoder-only LLMs. To avoid changing pre-trained
+LLM structures, recent work [61] concatenates projected
+tokens with output sequences from multiple LLM blocks.
+However, these LLM blocks are arbitrarily selected. Extend-
+ing the output sequence length for one block also affects
+such lengths in other blocks and reduces accuracy.
+These limitations motivate our design of MPnP, which
+is a more flexible and generic method to insert multimodal
+information into pre-trained LLMs, by allowing adaptive
+weighting of multimodal tokens being inserted into the K-V
+set in LLM blocks. In this way, we can establish optimal con-
+nections between encoders and LLM at runtime, for efficient
+cross-modal interaction.
+
+
+--- PAGE 13 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China
+Few-shotlearning. Ourapproachtoruntimemodalityadap-
+tation also relates to the existing work on few-shot learning
+[55,73,79], which allows training a model without using a
+largedataset.However,few-shotlearningisverysensitiveto
+thefewdatasamplesbeingusedintrainingandhenceprone
+to overfitting. In contrast, MPnP by design can achieve good
+generality over different types of LLMs and downstream
+tasks, while still achieving high data efficiency.
+8 Discussions
+Extending to more modalities.In this paper, we present
+the design of MPnP using an example of adapting between
+twoinputmodalitiesinVQA,namelyRGBimagesandLiDAR
+point clouds, on which comprehensive and representative
+datasetsarepresent.Bydesign,MPnPcansupportadaptation
+amonganarbitrarynumberofinputmodalities,sincethereis
+noconstraintontheK-Vset’ssizeinLLM,butsimultaneously
+mounting more modalities could also be more expensive. In
+extremecases,itwouldbenecessarytometiculouslyrankthe
+modalities’ importance and only mount the most important
+modalities to fit the mobile devices’ resource constraints
+[29]. Quantifying such importances of different modalities
+at runtime will be our future work.
+Using larger LLMs.In our evaluations, we restrict the size
+of LLMs being used at 2.7B, to fit to the local resource con-
+straints of devices in autonomous mobile systems. Being
+aware of the possible performance improvement with larger
+LLMs being used, we believe that one possibility is to adopt
+therecentlyemergingsmalllanguagemodels(SLMs)[ 64,83],
+such as Phi-3 [1] and Gemma [68] that have higher param-
+eter efficiency by focusing on specific downstream tasks.
+Adopting these models to MPnP will be our future work.
+Using a shared set vs. separate sets of connections.Our
+design of MPnP uses a shared set of trainable connections
+andweightsforalltheinvolvedinputmodalities.Inthisway,
+we can minimize the amount of connections and further
+the runtime training costs. On the other hand, MPnP by
+design also allows using a separate set of connections for
+each modality’s encoder to the LLM, with extra runtime
+training costs, so that each modality has extra flexibility
+to interact with different levels of text representations. For
+example, in some practical cases, an input modality may
+become less informative but not completely useless, and
+such extra flexibility will then allow partial involvement of
+this modality, e.g., only to a selected subset of LLM blocks
+or with reduced weights in cross-modal interaction.
+Generality on other generativemodels.In this paper, we
+use the OPT and BLOOMZ model families as the backbone
+LLMinMPnPformultimodalreasoning.However,thedesign
+rationale of MPnP is generic and can be applied to other
+transformer-based generative backbones, e.g., the Llama-3
+models,whichsharethesimilararchitecturaldesignsintheir
+coreattentionmechanisms.MPnPcanalsobeappliedtopre-
+trainedtime-seriestransformerdecoders[
+82],forsimplerAI
+tasks such as motion planning.
+Besides,althoughourdesignofMPnPfocusesondecoder-
+only LLMs, it can also be applied to encoder-decoder LLMs
+(e.g., FLAN-T5 [14] and BART [42]), by only connecting
+the multimodal encoders to the model’s decoder part, more
+specifically,totheK-Vpairsinthedecoderblock’sself-MHA.
+Even for non-transformer-based models, such as diffusion
+models [80], the design rationale of MPnP still applies, as
+we can establish trainable latent connections with encoders.
+Efficientconnections,inthiscase,willrequirespecificmodel
+structure designs, which will be an interesting research di-
+rectionforthefuture.Othertypesofgenerativemodelssuch
+as GANs and VAEs, however, are not inherently optimized
+for multi-modal generation: GANs focus on single-domain
+synthesis, and VAEs rely on probabilistic latent representa-
+tions. They may need additional adjustments for modality
+alignment, which is out of the scope of this paper.
+One-time adaptation vs. continuous learning.Our ap-
+proach focuses on one-time adaptation, ensuring that the
+model parameters remain fixed after adaptation and pre-
+vent drift over time. The adaptation is triggered only when
+significant environmental changes occur (e.g., transitions
+between day and night), rather than continuously updating
+the model based on incremental changes. This is distinct
+from the scenarios of continuous learning, which frequently
+updates model parameters and may introduce challenges
+related to catastrophic forgetting, increased computational
+overhead, and potential performance degradation due to
+noisy or redundant updates. Nevertheless, we recognize that
+continuous learning may offer an alternative pathway and
+facilitatesmoothertransitions,andwewillexplorethispath-
+way in our future work.
+9 Conclusion
+In this paper, we present MPnP, a new technique of runtime
+modality adaptation for LLM-driven autonomous mobile
+systems.Itcanachieve3.7 ×FLOPsreductionwhileretaining
+on-par accuracy with the existing schemes, or improves the
+task accuracy by 4% with the same compute budget.
+Acknowledgments
+We thank the shepherd and reviewers for their comments
+and feedback. This work was supported in part by National
+Science Foundation (NSF) under grant number IIS-2205360,
+CCF-2217003,CCF-2215042,andNationalInstitutesofHealth
+(NIH) under grant number R01HL170368.
+
+
+--- PAGE 14 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+References
+[1] M.Abdin,S.A.Jacobs,A.A.Awan,J.Aneja,A.Awadallah,H.Awadalla,
+N. Bach, A. Bahree, A. Bakhtiari, H. Behl, et al. Phi-3 technical report:
+Ahighlycapablelanguagemodellocallyonyourphone. arXivpreprint
+arXiv:2404.14219, 2024.
+[2] M.Ahn,D.Dwibedi,C.Finn,M.G.Arenas,K.Gopalakrishnan,K.Haus-
+man, B. Ichter, A. Irpan, N. J. Joshi, R. C. Julian, S. Kirmani, I. Leal,
+E. Lee, S. Levine, Y. Lu, S. Maddineni, K. Rao, D. Sadigh, P. R. Sanketi,
+P. Sermanet, Q. H. Vuong, S. Welker, F. Xia, T. Xiao, P. Xu, S. Xu, and
+Z. Xu. Autort: Embodied foundation models for large scale orchestra-
+tion of robotic agents. 2024.
+[3] A. Ando, S. Gidaris, A. Bursuc, G. Puy, A. Boulch, and R. Marlet.
+Rangevit: Towards vision transformers for 3d semantic segmentation
+in autonomous driving. InProceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pages 5240–5250, 2023.
+[4] J. Austin, A. Odena, M. Nye, M. Bosma, H. Michalewski, D. Dohan,
+E. Jiang, C. Cai, M. Terry, Q. Le, et al. Program synthesis with large
+language models.arXiv preprint arXiv:2108.07732, 2021.
+[5] A. Baevski, Y. Zhou, A. Mohamed, and M. Auli. wav2vec 2.0: A frame-
+work for self-supervised learning of speech representations.Advances
+in neural information processing systems, 33:12449–12460, 2020.
+[6] Y. Bengio, N. Léonard, and A. Courville. Estimating or propagating
+gradients through stochastic neurons for conditional computation.
+arXiv preprint arXiv:1308.3432, 2013.
+[7] J. Brehmer, J. Bose, P. De Haan, and T. Cohen. EDGI: Equivari-
+ant diffusion for planning with embodied agents.arXiv preprint
+arXiv:2303.12410, 2023.
+[8] A.Brohan,N.Brown,J.Carbajal,Y.Chebotar,X.Chen,K.Choromanski,
+T.Ding,D.Driess,A.Dubey,C.Finn,etal.Rt-2:Vision-language-action
+models transfer web knowledge to robotic control.arXiv preprint
+arXiv:2307.15818, 2023.
+[9] A. Brohan, N. Brown, J. Carbajal, Y. Chebotar, J. Dabis, C. Finn,
+K. Gopalakrishnan, K. Hausman, A. Herzog, J. Hsu, et al. Rt-1: Ro-
+botics transformer for real-world control at scale.arXiv preprint
+arXiv:2212.06817, 2022.
+[10] T. Brown, B. Mann, N. Ryder, M. Subbiah, J. D. Kaplan, P. Dhariwal,
+A. Neelakantan, P. Shyam, G. Sastry, A. Askell, et al. Language mod-
+els are few-shot learners.Advances in neural information processing
+systems, 33:1877–1901, 2020.
+[11] H.Caesar,V.Bankiti,A.H.Lang,S.Vora,V.E.Liong,Q.Xu,A.Krishnan,
+Y. Pan, G. Baldan, and O. Beijbom. nuscenes: A multimodal dataset
+for autonomous driving. InProceedings of the IEEE/CVF conference on
+computer vision and pattern recognition, pages 11621–11631, 2020.
+[12] M. Chen, J. Tworek, H. Jun, Q. Yuan, H. P. de Oliveira Pinto, J. Ka-
+plan, H. Edwards, Y. Burda, N. Joseph, G. Brockman, A. Ray, R. Puri,
+G.Krueger,M.Petrov,H.Khlaaf,G.Sastry,P.Mishkin,B.Chan,S.Gray,
+N. Ryder, M. Pavlov, A. Power, L. Kaiser, M. Bavarian, C. Winter,
+P. Tillet, F. P. Such, D. Cummings, M. Plappert, F. Chantzis, E. Barnes,
+A. Herbert-Voss, W. H. Guss, A. Nichol, A. Paino, N. Tezak, J. Tang,
+I. Babuschkin, S. Balaji, S. Jain, W. Saunders, C. Hesse, A. N. Carr,
+J. Leike, J. Achiam, V. Misra, E. Morikawa, A. Radford, M. Knight,
+M.Brundage,M.Murati,K.Mayer,P.Welinder,B.McGrew,D.Amodei,
+S. McCandlish, I. Sutskever, and W. Zaremba. Evaluating large lan-
+guage models trained on code, 2021.
+[13] A. Chowdhery, S. Narang, J. Devlin, M. Bosma, G. Mishra, A. Roberts,
+P. Barham, H. W. Chung, C. Sutton, S. Gehrmann, et al. Palm: Scaling
+language modeling with pathways.arXiv preprint arXiv:2204.02311,
+2022.
+[14] H. W. Chung, L. Hou, S. Longpre, B. Zoph, Y. Tay, W. Fedus, E. Li,
+X. Wang, M. Dehghani, S. Brahma, et al. Scaling instruction-finetuned
+language models.arXiv preprint arXiv:2210.11416, 2022.
+[15] S.Dathathri,A.Madotto,J.Lan,J.Hung,E.Frank,P.Molino,J.Yosinski,
+and R. Liu. Plug and play language models: A simple approach to
+controlled text generation.arXiv preprint arXiv:1912.02164, 2019.
+[16] H. De Vries, F. Strub, J. Mary, H. Larochelle, O. Pietquin, and A. C.
+Courville. Modulating early visual processing by language.Advances
+in Neural Information Processing Systems, 30, 2017.
+[17] J. Deng, W. Dong, R. Socher, L.-J. Li, K. Li, and L. Fei-Fei. Imagenet:
+A large-scale hierarchical image database. In2009 IEEE conference on
+computer vision and pattern recognition, pages 248–255. Ieee, 2009.
+[18] A.Dosovitskiy,L.Beyer,A.Kolesnikov,D.Weissenborn,X.Zhai,T.Un-
+terthiner, M. Dehghani, M. Minderer, G. Heigold, S. Gelly, et al. An
+image is worth 16x16 words: Transformers for image recognition at
+scale. arXiv preprint arXiv:2010.11929, 2020.
+[19] D. Driess, F. Xia, M. S. Sajjadi, C. Lynch, A. Chowdhery, B. Ichter,
+A. Wahid, J. Tompson, Q. Vuong, T. Yu, et al. Palm-e: An embodied
+multimodal language model.arXiv preprint arXiv:2303.03378, 2023.
+[20] A. Dubey, A. Jauhri, A. Pandey, A. Kadian, A. Al-Dahle, A. Letman,
+A. Mathur, A. Schelten, A. Yang, A. Fan, et al. The llama 3 herd of
+models. arXiv preprint arXiv:2407.21783, 2024.
+[21] Z.Fu,T.Z.Zhao,andC.Finn. Mobilealoha:Learningbimanualmobile
+manipulation with low-cost whole-body teleoperation.arXiv preprint
+arXiv:2401.02117, 2024.
+[22] S. Gao, F. Huang, W. Cai, and H. Huang. Network pruning via perfor-
+mance maximization. InProceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pages 9270–9280, 2021.
+[23] Y.Gong,Y.-A.Chung,andJ.Glass. Ast:Audiospectrogramtransformer.
+arXiv preprint arXiv:2104.01778, 2021.
+[24] K. He, X. Chen, S. Xie, Y. Li, P. Dollár, and R. Girshick. Masked au-
+toencoders are scalable vision learners. InProceedings of the IEEE/CVF
+conference on computer vision and pattern recognition, pages 16000–
+16009, 2022.
+[25] X.He,Z.Cai,W.Wei,Y.Zhang,L.Mou,E.Xing,andP.Xie.Pathological
+visual question answering.arXiv preprint arXiv:2010.12435, 2020.
+[26] G.Hess,J.Jaxing,E.Svensson,D.Hagerman,C.Petersson,andL.Svens-
+son. Masked autoencoder for self-supervised pre-training on lidar
+point clouds. InProceedings of the IEEE/CVF Winter Conference on
+Applications of Computer Vision, pages 350–359, 2023.
+[27] E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang, and
+W. Chen. Lora: Low-rank adaptation of large language models.arXiv
+preprint arXiv:2106.09685, 2021.
+[28] R.Hu,J.Andreas,T.Darrell,andK.Saenko. Explainableneuralcompu-
+tationviastackneuralmodulenetworks. In ProceedingsoftheEuropean
+conference on computer vision (ECCV), pages 53–69, 2018.
+[29] K. Huang and W. Gao. Real-time neural network inference on ex-
+tremely weak devices: agile offloading with explainable ai. InProceed-
+ings of the 28th Annual International Conference on Mobile Computing
+And Networking, pages 200–213, 2022.
+[30] K. Huang, B. Yang, and W. Gao. Elastictrainer: Speeding up on-device
+training with runtime elastic tensor selection. InProceedings of the
+21st Annual International Conference on Mobile Systems, Applications
+and Services, pages 56–69, 2023.
+[31] K. Huang, H. Yin, H. Huang, and W. Gao. Towards green ai in fine-
+tuning large language models via adaptive backpropagation.ICLR,
+2024.
+[32] K. Huang, X. Yin, T. Gu, and W. Gao. Perceptual-centric image super-
+resolution using heterogeneous processors on mobile devices. InACM
+MobiCom, 2024.
+[33] W. Huang, F. Xia, T. Xiao, H. Chan, J. Liang, P. Florence, A. Zeng,
+J.Tompson,I.Mordatch,Y.Chebotar,etal.Innermonologue:Embodied
+reasoning through planning with language models.arXiv preprint
+arXiv:2207.05608, 2022.
+
+
+--- PAGE 15 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China
+[34] D. A. Hudson and C. D. Manning. Gqa: A new dataset for real-world
+visualreasoningandcompositionalquestionanswering. In Proceedings
+of the IEEE/CVF conference on computer vision and pattern recognition,
+pages 6700–6709, 2019.
+[35] E. Jang, S. Gu, and B. Poole. Categorical reparameterization with
+gumbel-softmax. arXiv preprint arXiv:1611.01144, 2016.
+[36] H.Kong,X.Xu,J.Yu,Q.Chen,C.Ma,Y.Chen,Y.-C.Chen,andL.Kong.
+m3track: mmwave-based multi-user 3d posture tracking. InProceed-
+ings of the 20th Annual International Conference on Mobile Systems,
+Applications and Services, pages 491–503, 2022.
+[37] A. Kramer, K. Harlow, C. Williams, and C. Heckman. Coloradar: The
+direct 3d millimeter wave radar dataset.The International Journal of
+Robotics Research, 41(4):351–360, 2022.
+[38] A. M. Lamb, A. G. ALIAS PARTH GOYAL, Y. Zhang, S. Zhang, A. C.
+Courville, and Y. Bengio. Professor forcing: A new algorithm for
+trainingrecurrentnetworks. Advancesinneuralinformationprocessing
+systems, 29, 2016.
+[39] J.J.Lau,S.Gayen,A.BenAbacha,andD.Demner-Fushman. Adataset
+of clinically generated visual questions and answers about radiology
+images. Scientific data, 5(1):1–10, 2018.
+[40] B. Lester, R. Al-Rfou, and N. Constant. The power of scale for
+parameter-efficient prompt tuning.arXiv preprint arXiv:2104.08691,
+2021.
+[41] H. Levesque, E. Davis, and L. Morgenstern. The winograd schema
+challenge. InThirteenth international conference on the principles of
+knowledge representation and reasoning, 2012.
+[42] M. Lewis. Bart: Denoising sequence-to-sequence pre-training for
+natural language generation, translation, and comprehension.arXiv
+preprint arXiv:1910.13461, 2019.
+[43] J. Li, D. Li, S. Savarese, and S. Hoi. Blip-2: Bootstrapping language-
+image pre-training with frozen image encoders and large language
+models. arXiv preprint arXiv:2301.12597, 2023.
+[44] L.Li,Y.Yin,S.Li,L.Chen,P.Wang,S.Ren,M.Li,Y.Yang,J.Xu,X.Sun,
+et al. M3IT: A large-scale dataset towards multi-modal multilingual
+instruction tuning.arXiv preprint arXiv:2306.04387, 2023.
+[45] M. Li, T. Lv, J. Chen, L. Cui, Y. Lu, D. Florencio, C. Zhang, Z. Li, and
+F. Wei. Trocr: Transformer-based optical character recognition with
+pre-trained models. InProceedings of the AAAI Conference on Artificial
+Intelligence, volume 37, pages 13094–13102, 2023.
+[46] X. L. Li and P. Liang. Prefix-tuning: Optimizing continuous prompts
+for generation.arXiv preprint arXiv:2101.00190, 2021.
+[47] Y.Li,H.Mao,R.Girshick,andK.He.Exploringplainvisiontransformer
+backbones for object detection. InEuropean Conference on Computer
+Vision, pages 280–296. Springer, 2022.
+[48] Z. Li, Z. Rao, L. Pan, P. Wang, and Z. Xu. Ti-mae: Self-supervised
+masked time series autoencoders.arXiv preprint arXiv:2301.08871,
+2023.
+[49] S. Liang, M. Zhao, and H. Schütze. Modular and parameter-efficient
+multimodal fusion with prompting.arXiv preprint arXiv:2203.08055,
+2022.
+[50] X. Liu, K. Ji, Y. Fu, W. Tam, Z. Du, Z. Yang, and J. Tang. P-tuning:
+Prompt tuning can be comparable to fine-tuning across scales and
+tasks. InProceedings of the 60th Annual Meeting of the Association for
+Computational Linguistics (Volume 2: Short Papers), pages 61–68, 2022.
+[51] Y.Luo,Z.Yang,F.Meng,Y.Li,J.Zhou,andY.Zhang.Anempiricalstudy
+of catastrophic forgetting in large language models during continual
+fine-tuning. arXiv preprint arXiv:2308.08747, 2023.
+[52] K.Marino,M.Rastegari,A.Farhadi,andR.Mottaghi. Ok-vqa:Avisual
+question answering benchmark requiring external knowledge. In
+Proceedings of the IEEE/cvf conference on computer vision and pattern
+recognition, pages 3195–3204, 2019.
+[53] N. Muennighoff, T. Wang, L. Sutawika, A. Roberts, S. Biderman, T. L.
+Scao, M. S. Bari, S. Shen, Z.-X. Yong, H. Schoelkopf, et al. Crosslin-
+gual generalization through multitask finetuning. arXiv preprint
+arXiv:2211.01786, 2022.
+[54] A.Nagrani,S.Yang,A.Arnab,A.Jansen,C.Schmid,andC.Sun. Atten-
+tionbottlenecksformultimodalfusion. AdvancesinNeuralInformation
+Processing Systems, 34:14200–14213, 2021.
+[55] A. Parnami and M. Lee. Learning from few examples: A summary
+of approaches to few-shot learning.arXiv preprint arXiv:2203.04291,
+2022.
+[56] E. Perez, F. Strub, H. De Vries, V. Dumoulin, and A. Courville. Film:
+Visual reasoning with a general conditioning layer. InProceedings of
+the AAAI conference on artificial intelligence, volume 32, 2018.
+[57] X. Puig, E. Undersander, A. Szot, M. D. Cote, T.-Y. Yang, R. Partsey,
+R. Desai, A. W. Clegg, M. Hlavac, S. Y. Min, et al. Habitat 3.0: A co-
+habitatforhumans,avatarsandrobots. arXivpreprintarXiv:2310.13724 ,
+2023.
+[58] T. Qian, J. Chen, L. Zhuo, Y. Jiao, and Y.-G. Jiang. Nuscenes-qa: A
+multi-modal visual question answering benchmark for autonomous
+driving scenario.arXiv preprint arXiv:2305.14836, 2023.
+[59] M. R. U. Saputra, A. Markham, and N. Trigoni. Visual slam and struc-
+turefrommotionindynamicenvironments:Asurvey. ACMComputing
+Surveys (CSUR), 51(2):1–36, 2018.
+[60] T. L. Scao, A. Fan, C. Akiki, E. Pavlick, S. Ilić, D. Hesslow, R. Castagné,
+A. S. Luccioni, F. Yvon, M. Gallé, et al. Bloom: A 176b-parameter open-
+access multilingual language model.arXiv preprint arXiv:2211.05100,
+2022.
+[61] M. Shukor, C. Dancette, and M. Cord. ep-alm: Efficient perceptual
+augmentation of language models.arXiv preprint arXiv:2303.11403,
+2023.
+[62] C.G.Snoek,M.Worring,andA.W.Smeulders. Earlyversuslatefusion
+in semantic video analysis. InProceedings of the 13th annual ACM
+international conference on Multimedia, pages 399–402, 2005.
+[63] C. H. Song, J. Wu, C. Washington, B. M. Sadler, W.-L. Chao, and Y. Su.
+Llm-planner: Few-shot grounded planning for embodied agents with
+large language models. InProceedings of the IEEE/CVF International
+Conference on Computer Vision, pages 2998–3009, 2023.
+[64] J. Song, K. Huang, X. Yin, B. Yang, and W. Gao. Achieving sparse
+activation in small language models.arXiv preprint arXiv:2406.06562,
+2024.
+[65] Y.-L. Sung, J. Cho, and M. Bansal. Vl-adapter: Parameter-efficient
+transfer learning for vision-and-language tasks. InProceedings of the
+IEEE/CVFConferenceonComputerVisionandPatternRecognition ,pages
+5227–5237, 2022.
+[66] H. Tan and M. Bansal. Lxmert: Learning cross-modality encoder
+representations from transformers.arXiv preprint arXiv:1908.07490,
+2019.
+[67] Z. Tang, J. Cho, Y. Nie, and M. Bansal. Tvlt: Textless vision-language
+transformer. Advances in Neural Information Processing Systems,
+35:9617–9632, 2022.
+[68] G. Team, T. Mesnard, C. Hardin, R. Dadashi, S. Bhupatiraju, S. Pathak,
+L.Sifre,M.Rivière,M.S.Kale,J.Love,etal.Gemma:Openmodelsbased
+on gemini research and technology.arXiv preprint arXiv:2403.08295,
+2024.
+[69] H.Touvron,T.Lavril,G.Izacard,X.Martinet,M.-A.Lachaux,T.Lacroix,
+B. Rozière, N. Goyal, E. Hambro, F. Azhar, et al. Llama: Open and
+efficient foundation language models.arXiv preprint arXiv:2302.13971,
+2023.
+[70] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez,
+Ł. Kaiser, and I. Polosukhin. Attention is all you need.Advances in
+neural information processing systems, 30, 2017.
+
+
+--- PAGE 16 ---
+ACM MOBICOM ’25, November 4–8, 2025, Hong Kong, China Kai Huang, Xiangyu Yin, Heng Huang, and Wei Gao
+[71] H. Wang and W. Gao. When device delays meet data heterogeneity in
+federated aiot applications.ACM MobiCom, 2025.
+[72] J.Wang,Z.Yang,X.Hu,L.Li,K.Lin,Z.Gan,Z.Liu,C.Liu,andL.Wang.
+Git: A generative image-to-text transformer for vision and language.
+arXiv preprint arXiv:2205.14100, 2022.
+[73] Y. Wang, Q. Yao, J. T. Kwok, and L. M. Ni. Generalizing from a few
+examples: A survey on few-shot learning.ACM computing surveys
+(csur), 53(3):1–34, 2020.
+[74] T.Wolf,L.Debut,V.Sanh,J.Chaumond,C.Delangue,A.Moi,P.Cistac,
+T.Rault,R.Louf,M.Funtowicz,etal.Huggingface’stransformers:State-
+of-the-artnaturallanguageprocessing. arXivpreprintarXiv:1910.03771 ,
+2019.
+[75] H. Wu, J. Xu, J. Wang, and M. Long. Autoformer: Decomposition
+transformers with auto-correlation for long-term series forecasting.
+Advances in Neural Information Processing Systems, 34:22419–22430,
+2021.
+[76] S. Wu, H. Fei, L. Qu, W. Ji, and T.-S. Chua. Next-gpt: Any-to-any
+multimodal llm.arXiv preprint arXiv:2309.05519, 2023.
+[77] W. Xu, W. Song, J. Liu, Y. Liu, X. Cui, Y. Zheng, J. Han, X. Wang, and
+K.Ren. Maskdoesnotmatter:Anti-spoofingfaceauthenticationusing
+mmwavewithouton-siteregistration. In Proceedingsofthe28thAnnual
+International Conference on Mobile Computing And Networking, pages
+310–323, 2022.
+[78] X. Xu, C. Wu, S. Rosenman, V. Lal, W. Che, and N. Duan. Bridgetower:
+Building bridges between encoders in vision-language representation
+learning. InProceedingsoftheAAAIConferenceonArtificialIntelligence ,
+volume 37, pages 10637–10647, 2023.
+[79] Q. Xue, X. Yin, B. Yang, and W. Gao. Phyt2v: Llm-guided iterative
+self-refinement for physics-grounded text-to-video generation.Proc.
+CVPR, 2025.
+[80] L. Yang, Z. Zhang, Y. Song, S. Hong, R. Xu, Y. Zhao, W. Zhang, B. Cui,
+andM.-H.Yang.Diffusionmodels:Acomprehensivesurveyofmethods
+and applications.ACM Computing Surveys, 2022.
+[81] X. Yu, L. Tang, Y. Rao, T. Huang, J. Zhou, and J. Lu. Point-bert: Pre-
+training 3d point cloud transformers with masked point modeling. In
+ProceedingsoftheIEEE/CVFConferenceonComputerVisionandPattern
+Recognition, pages 19313–19322, 2022.
+[82] A. Zeng, M. Chen, L. Zhang, and Q. Xu. Are transformers effective
+for time series forecasting? InProceedings of the AAAI conference on
+artificial intelligence, volume 37, pages 11121–11128, 2023.
+[83] Q. Zhang, Z. Liu, and S. Pan. The rise of small language models.IEEE
+Intelligent Systems, 40(1):30–37, 2025.
+[84] S. Zhang, S. Roller, N. Goyal, M. Artetxe, M. Chen, S. Chen, C. Dewan,
+M. Diab, X. Li, X. V. Lin, et al. Opt: Open pre-trained transformer
+language models.arXiv preprint arXiv:2205.01068, 2022.
+[85] D.Zhu,J.Chen,X.Shen,X.Li,andM.Elhoseiny. Minigpt-4:Enhancing
+vision-language understanding with advanced large language models.
+arXiv preprint arXiv:2304.10592, 2023.

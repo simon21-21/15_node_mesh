@@ -1,0 +1,1565 @@
+
+--- PAGE 1 ---
+Stochastic Differential Equation Networks for Time Series at Edge
+Yimin Dai∗
+Interdisciplinary Graduate School
+Nanyang Technological University
+Singapore
+Li-Lian Wang
+School of Physical and Mathematical
+Sciences
+Nanyang Technological University
+Singapore
+Rui Tan
+College of Computing and Data
+Science
+Nanyang Technological University
+Singapore
+ABSTRACT
+Stochastic differential equation networks (SDENets), a subset of
+continuous-time neural networks, offer the natural ability to model
+continuous time-series data with greater expressivity than discrete-
+time neural networks. However, SDENets face challenges related
+to stability and high computational overhead. In this paper, we in-
+troduce SE-SDENet, a stable and efficient variant of SDENet. Lever-
+aging the inherent capability of SDENets to model randomness in
+time-series data, we establish a theoretical framework that ensures
+SE-SDENet’s stability during training by regulating the dynam-
+ics of each neuron. Additionally, we propose an efficient training
+and inference framework that enables SE-SDENet to achieve low
+forward-pass complexity and to dynamically adjust its complexity
+at run-time. Evaluation with four datasets and four edge devices
+demonstrates that SE-SDENet achieves a 6.6x higher throughput
+than the solver-based SDENet and exhibits improved stability in
+handling noisy data and long-term predictions. A validation on
+a robot vehicle shows that SE-SDENet can dynamically adjust its
+complexity at run-time to meet varying resource constraints.
+CCS CONCEPTS
+• Computing methodologies → Machine learning ; • Com-
+puter systems organization → Embedded and cyber-physical
+systems.
+KEYWORDS
+Continuous-time neural network, time series processing, edge com-
+puting
+1 INTRODUCTION
+Time-series data processing plays a pivotal role in enabling the
+functionality of Internet-of-Things (IoT) devices. IoT systems con-
+tinuously collect data over time from various sensors and embedded
+devices, generating streams of sequential data that reflect dynamic
+changes in the physical environment. The ability to accurately
+process time-series data is essential for IoT devices to make fast,
+context-aware decisions in diverse domains, such as processing
+inertial data for activity recognition [1], energy consumption mon-
+itoring [2], and healthcare from photoplethysmogram [19].
+However, existing feedforward networks, such as multilayer
+perceptrons (MLPs), do not explicitly model the time dimension,
+hindering their ability to effectively capture the relationships be-
+tween data points at different time steps. Recurrent neural networks
+(RNNs) use feedback to develop time-series data processing capa-
+bilities. Transformers [29] use attention mechanisms to model the
+∗Also with College of Computing and Data Science, Nanyang Technological University,
+Singapore.
+interactions between data points collected at different times. How-
+ever, as both RNNs and transformers assume discrete time and often
+uniform steps with a fixed time interval, they require heuristic data
+preprocessing (e.g., up/down-sampling and interpolation) to ad-
+dress the deviations from the assumption, such as varied sampling
+rate and irregular sampling. Overall, they both belong to the class
+of discrete-time neural networks (DT-NNs).
+Continuous-time neural networks (CT-NNs) [32], which incor-
+porate neuron-level dynamics, have been introduced to model time-
+series data. In CT-NNs, the behavior of each neuron is governed
+by a function with continuous time as an independent and explicit
+variable. A prominent subset of CT-NNs uses continuous-time dif-
+ferential equations (DEs) to model nonlinear mappings. As the
+differential equation contains learnable parameters, the neuron can
+adjust its internal dynamics during the training. Among these, the
+neural ordinary differential equation networks (ODENets) [6] have
+attracted significant attention due to their flexibility and smooth-
+ness in learning dynamics. ODENets, as part of the broader class of
+CT-NNs, offer two distinct advantages.
+First, due to their continuous-time formulation, ODENets are
+capable of handling irregularly sampled time-series data without
+the assumption of fixed sampling intervals, making them highly
+adaptable to IoT scenarios where data collection intervals can be
+inconsistent. Second, ODENets exhibit enhanced expressivity com-
+pared with DT-NNs like RNNs [12], as ODENets can model more
+complex temporal relationships through the interaction of neuron-
+level dynamics and feedback mechanisms at the network level.
+To meet the latency requirements, data collected by IoT sensors
+is processed directly on nearby edge devices. However, in prac-
+tical deployments on edge devices, CT-NNs face two significant
+limitations: computation complexity and computation stability. CT-
+NNs’ expressivity is bottlenecked by the performance of numerical
+differential equation solvers. Specifically, since most differential
+equations have no closed-form solutions, the use of a numerical
+solver incurs computational overhead proportional to the product
+of the prediction steps and the solver’s step size, resulting in a
+quadratic complexity term. On the other hand, edge devices need
+to process data from multiple sources, often requiring several mod-
+els to run in parallel. Fluctuations in the number of concurrently
+running models lead to variations in the computational resources
+available to each model. This requires the model to have the ability
+to dynamically adjust its complexity. Although a solver can modify
+complexity by adjusting the step size, this approach compromises
+accuracy. In addition, CT-NNs suffer from the instability problem.
+Specifically, a minor perturbation in the input will be amplified
+over time. These perturbations, small but widely present due to
+environmental noises, sensor drifts, etc, can significantly affect the
+
+
+--- PAGE 2 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA Yimin Dai, Li-Lian Wang, and Rui Tan
+long-term behavior of the system due to the accumulative effect of
+errors.
+In this paper, based on two characteristics of time-series data
+collected from sensors, we address the above two challenges to
+facilitate the deployment of CT-NNs on resource-constrained edge
+devices to fully utilize CT-NNs’ expressivity. To enhance stability,
+we replace the ODE with a stochastic differential equation (SDE),
+creating a model referred to as SDENet [18]. SDENet assumes that
+time-series data follow a stochastic process, allowing it to incorpo-
+rate random fluctuations through stochastic terms in the differential
+equation. This property makes SDENets particularly suited to IoT
+scenarios, where sensor data is inherently noisy or influenced by
+external factors. Leveraging this inherent capability in modeling
+randomness, we establish a theoretical framework that ensures
+SDENet’s stability during training by controlling the regularity
+of each neuron’s dynamics. Our design ensures stability during
+the training phase, rather than simply verifying it after training,
+thereby preventing unstable dynamics from arising in the model
+design phase.
+Furthermore, we design an efficient, solver-free SDENet train-
+ing and inference framework based on the stochastic collocation
+method (SCM). The core idea is to approximate the stochastic pro-
+cess by interpolating over process values on a set of preselected
+points instead of discretizing the time horizon as in numerical
+solvers. Therefore, SCM can predict the stochastic process at ar-
+bitrary timestamps with constant time complexity. Moreover, we
+design a complexity-aware training framework, enabling SDENet
+to adjust its model complexity according to run-time demands.
+The complexity-aware training framework treats the complexity
+requirement as an input and aims at minimizing the accuracy loss
+by choosing the optimal parameters of SDENet for the required
+complexity level.
+We name the proposed model as stable and efficient SDENet, in
+short, SE-SDENet. The main contributions of this paper are summa-
+rized as follows:
+• We establish a theoretical framework that guarantees the
+stability of SE-SDENet. Evaluation demonstrates that, com-
+pared with an ODENet, LTC [12], SE-SDENet is less sensitive
+to noise and exhibits better stability, particularly with a large
+number of prediction steps.
+• We design a complexity-aware and computationally light-
+weight training and inference framework for SE-SDENet.
+Evaluation demonstrates that SE-SDENet can be deployed
+on low-end devices with down to 256 KB memory. Tests
+on four edge devices across four datasets indicate that SE-
+SDENet achieves up to 6.6x higher throughput than SDENet
+which uses a numerical solver.
+• We implement SE-SDENet on a robot vehicle to process real
+sensing data traces. The evaluation shows that SE-SDENet
+can dynamically adjust its complexity to meet varying re-
+source constraints while maintaining high accuracy.
+Paper organization: §2 presents background, related work, and
+the assumptions in the design. §3 presents the theoretical frame-
+work that guarantees the stability of SE-SDENet. §4 introduces the
+design of the lightweight and adaptive training and inference frame-
+work. §5 and §6 present evaluation and case-study experiments. §7
+discusses the limitations. §8 concludes this paper.
+2 BACKGROUND
+2.1 Related Work
+2.1.1 Resource-efficient CT-NNs. The design of resource-efficient
+CT-NNs is essential to deploying the CT-NNs on edge devices. The
+study [6] designs an adjoint-based training framework for back-
+propagation through time and achieves O (1) memory complexity
+by compromising backward-pass accuracy. The work [17] proposes
+a differentiable surrogate function for the solver’s time cost and
+optimizes based on the function to reduce the computation time.
+The work [24] designs a lightweight neural network to approximate
+the computation-heavy higher-order term in the solver to reduce
+the computation complexity. The work [11] derives a closed-form
+solution of a bio-inspired ODE and achieves time-complexity com-
+parable to DT-NNs. However, all the existing methods for reducing
+time complexity cannot dynamically adjust computational complex-
+ity at run-time, resulting in under- or over-utilization of available
+computational resources in dynamic edge environments. In this
+work, we will design SE-SDENet to fill this gap.
+2.1.2 Stability of CT-NNs. A subset of CT-NNs [12] is proved to
+be stable with the dynamic modeled by specific stable ODEs. The
+work [15] improves the stability of the CT-NNs by introducing
+Lyapunov-stable equilibrium points in its solution, ensuring that
+small perturbations in the input will not lead to drastically different
+outcomes. In our theoretical model, we quantify how small pertur-
+bations affect the output of the SDENet over time and derive the
+sufficient condition to ensure the stability of the SDENet.
+2.2 Preliminaries on SDENet
+The notation convention in this paper is as follows. Take the letter
+x as an example. 𝑥 denotes a scalar; x denotes a column vector; X
+denotes a set; X denotes a matrix. x[𝑖 ] denotes the 𝑖𝑡ℎ element of
+x; X𝑖 denotes the 𝑖𝑡ℎ item of X; X𝑖 denotes the 𝑖𝑡ℎ row of X.
+An R𝑑 process from time[0, 𝑇] is denoted asX𝑑 ×𝑇 = {x𝑡 }𝑡 ∈ [0,𝑇 ].
+The x𝑡 denotes the X’s value at timestamp𝑡, where x𝑡 is a vector
+in R𝑑. Therefore, x𝑡 [𝑖 ] is the 𝑖𝑡ℎ value of X at timestamp 𝑡. Assume
+X𝑑 ×𝑇 is a stochastic process and its initial value x0 follows the
+distribution 𝛼, we can describe X’s dynamic by its rate of change
+over time with a stochastic differential equation:
+dx𝑡 = 𝑓 (x𝑡 , 𝑡)d𝑡 + 𝑔(x𝑡 , 𝑡)db𝑡 , (1)
+x0 ∼ 𝛼, (2)
+where B = {bt}𝑡 ∈ [0,𝑇 ] is the Brownian process in R𝑤 . The Brown-
+ian process provides a mathematically convenient way to introduce
+randomness into differential equations. The 𝑓 : [0, 𝑇] × R𝑑 → R𝑑,
+𝑔 : [0, 𝑇] × R𝑑 → R𝑑 ×𝑤 are called the drift and diffusion functions.
+Here, we illustrate the above formulation with an example of gait
+sensing. Suppose X3×𝑇 represents the three-dimensional angular
+velocity of lower limb motion measured by a gyroscope. The drift
+function 𝑓 represents the deterministic dynamics of motion, such
+as the periodic gait cycle observed during the subject’s walking.
+
+
+--- PAGE 3 ---
+Stochastic Differential Equation Networks for Time Series at Edge SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+The diffusion function 𝑔 accounts for the uncertainty in the iner-
+tial measurement unit (IMU) data, including the instability of the
+gyroscope caused by temperature fluctuations. A key advantage
+of modeling dynamics with the SDE is that it offers a principled
+framework for capturing inherent uncertainty of sensing systems.
+For instance, the effect of thermal noise on a gyroscope can be
+modeled as additive Gaussian noise, allowing the diffusion function
+to be defined as a constant, such as 𝑔(x𝑡 , 𝑡) = 𝛾, where 𝛾 ∈ R3 is a
+constant representing the gyroscope’s temperature-induced drift.
+SDENet utilizes multiple interconnected neurons, each satisfying
+an SDE, to model the above stochastic process. SDENet consists
+of 𝑀 layers of neurons. The Ω = {𝜔1, . . . , 𝜔M} represents the set
+of all neurons, where 𝜔i [ 𝑗 ] denotes the 𝑗𝑡ℎ neuron in the 𝑖𝑡ℎ layer.
+The input to the neuron 𝜔1 [ 𝑗 ] in the first layer is x0[ 𝑗 ] and the
+timestamp 𝑡. For the neuron x𝑖 [ 𝑗 ] in the subsequent 𝑖𝑡ℎ layer, its
+input is the weighted sum of the outputs from the(𝑖 −1)𝑡ℎ layer and
+the timestamp 𝑡. Each neuron’s state𝜇 ∈ R follows the SDE in the
+form d𝜇𝑡 = 𝑓 (𝜇𝑡 , 𝑡)d𝑡 + 𝑔(𝜇𝑡 , 𝑡)db𝑡 . The 𝜇0 is equal to the input of
+the neuron. The neuron’s output is the state at timestamp𝑡, i.e., 𝜇𝑡 .
+The function 𝑓 and 𝑔 are modeled by two neural networks. Given
+the input 𝜇0 and 𝑡, the output 𝜇𝑡 is calculated by the Itô calculus
+as 𝜇𝑡 = 𝜇0 +
+∫ 𝑡
+0 𝑓 (𝜇𝑠, 𝑠)d𝑠 +
+∫ 𝑡
+0 𝑔(𝜇𝑠, 𝑠)db𝑠 [14]. Since the integrals
+of most functions do not have closed-form solutions, numerical
+methods are developed to approximate the calculation above. The
+basic idea behind numerical solvers is to discretize the interval[0, 𝑡]
+into 𝑡
+Δ𝑡 small segments, each having a time duration of Δ𝑡, where
+Δ𝑡 ≪ 1. Different numerical methods are then used to approximate
+the integral within each segment. Therefore, for each neuron, such
+a method requires at least O   𝑡
+Δ𝑡
+ time complexity. Thus, to obtain
+the output of SDENet x𝑡 , a complexity of O   𝑡
+Δ𝑡 ·𝑑 ·𝑀 is needed.
+The time complexity described above increases with𝑡. On the other
+hand, when the initial value x0 is subjected to a small perturbation,
+this perturbation accumulates over time 𝑡 and is propagated across
+each layer of the SDENet. This may cause the final output to de-
+viate significantly from the true value, potentially even leading to
+arithmetic overflow in the system.
+2.3 Assumptions
+In our design, based on the following two assumptions, we derive
+the sufficient condition to ensure the stability of each neuron in
+SDENet and embed SCM in SE-SDENet to approximate the value
+x𝑡 with a constant time complexity.
+Assumption 1. X is a smooth process.
+Assumption 2. The parameters of the diffusion function are inde-
+pendent of those of the drift function.
+A smooth process refers to a time series where changes occur con-
+tinuously over time without abrupt jumps or discontinuities. Most
+sensor data follow Assumption 1, such as acceleration readings from
+an accelerometer, temperature measurements, or pressure sensor
+data, where changes occur gradually due to physical constraints.
+Differently, network latency trace is a counterexample, because of
+the potential abrupt changes. Assumption 1 allows us to assume
+that the diffusion function 𝑔 is Lipschitz-continuous, which further
+enables the derivation of Theorem 1 in this paper. The validity
+of Assumption 2 depends on whether the noise in the dynamic
+0 2 4
+t
+0
+e3t
+d t = 2 tdt + tdbt
+0 2 4
+t
+0
+2.0t
+d t = 2 tdt + 2 tdbt
+Figure 1: Neuron output differences over time when the in-
+puts are with a difference of 0.2. Left: setting 2𝑐 𝑓𝑖 − 𝑐2𝑔𝑖 > 0
+results in diverged outputs. Right: 2𝑐 𝑓𝑖 − 𝑐2𝑔𝑖 ≤ 0 results in
+converged outputs.
+process is correlated with the process itself. Most sensing data are
+affected by environmental noises and inherent sensor imperfections
+or heterogeneity, such as the influence of ambient noises on acous-
+tic data, thermal noises on gyroscopes, and structural differences
+in microphones on the sound collected. Since these factors are in
+general independent of the dynamic process itself, Assumption 2
+is widely valid. Assumption 2 ensures the correctness of SCM. In
+§5.2, we will quantitatively analyze the impact of data smoothness
+on the accuracy of SE-SDENet, as well as the effect of violating
+Assumption 2 on SE-SDENet’s performance.
+3 STABILITY OF SDENET
+As discussed in §2.2, the inherent ability of SDENet in modeling
+the stochastic nature of data does not guarantee stability when
+the input x0 is subject to perturbations. This section proposes the
+sufficient condition for a single neuron to satisfy bounded-input
+bounded-output (BIBO) stability. We begin with analyzing how
+variations in a neuron’s output evolve over time𝑡 when there are
+differences in its input values. Based on this analysis, we derive a
+sufficient condition for the stability of a neuron. Note that when
+every neuron is stable, the SDENet is also stable. Subsequently, we
+present a practical algorithm for designing and training a stable
+SDENet that satisfies this sufficient condition.
+3.1 The Sufficient Condition for BIBO Stability
+of SDENet
+We begin with defining the BIBO stability of a neuron.
+Definition 1 (BIBO Stability). A neuron is BIBO stable if, for
+every bounded input 𝑠 ∈ R with E(|𝑠 |) < ∞, the state 𝜇𝑡 remains
+bounded for all 𝑡 ≥ 0.
+Based on the Assumption 1, we can assume that the dynamic of
+each neuron in SDENet is smooth. Specifically, we can assume the
+drift function and diffusion function in the SDE d𝜇𝑡 = 𝑓 (𝜇𝑡 , 𝑡)d𝑡 +
+𝑔(𝜇𝑡 , 𝑡)db𝑡 are 𝑐 𝑓 -Lipschitz and 𝑐𝑔-Lipschitz continuous with re-
+spect to 𝜇𝑡 respectively. Suppose 𝑧0, 𝑦0 are two different inputs of
+the neuron, and 𝑧𝑡 ,𝑦𝑡 are the corresponding outputs at timestamp
+𝑡, then we have the following theorem.
+Theorem 1. For any positive 𝑡, the 2-Wasserstein distance W2
+between 𝑧𝑡 and 𝑦𝑡 has the following upper bound: W2 (𝑧𝑡 , 𝑦𝑡 ) ≤
+𝑒 (2𝑐 𝑓 −𝑐2
+𝑔 )𝑡 W2 (𝑧0, 𝑦0) + Υ. The Υ is a constant that is related to 𝑐 𝑓 , 𝑐𝑔,
+and the linear growth bounds of the drift and diffusion function.
+
+
+--- PAGE 4 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA Yimin Dai, Li-Lian Wang, and Rui Tan
+0 5 10
+t
+0
+e4xt
+cf = 2, cg = 1
+0 5 10
+t
+0
+50xt
+cf = 2, cg = 4
+Figure 2: Verify the algorithm for learning a stable SDENet.
+Left: diverged output with 𝑐 𝑓𝑖 = 2, 𝑐𝑔𝑖 = 1. Right: converged
+output with 𝑐 𝑓𝑖 = 2, 𝑐𝑔𝑖 = 4.
+The proof of the theorem in the general case, where zt, yt ∈ R𝑑
+is provided in the appendix. The theorem indicates that if 2𝑐 𝑓 ≤ 𝑐2𝑔,
+the difference of the two outputs will not grow unboundly over
+time. Fig. 1 plots the evolution of 𝑧𝑡 and 𝑦𝑡 when the initial values
+are set as 𝑧0 − 𝑦0 = 0.2 , under the conditions 2𝑐 𝑓 − 𝑐2𝑔 > 0 and
+2𝑐 𝑓 − 𝑐2𝑔 < 0, respectively. As shown, when 2𝑐 𝑓 − 𝑐2𝑔 < 0, 𝑧𝑡 and 𝑦𝑡
+converge to approximately the same value over time. If the diffusion
+function 𝑔 is set to a constant 0, the SDENet reduces to an ODENet.
+Informally, we have E[(𝑧𝑡 − 𝑦𝑡 )2] ≤ 𝑒2𝑐 𝑓 𝑡 E[(𝑧0 − 𝑦0)2] + 𝐶, where
+𝐶 is a constant. This inequality suggests that small differences in
+initial conditions could potentially lead to exponentially growing
+differences in solutions of an ODE over time. However, when the
+dynamics of each neuron satisfy an SDE, we can achieve BIBO
+stability for the neuron’s dynamic by adjusting the smoothness of
+the drift and diffusion functions. Theorem 2 can be directly derived
+from Theorem 1, as a bounded difference between𝑧𝑡 and 𝑦𝑡 implies
+both values are bounded.
+Theorem 2. Given a neuron, whose dynamic is defined by d𝜇𝑡 =
+𝑓 (𝜇𝑡 , 𝑡)d𝑡 +𝑔(𝜇𝑡 , 𝑡)db𝑡 and the function 𝑓 (·) and 𝑔(·) are 𝑐 𝑓 -Lipschitz
+and 𝑐𝑔-Lipschitz continuous with respect to 𝜇𝑡 respectively, the neuron
+is BIBO stable if 2𝑐 𝑓 − 𝑐2𝑔 ≤ 0.
+3.2 Learn a Stable SDENet
+This section describes the details of designing and training a sta-
+ble SDENet based on Theorem 2. Because the drift and diffusion
+functions in each neuron are modeled by two MLPs, we describe
+how to estimate the Lipschitz constants of the MLPs and regularize
+these constants during the training so that the sufficient condition
+for BIBO stability is met.
+Estimator of the MLP’s Lipschitz constant. Given a fully
+connected 𝐿-layer MLP and Θ i as the 𝑖𝑡ℎ layer’s weight matrix, an
+upper bound of the MLP’s Lipschitz constant𝑐 is 𝑐 = Î𝐿
+𝑖=1 ∥Θ i ∥∞
+[30].
+Regularize the MLP’s Lipschitz constant. Let {Θ fi }𝐿𝑓
+𝑖=1 and
+{Θ gi }𝐿𝑔
+𝑖=1 be the weight matrices of the MLPs associated with the
+drift and diffusion functions of a neuron, respectively. 𝐿𝑓 and 𝐿𝑔
+are the number of layers in the two MLPs. We define two sets of
+trainable parameters {𝑐 𝑓𝑖 }𝐿𝑓
+𝑖=1 and {𝑐𝑔𝑖 }𝐿𝑔
+𝑖=1 as the Lipschitz constant
+bounds for each layer of the two MLPs. Based on the estimator, we
+normalize the weight matrix Θ fi and Θ gi at each layer to satisfy
+∥Θ fi ∥∞ ≤ 𝑐 𝑓𝑖 and ∥Θ gi ∥∞ ≤ 𝑐𝑔𝑖 . The normalization is achieved by
+Θ fi =
+Θ fi
+∥Θ fi ∥∞
+· ln(1 + 𝑒𝑐 𝑓𝑖 ) and the same operation is applied on
+0 100 200
+Epoch
+0
+0.5Loss
+2cf c2
+g = 1
+2cf c2
+g = 2
+x
+y
+G.T
+Figure 3: Left: training losses for two SDENets with2𝑐 𝑓 −𝑐2𝑔 = 1
+and 2𝑐 𝑓 − 𝑐2𝑔 = −2. Right: predicted trajectories compared to
+the ground truth (G.T.).
+Θ gi. The logarithmic term is included to prevent the unattainable
+negative Lipschitz constant [20]. To reduce the number of parame-
+ters, the two sets{𝑐 𝑓𝑖 }𝐿𝑓
+𝑖=1 and {𝑐𝑔𝑖 }𝐿𝑔
+𝑖=1 are shared across all neurons.
+During training, we add the term 2Î𝐿𝑓
+𝑖=1 𝑐 𝑓𝑖 − Î𝐿𝑔
+𝑖=1 𝑐2𝑔𝑖 to the loss
+function of each neuron to satisfy the sufficient condition in Theo-
+rem 2. Fig. 2 demonstrates the output differences of a neuron for
+different inputs when setting 𝑐 𝑓𝑖 and 𝑐𝑔𝑖 to different values and
+𝐿𝑓 = 𝐿𝑔 = 1. It can be observed that when 2𝑐 𝑓𝑖 − 𝑐2𝑔𝑖 > 0, the two
+outputs diverge over time; conversely, they converge. This verifies
+the effectiveness of the neuron stability and the above method for
+learning a stable neuron.
+3.3 Case Study on Robot Motion Modeling
+In this section, we conduct a case study to compare the training
+and prediction performance of the SDENet when the sufficient
+condition for stability is met or not. We collect real-world motion
+data from a robotic arm moving in a two-dimensional plane and
+train the SDENet to predict the arm’s trajectory{(𝑥𝑡 , 𝑦𝑡 )}𝑡 ∈ [0,𝑇 ].
+The randomness of the motion comes from the oscillations of the
+arm and the inaccurate motion control. We train two SDENets, with
+2𝑐 𝑓 − 𝑐2𝑔 = 1 and 2𝑐 𝑓 − 𝑐2𝑔 = −1. The left part of Fig. 3 shows when
+the sufficient condition is met, the oscillation of the training loss
+is smaller, and convergence is achieved more quickly. In contrast,
+when the condition is not satisfied, the training loss may oscillate
+due to instability in the model, which causes fluctuations in the
+gradient. The right side of the Fig. 3 plots the ground truth trajectory
+along with the trajectories predicted by the two SDENets. When
+the sufficient condition is met, prediction errors remain small and
+do not accumulate, keeping the trajectory near the ground truth.
+4 COMPUTATION-EFFICIENT SDENET
+This section begins by introducing how the stochastic collocation
+method (SCM) approximates a stochastic process X with low time
+complexity, followed by the design of SE-SDENet, which incorpo-
+rates SCM in its structure. Finally, we present the complexity-aware
+training and inference framework for dynamically adjusting SE-
+SDENet’s time complexity at run-time.
+4.1 Design Overview
+Given a processX1×𝑇 = {𝑥𝑡 }𝑡 ∈ [0,𝑇 ] in R over the interval[0, 𝑇], the
+SCM assumes there is another stochastic processE1×𝑇 = {𝑒𝑡 }𝑡 ∈ [0,𝑇 ]
+such that 𝑥𝑡 = 𝜓 (𝑒𝑡 , 𝑡). Here, E can be interpreted as a measure of
+randomness in the system. For example, if X represents a series of
+IMU readings, then E could represent the IMU drift. We define the
+
+
+--- PAGE 5 ---
+Stochastic Differential Equation Networks for Time Series at Edge SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+(a) Solver-based method.
+E (b) SCM
+Figure 4: Comparison of the solver-based method and the
+SCM for approximating the 𝑥𝑡 . In the solver-based method
+(left), the time horizon is discretized. In contrast, SCM ( right)
+discretizes the random space spanned by 𝑒𝑡 using predefined
+collocation points {𝑢𝑖 }𝐾
+𝑖=1. The assumption is that 𝑥𝑡 = 𝜓 (𝑒𝑡 , 𝑡),
+as shown in the red curve. Each curve in blue, green or black
+is under a different realization of 𝑒𝑡 . Each point on the curve
+takes the value 𝜓 (𝑢𝑖, 𝑡). SCM then approximates 𝑥𝑡 by interpo-
+lating among these trajectories using Lagrange polynomials.
+collocation point set U = {𝑢𝑖 }𝐾
+𝑖=1 as a set of predefined nodes in the
+random space spanned by 𝑒𝑡 , where 𝐾 ≥ 1 is the number of points.
+Then we define the function𝜓𝑖 (𝑡) = 𝜓 (𝑢𝑖, 𝑡) as the value of function
+𝜓 at these collocation points over𝑡. The SCM seeks an approximate
+solution of 𝑥𝑡 by interpolating among the values {𝜓𝑖 (𝑡)} 𝐾
+𝑖=1 in the
+form ˆ𝑥𝑡 = Í𝐾
+𝑖=1 𝜓𝑖 (𝑡)𝐿𝑖 (𝑒𝑡 , U). 𝐿𝑖 (𝑒𝑡 , {𝑢𝑠 }𝐾
+𝑠=1) = Î𝐾
+𝑗=1,𝑗 ≠𝑖
+𝑒𝑡 −𝑢 𝑗
+𝑢𝑖 −𝑢 𝑗
+defines a set of the Lagrange polynomial basis. Each polynomial
+𝐿𝑖 (𝑒𝑡 , U) is constructed to be equal to 1 at its corresponding colloca-
+tion point 𝑢𝑖 and 0 at all other collocation points𝑢 𝑗 for 𝑗 ≠ 𝑖, which
+allows the weighted sum of Lagrange polynomials bases to match
+the process values 𝜓 (𝑢𝑖, 𝑡) exactly at each collocation point 𝑢𝑖. In
+ˆ𝑥𝑡 = Í𝐾
+𝑖=0 𝜓𝑖 (𝑡)𝐿𝑖 (𝑒𝑡 , U), the term 𝜓𝑖 (𝑡) captures the deterministic
+dynamic of the process𝑥𝑡 , while 𝐿𝑖 (𝑒𝑡 , U) captures the randomness
+inherent to the process as 𝑒𝑡 is a measure of randomness at times-
+tamp 𝑡. In the SCM, the deterministic dynamic and the randomness
+are modeled by two independent terms. The formulation is aligned
+with Assumption 2. Fig. 4 compares the solver-based method with
+the SCM. Instead of discretizing the time horizon, SCM discretizes
+the random space spanned by𝑒𝑡 using predefined collocation points
+U. Consequently, the time complexity of SCM depends only on
+the number of collocation points, scaling as O (𝐾). Additionally,
+the existence and uniqueness of the functions {𝜓𝑖 (·)}𝐾
+𝑖=1 have been
+established [26], ensuring that when an MLP is used to approximate
+𝜓𝑖, the optimal parameters of the MLP are uniquely defined, thereby
+accelerating the training process.
+Despite these advantages, applying SCM to design SE-SDENet
+still presents three challenges. First, when SCM is applied to a
+𝑑-dimensional multivariate process x𝑡 ∈ R𝑑, the number of colloca-
+tion points grows exponentially with 𝑑. Specifically, if we select 𝐾𝑖
+collocation points for each dimension, the time complexity becomes
+O (Î𝑑
+𝑖=1 𝐾𝑖 ) because we need sufficient collocation points to cover
+the random space spanned by e𝑡 . Second, we need to determine
+SDE
+SDE
+SDE
+SDE
+SDE
+SDE
+SDE
+SDE
+SDE
+SDE
+SDE
+Figure 5: The structure of the SE-SDENet for x𝑡 ∈ R 3. It first
+learns the randomness in X modeled by e𝑡 from x0. Then,
+SE-SDENet approximates x𝑡 dimension by dimension with
+ˆx𝑡 [ 𝑗 ] = Í𝐾𝑗
+𝑖=1 𝜓 𝑗
+𝑖 (𝑡)𝐿𝑖 (e𝑡 [ 𝑗 ] , U𝑗 ). Blue parts contain learnable
+parameters and red parts are the outputs.
+e𝑡 based on x0 with low time complexity. Lastly, selecting and ad-
+justing collocation points to adjust the time complexity remains a
+significant challenge.
+Let xt[j] denote the value of the 𝑗th dimension of xt. To address
+the first challenge, if we can ensure that e𝑡 [ 𝑗 ] and e𝑡 [𝑖 ] are indepen-
+dent for all 0 < 𝑖, 𝑗 ≤ 𝑑, then SCM can be applied independently to
+each dimension for estimation. For each dimension, we use the SCM
+method for the univariate case with ˆx𝑡 [ 𝑗 ] = Í𝐾𝑗
+𝑖=0 𝜓 𝑗
+𝑖 (𝑡)𝐿𝑖 (e𝑡 [ 𝑗 ] , U𝑗 ).
+The U𝑗 = {𝑢 𝑗
+𝑖 }𝑘 𝑗
+𝑖=1 is one of the 𝑑 sets of collocation points U =
+{U𝑗 }𝑑
+𝑗=1. The structure of SE-SDENet forxt ∈ R3 is shown in Fig. 5.
+SE-SDENet is separated into two parts: the first part utilizes an
+SDENet structure to generate et from x0 and 𝑡, and the second part
+applies SCM on each dimension of et [ 𝑗 ] to approximate the corre-
+sponding value of xt [ 𝑗 ]. Assume the time complexity for the first
+part is O (𝑀), where 𝑀 is the number of neurons. The time com-
+plexity of SE-SDENet for an R𝑑 process is reduced to O (𝑑 · ¯𝐾 + 𝑀),
+where ¯𝐾 is the average number of collocation points. The following
+subsection introduces how to learn the randomness modeled by e𝑡
+with constant time complexity.
+4.2 Learn the Randomness Modeled by e𝑡
+As described in §4.1, we assume that x𝑡 = 𝜓 (e𝑡 , 𝑡). Therefore, we
+can represent e𝑡 = 𝜓 −1 (x𝑡 , 𝑡). Consequently, we can learn the
+dynamics defined by 𝜓 −1 using an SDENet, named as 𝜓 −1𝑁 𝑒𝑡. In
+the final layer of 𝜓 −1𝑁 𝑒𝑡 shown in Fig. 5, the 𝑖𝑡ℎ neuron only
+receives input from the 𝑖𝑡ℎ neuron in the previous layer to ensure
+that each dimension of e𝑡 are independent. Next, we describe how
+to select the structure of the SDE for each neuron of 𝜓 −1𝑁 𝑒𝑡 based
+on the properties ofe𝑡 , allowing us to efficiently obtaine𝑡 . Note that
+𝜓 −1𝑁 𝑒𝑡 is not a general SDENet, as it assumes the independence
+of each dimension in e𝑡 .
+Choice of the embedded SDE. Let each neuron in 𝜓 −1-Net
+satisfies the autonomous dynamic d𝑚𝑡 = 𝑓 (𝑚𝑡 )d𝑡 + 𝑔(𝑚𝑡 )d𝑏𝑡 . §4.1
+explains that e𝑡 can be interpreted as a dynamic process represent-
+ing variables that influence the system’s randomness. This implies
+that the drift function 𝑓 (·) is dependent on the diffusion function
+𝑔(·). Therefore, we can have 𝑓 (𝑚𝑡 ) = ˆ𝑓 (𝑔(𝑚𝑡 )). Expressing the
+drift term as a function of the diffusion term allows us to control
+the influence of randomness on the system’s behavior, ensuring
+
+
+--- PAGE 6 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA Yimin Dai, Li-Lian Wang, and Rui Tan
+that the drift remains consistent with the stochastic properties of
+e𝑡 . In our design, we choose 𝑓 (𝑚𝑡 ) = 𝑔(𝑚𝑡 ) + 1
+2𝑔(𝑚𝑡 )𝑔′ (𝑚𝑡 ), re-
+sulting in the SDE d𝑚𝑡 = [𝑔(𝑚𝑡 ) + 1
+2𝑔(𝑚𝑡 )𝑔′ (𝑚𝑡 )]d𝑡 + 𝑔(𝑚𝑡 )d𝑏𝑡 .
+In the next part, we will show that the SDE has an approximate
+closed-form solution so we can get the output of each neuron with
+O (1) time complexity and derive e𝑡 with O (𝑀) time complexity.
+Approximate the closed-form solution of 𝑚𝑡 . We perform
+integration by substitution with 𝜈𝑡 = ℎ(𝑚𝑡 ) =
+∫ 𝑚𝑡
+𝑚0
+1
+𝑔 (𝑠 ) d𝑠 to trans-
+form the SDE d𝑚𝑡 = [𝑔(𝑚𝑡 ) + 1
+2𝑔(𝑚𝑡 )𝑔′ (𝑚𝑡 )]d𝑡 + 𝑔(𝑚𝑡 )d𝑏𝑡 into a
+linear SDE d𝜈𝑡 = d𝑡 + d𝑏𝑡 . With Itô’s Lemma [14], we have 𝑑𝜈𝑡 =
+dℎ(𝑚𝑡 ) = {[𝑔(𝑚𝑡 ) + 1
+2𝑔′ (𝑚𝑡 )𝑞(𝑚𝑡 )] dℎ (𝑚𝑡 )
+d𝑡 + 1
+2𝑔2 (𝑚𝑡 ) d2ℎ (𝑚𝑡 )
+d2𝑡 }d𝑡 +
+𝑔(𝑚𝑡 ) dℎ (𝑚𝑡 )
+d𝑡 d𝑏𝑡 . Since dℎ (𝑚𝑡 )
+d𝑡 = 𝑔(𝑚𝑡 ), it follows that d𝜈𝑡 =
+d𝑡 +d𝑏𝑡 . The linear SDE has a closed-form solution𝜈𝑡 = 𝑡 +𝑏𝑡 +ℎ(𝑚0),
+so we have 𝑚𝑡 = ℎ−1 (𝑡 + 𝑏𝑡 + ℎ(𝑚0)).
+Implementation details. To facilitate the calculation of ℎ(·)
+and ℎ−1 (·), we choose the MLP associated with 𝑔(·) to be a two-
+layer MLP with the Sigmoid activation function. The closed-form
+expressions for ℎ(·) and ℎ−1 (·) are derived in [21] and we model
+𝑔′ (·) with another MLP. We regularize 𝑔(·) and 𝑔′ (·)’s Lipschitz
+constants to 𝑐𝑞 and 𝑐𝑞′ with the method described in §3.2. It can be
+derived that the drift function’s Lipschitz constant is𝑐𝑞 + 2𝑐𝑞𝑐𝑞′.
+Therefore, to satisfy the sufficient condition for neuron stability, we
+should have 𝑐2𝑞 − 2𝑐𝑞𝑐𝑞′ − 2𝑐𝑞 ≥ 0. Solving this quadratic inequality
+results in 𝑐𝑞 ≥ 2(𝑐𝑞′ + 1).
+4.3 Optimal Selection of Collocation Points
+Based on the design in §4.2, the time complexity of the SCM for the
+process in R𝑑 is O (𝑑 · ¯𝐾 +𝑚). The value of ¯𝐾 directly influences the
+complexity of the SCM. Therefore, adjusting the value of¯𝐾 provides
+SE-SDENet with the flexibility to balance the time complexity and
+accuracy. In what follows, we present how to dynamically adjust
+the value of ¯𝐾 and select the corresponding collocation points at
+run-time.
+Initialize the collocation points. We initialize 𝑑 collocation
+point sets {U𝑖 }𝑑
+𝑖=1, with 𝐾𝑖 points in each set. In implementation,
+we set 𝐾𝑖 = 𝐾 for all dimensions so ¯𝐾 = 𝐾. Each point 𝑢𝑖
+𝑗 in the 𝑖𝑡ℎ
+set is 𝑢𝑖
+𝑗 = cos
+ (2𝑗 −1)𝜋
+2𝐾
+
+. The initialization reduces interpolation
+error near the boundaries [26].
+Adjust the number of collocation points. At run-time, we
+aim to reduce 𝐾 to adjust complexity while maintaining accuracy.
+Here, we describe the algorithm for the 𝑗th collocation point set,
+and the algorithms for other sets are identical. Let 𝐹 𝑗
+𝑒 denote the
+probability density function (PDF) of e𝑡 [ 𝑗 ] . During training, we col-
+lect numerical samples of e𝑡 [ 𝑗 ] and approximate 𝐹 𝑗
+𝑒 using Gaussian
+kernel density estimation, where the kernel bandwidth is deter-
+mined by Silverman’s rule [27]. To enhance the accuracy of the
+SCM, we allocate more collocation points in the region where the
+density of e𝑡 [ 𝑗 ] is higher and remove the points in low-density
+regions. Based on this idea, we construct a binary vector sj to de-
+termine whether a collocation point should be removed. Suppose
+we want to select ˆ𝐾 collocation points out of 𝐾 of them, the vector
+sj is defined as follows: sj [𝑖] = 1 if the probability 𝐹 𝑗
+𝑒 (𝑢 𝑗
+𝑖 ) is among
+the largest ˆ𝐾 values of {𝐹 𝑗
+𝑒 (𝑢 𝑗
+1), . . . , 𝐹 𝑗
+𝑒 (𝑢 𝑗
+𝐾 )}; otherwise, sj [𝑖] = 0,
+-1 1
+0.30.20.10.40.1
+1 1 0 1 0
+SE-SDENet
+1
+3
+2
+3 2
+4
+5
+Figure 6: Complexity-aware training: Step 1: suppose there
+are 5 collocation points originally, the value range of et [ 𝑗 ] is (-
+1,1). We want to retain only 3 points, so we choose the 3 points
+with the highest probability. Step 2: the SE-SDENet generates
+the Ψ j and Aj. Step 3: solve the convex optimization problem
+to obtain optimal value for Ψ j,Ψ ∗
+j . Step 4 & 5: calculate the loss
+for accuracy and update the model parameters with gradients
+𝜕 L𝑎𝑐𝑐
+𝜕Aj and 𝜕 L𝑎𝑐𝑐
+𝜕Ψ j , where both of the gradients depend on sj.
+which means that we remove the 𝑖𝑡ℎ collocation point. An example
+of reducing the number of collocation points from 5 to 3 is shown
+in step 1 of Fig. 6. Note that 𝐾 is initialized as a large value and
+we always have ˆ𝐾 ≤ 𝐾. The next section describes how to train
+SE-SDENet to minimize the impact on accuracy when adjusting
+the number of collocation points. We name the training procedure
+complexity-aware training.
+4.4 Complexity-aware Training
+The complexity-aware training framework regardssj as an input of
+the SE-SDENet and updates SE-SDENet’s parameters based onsj.
+This requires designing the loss function so that the gradient with
+respect to parameters of SE-SDENet depends on sj. The parameters
+of SE-SDENet can be divided into two parts. The first part gener-
+ates e𝑡 [ 𝑗 ] , then generates the 𝐾 Lagrange polynomial bases Aj =
+[𝐿1 (e𝑡 [ 𝑗 ] , U𝑗 ), . . . , 𝐿𝐾 (e𝑡 [ 𝑗 ] , U𝑗 )]. The second part generates the
+weights for bases, denoted as Ψ j =
+h
+𝜓 𝑗
+1 (𝑡, sj [1] ) . . . 𝜓𝑗
+𝐾 (𝑡, sj [𝐾 ] )
+i𝑇
+.
+Here, we slightly modify the original SCM and regardsj as an input
+for generating the weights. If 𝜓 𝑗
+𝑖 (𝑡) → 0 when sj [𝑖 ] → 0, then the
+impact of removing the collocation point 𝑢 𝑗
+𝑖 on the interpolation
+accuracy is small because the collocation point contributes little to
+the weighted sum in the SCM. Based on this principle, the optimal
+value for Ψ j, which is denoted by Ψ ∗
+j , can be obtained by solving
+the following optimization problem with sparsity constraint:
+min
+Ψ j ∈R𝐾
+∥AjΨ j − 𝑥𝑡 [ 𝑗 ] ∥2
+2 s.t. Ψ j ⊙ ( 1 − sj) = 0,
+where the ⊙ represents the Hadamard product. The objective func-
+tion is designed to minimize the modeling error. The constraint
+ensures that 𝜓 𝑗
+𝑖 (𝑢 𝑗
+𝑖 , sj [𝑖 ] ) → 0 as sj [𝑖 ] → 0. We observe that
+this optimization problem is convex, allowing us to directly ob-
+tain the optimal solution Ψ ∗
+j . The loss function for accuracy is set
+as L𝑎𝑐𝑐 = ∥Ψ ∗
+j − Ψ j ∥2
+2. Naturally, the gradient 𝜕 L𝑎𝑐𝑐
+𝜕Ψ j is related
+to sj and we now introduce how the gradient 𝜕 L𝑎𝑐𝑐
+𝜕Aj depends on
+
+
+--- PAGE 7 ---
+Stochastic Differential Equation Networks for Time Series at Edge SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+sj. Based on the chain rule 𝜕 L𝑎𝑐𝑐
+𝜕Aj = 𝜕 L𝑎𝑐𝑐
+𝜕Ψ ∗
+j
+·
+𝜕Ψ ∗
+j
+𝜕Aj , the only un-
+known part is
+𝜕Ψ ∗
+j
+𝜕Aj . The Karush–Kuhn–Tucker (KKT) conditions
+[16] establish the relationship between Ψ ∗
+j and Aj. Let 𝜆j repre-
+sent the Lagrange multipliers associated with the constraint in
+the dual problem. The stationary condition in KKT conditions is
+2Aj⊤ (AjΨ ∗
+j − xt[j] ) + 𝜆j ⊙ (1 − sj) = 0. Therefore, the gradient
+𝜕Ψ ∗
+j
+𝜕Aj
+can be derived as
+𝜕Ψ ∗
+j
+𝜕Aj =
+(Aj𝑇 Aj )xt[j] −
+
+Aj𝑇 xt[j] −
+𝜆j
+2 ⊙ (1−sj )
+
+2Aj
+(Aj𝑇 Aj )2 , which
+depends on sj. The full process of the complexity-aware training
+is shown in Fig. 6. Our approach ensures that the gradients of SE-
+SDENet are related to the required model complexity. This design
+enables SE-SDENet’s parameters to adapt effectively to different
+complexity requirements while maintaining high accuracy.
+5 PERFORMANCE EV ALUATION
+We evaluate SE-SDENet in three perspectives. First, we benchmark
+its accuracy, efficiency and stability in handling time series on a
+workstation computer across six datasets, including four tasks for
+time series forecasting and two tasks for time series classification.
+In addition, we evaluate the impact of violating Assumptions 1 and
+2. Next, we assess SE-SDENet’s accuracy and efficiency on edge
+devices. Finally, we evaluate its ability to adjust the time complexity
+at run-time.
+5.1 Benchmark of SE-SDENet
+Implementation. We conduct experiments on a workstation com-
+puter with an Intel Xeon Gold 6246 CPU and an NVIDIA RTX
+8000 GPU. We set the number of collocation points 𝐾 to 500. Im-
+plementation details for learning e𝑡 from x0 are covered in §4.2.
+A two-layer MLP with the tanh activation functions learns each
+weight corresponding to the Lagrange polynomial base.
+Baselines and datasets. Our experiments consider the follow-
+ing time series processing models:
+(1) SDENet and SE-SDENet have the same number of neurons,
+with each neuron satisfying a general SDE,d𝑢𝑡 = 𝑓 (𝑢𝑡 , 𝑡)d𝑡 +
+𝑔(𝑢𝑡 , 𝑡)db𝑡 . It solves the SDE with the 4th-order stochastic
+Runge–Kutta solver.
+(2) LTC [12] is a bio-inspired ODENet with each neuron satisfy-
+ing the ODE d𝜇𝑡
+d𝑡 = −𝜔 𝜇𝑡 + 𝑚𝑡 , where 𝑚𝑡 = 𝐴 (𝜇𝑡 ) · (𝑎 − 𝜇𝑡 ).
+The LTC has been proven to be BIBO stable [12].
+(3) CFC [11] approximates the ODE in LTC with the closed-
+form solution 𝜇𝑡 ≈ 𝐴(−𝜇𝑡 ) (𝜇0 − 𝑎)e− [𝜔+𝐴(𝜇𝑡 ) ]𝑡 + 𝑎. It is
+6x faster in inference when compared with LTC and can
+fit into a microcontroller (MCU) with only 256 KB static
+random-access memory (SRAM) [7].
+(4) TCN [3] is a convolutional neural network model that uses
+1D convolutional layers with causal padding to capture se-
+quential dependencies in time-series data.
+(5) TimesFM [8] is a pre-trained time-series foundation model
+with 500 million parameters. In the following experiments,
+the model is not fine-tuned for each task. Note that fine-
+tuning it takes 51x more time than training the SE-SDENet.
+Thus, the fine-tuning is impractical at edge devices. The
+training dataset of TimesFM includes data similar to the
+LibCity and ETT datasets used in our experiments.
+The accuracy metric of the time series forecasting task is the
+Mean Absolute Percentage Error (MAPE), defined as MAPE =
+1
+𝑛𝑇
+Í𝑛
+𝑖=1
+Í𝑇
+𝑡 =1
+∥y𝑖
+𝑡 − ˆy𝑖
+𝑡 ∥2
+2
+∥y𝑖
+𝑡 ∥2
+2
+, where y𝑖
+𝑡 is the 𝑖𝑡ℎ ground truth at time 𝑡,
+ˆy𝑖
+𝑡 is the predicted value, 𝑛 is the number of test samples and 𝑇 is
+the number of prediction steps. The accuracy metric of the time
+series classification task is the Top-1 Accuracy (T-ACC). We select
+datasets with different sampling rates to evaluate the SE-SDENet
+across different time series tasks.
+(1) OU Process is a simulated 1D Ornstein-Uhlenbeck process
+with 50,000 samples and a sampling interval of 0.01 seconds.
+The process is defined as 𝑑𝑥𝑡 = 𝜃 (𝛼 − 𝑥𝑡 )d𝑡 + 𝜎d𝑏𝑡 .
+(2) PPG-DaLiA [25] includes 30,000 photoplethysmography
+(PPG) samples with a sampling interval of 0.3 seconds for
+heart rate estimation.
+(3) LibCity [31] consists of 40,000 samples with a sampling
+interval of 15 minutes for point-based traffic flow prediction.
+(4) ETT [33] consists of 70,000 hourly-sampled energy con-
+sumption samples for energy demand forecasting.
+(5) HASC-PAC2016 [13] includes 19,172 samples collected by
+IMU on wrist with a sampling interval of 0.02 seconds for
+human activity recognition.
+(6) AMIGOS [22] includes electroencephalogram traces from
+40 subjects for emotion recognition, sampled at 128 Hz. Five
+bands of electroencephalogram data are used as input fea-
+tures. A sliding window with a 1-second window size and a
+0.2-second overlap is applied to segment the trace into input
+samples.
+Accuracy of SE-SDENet. We begin by evaluating the accuracy
+of SE-SDENet across the six datasets. The prediction step 𝑇 on the
+four forecasting datasets is set to 100, 60, 12, and 4, respectively. As
+shown in Table 1, SE-SDENet performs the best on the OU dataset,
+ETT dataset and AMIGOS dataset. For the PPG-DaliA dataset, LTC
+achieves the lowest MAPE (12.0%) and SE-SDENet achieves the
+second lowest result (13.3%). In the LibCity and HASC-PAC2016
+datasets, LTC marginally outperforms SE-SDENet by less than 1%.
+Overall, SE-SDENet consistently demonstrates strong performance
+across data with diverse sampling rates, particularly in scenarios
+with strong stochastic dynamics like hourly electric consumption.
+We also observe that, without fine tuning, the TimesFM cannot
+outperform other models.
+Furthermore, we analyze the effect of the number of prediction
+steps, 𝑇 , on the accuracy of the four forecasting tasks. Fig. 7 shows
+the impact of 𝑇 on accuracy. The MAPE of solver-free models, i.e.,
+SD-SDENet and CFC, increases by 4.1% and 5.92% on average when
+𝑇 increases, respectively. In contrast, LTC and SDENet show higher
+increases of 12.4% and 10.9%. Solver-free models avoid cumula-
+tive errors and the SE-SDENet’s BIBO stability ensures bounded
+prediction errors over time.
+Training and inference overhead of SE-SDENet. We bench-
+mark SE-SDENet regarding training resource usage and inference
+latency on the OU dataset. We exclude TimeFM as we do not fine-
+tune it. The training is conducted on the NVIDIA RTX8000 GPU
+until the loss converges (i.e.,L𝑎𝑐𝑐 drops below 10−2 for SE-SDENet,
+
+
+--- PAGE 8 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA Yimin Dai, Li-Lian Wang, and Rui Tan
+100 200 300
+5
+15
+25MAPE
+OU
+SE-SDENet SDENet LTC CFC TCN TimesFM
+30 60 90
+10
+17
+24
+PPG-DaLiA
+12 16 20
+10
+20
+30
+LibCity
+4 6 8
+20
+30
+40
+ETT
+Prediction Step
+Figure 7: Influence of the number of prediction steps 𝑇 on the accuracy.
+Table 1: Comparison of models across datasets in terms of
+MAPE (forecasting) and T-ACC (classification).
+SE-SDENet SDENet LTC CFC TCN T-FM
+OU 8.4% 10.1% 9.1% 11.7% 18.2% 21.7%
+PPG 13.3% 16.1% 12.0% 14.2% 14.3% 15.5%
+LibCity 15.7% 20.4% 15.3% 16.8% 19.7% 21.4%
+ETT 24.4% 27.7% 29.7% 31.2% 30.4% 27.7%
+HASC 0.795 0.782 0.811 0.791 0.754 0.767
+AMIGOS 0.765 0.742 0.712 0.723 0.687 0.494
+20 60 100
+Training Time (min)
+20
+30
+40GPU UseSE-SDENet
+SDENet
+CFC
+LSTM
+TCN
+LTC
+(a) GPU usage and training time
+50 100 150 200
+Inference Time (ms)
+12
+15
+20MAPE SE-SDENet
+SDENet
+CFC
+LSTM
+TCN
+LTC (b) MAPE VS Inference Time
+Figure 8: Benchmark of SE-SDENet on training and inference
+efficiency.
+0 20 40
+MAPE W/o Nosie
+0
+20
+40MAPE W Noise
+2cf c2
+g < 0
+2cf c2
+g > 0
+0 20 40
+MAPE W/o Nosie
+0
+20
+40MAPE W Noise
+SE-SDENet
+LTC
+Figure 9: Left: comparison of stability when the stability con-
+dition is met or not. Right: comparison of stability between
+SE-SDENet and LTC.
+MAPE in training drops below10−2 for other models). Fig. 8a shows
+SE-SDENet uses 24.4% GPU resources and the second shortest train-
+ing time. Fig. 8b indicates SE-SDENet achieves the lowest MAPE
+and the second shortest inference time, 9x faster than SDENet and
+comparable in efficiency to CFC, which uses an ODE with a closed-
+form solution in each neuron.
+2 4 6 8
+2
+7
+12
+17Acc Drop
+OU
+SE-SDENet LTC
+2 4 6 8
+PPG-DaLiA
+2 4 6 8
+LibCity
+2 4 6 8
+ETT
+Noise
+Figure 10: Accuracy drop of SE-SDENet and LTC under in-
+creasing noise level.
+300 700
+6
+12
+18Acc Drop
+OU
+SE-SDENet LTC
+60 180
+PPG-DaLiA
+15 75
+LibCity
+4 12
+ETT
+Prediction Step
+Figure 11: Accuracy drop of SE-SDENet and LTC under in-
+creasing prediction step with 4% relative noise intensity.
+Stability of SE-SDENet. Left part of Fig. 9 compares the perfor-
+mance of SE-SDENet when the sufficient condition (i.e.,2𝑐 𝑓 −𝑐2𝑔 ≤ 0)
+for BIBO stability is met or not on four datasets. We add Gaussian
+noise with a magnitude of 5% of the original data’s magnitude to
+the input. When the stability condition is satisfied, the MAPE of
+SE-SDENet on noisy data increases by 5.4% on average, which is
+just 0.4% higher than the noise magnitude. In contrast, when the
+condition is unsatisfied, the MAPE increases by 9.8% on average.
+We further compare the stability of SE-SDENet with that of LTC,
+which has been proven to satisfy BIBO stability [12]. The right part
+of Fig. 9 shows the MAPE of LTC on noisy data increases by 6.9%
+on average, which is higher than the 5.4% increase for SE-SDENet.
+In Fig. 10, we compare the stability of SE-SDENet and LTC under
+different noise levels. As noise intensity increases from 2% to 8%,
+SE-SDENet’s accuracy drops by an average of 8.45% across the four
+datasets, less than LTC’s 15.7% drop. Additionally, SE-SDENet’s
+accuracy decline rate decreases as noise intensity increases. Finally,
+we set the noise intensity to 4% and increase the number of predic-
+tion steps to investigate the effect of noise accumulation over many
+prediction steps. According to Theorem 1, in both the presence
+and absence of noise, the divergence between the two learned pro-
+cesses converges to a fixed distance. Consequently, as the number
+of prediction steps 𝑇 increases, the accuracy drop of SE-SDENet
+may decrease, as shown in Fig. 11. In contrast, LTC’s accuracy drop
+
+
+--- PAGE 9 ---
+Stochastic Differential Equation Networks for Time Series at Edge SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+100101102103104
+Rate of Change
+4
+12
+20MAPE
+Figure 12: Influence of data
+smoothness on accuracy.
+Wi-Fi IMU
+Modality
+50
+65
+80T-ACC
+Indoor Outdoor
+Figure 13: Effect of violating
+Assumption 2.
+does not exhibit any trend of decline, but instead, progressively
+increases as 𝑇 increases.
+5.2 Impact of Assumption Violations
+This section evaluates the influence of smoothness and the effect
+of violating Assumption 2 on the accuracy of SE-SDENet.
+Influence of data smoothness on the accuracy. The OU
+process dataset is generated from the SDE d𝑥𝑡 = 𝜃 (𝛼 − 𝑥𝑡 )d𝑡 +
+𝜎d𝐵𝑡 , where 𝜃 controls smoothness. We set 𝛼 = 1, 𝜎 = 𝜃
+2 , and
+vary 𝜃 from 1 to 10,000 to assess the effect of data smoothness on
+accuracy. Fig. 12 shows that SE-SDENet’s accuracy remains stable
+for 𝜃 between 1 and 100 and only decreases by 7.4% as𝜃 increases to
+10,000. This suggests that as long as the data remains continuous, its
+smoothness has a relatively minor impact on SE-SDENet’s accuracy.
+Effect of violating Assumption 2 on the accuracy. In IMU-
+based human recognition systems, noise is independent of human
+motion. However, in Wi-Fi-based human recognition systems, noise
+caused by the multi-path effect is influenced by movement and is
+more pronounced indoors than outdoors. As a result, Assumption 2
+is violated. Using the Vi-Fi dataset [ 4], we train SE-SDENet for
+human recognition based on IMU and Wi-Fi RSSI data, compar-
+ing indoor and outdoor accuracy to assess the impact of violating
+Assumption 2. Fig. 13 shows that the accuracy difference between
+indoor and outdoor environments for IMU-based SE-SDENet is
+2.3%, whereas for Wi-Fi-based SE-SDENet, indoor accuracy is 7.6%
+higher than outdoor accuracy. This indicates that violating Assump-
+tion 2 affects the accuracy of SCM, thereby affecting the accuracy
+of SE-SDENet.
+5.3 Evaluation in Edge Environments
+In this section, we deploy SE-SDENet on various edge devices to
+assess its performance in handling edge computing challenges.
+First, we demonstrate that SE-SDENet can run on highly resource-
+constrained devices, such as a microcontroller with only 256 KB
+SRAM. Next, we evaluate SE-SDENet’s throughput across different
+devices to verify its efficiency.
+Deployability on resource-constrained devices. In this sec-
+tion, we demonstrate that SE-SDENet can be deployed on resource-
+constrained devices by adjusting the number of collocation points
+𝐾 during the design phase. We test SE-SDENet on three microcon-
+trollers with SRAM ranging from 256 KB to 891 KB. We train SE-
+SDENet with different 𝐾 on a workstation computer and test it on
+the PPG-DaLiA dataset with 𝑇 = 15. We choose different 𝐾 to keep
+Table 2: Deploy on resource-constraint MCUs.
+Device RAM
+(KB) K Size
+(KB)
+RAM
+Use MAPE Noise
+MAPE
+Arduino
+Nano 33 256 30 29.1 49.3% 19.1% 20.9%
+STM32F7 331 50 39.3 56.7% 18.7% 20.1%
+STM32H7 891 80 71.0 50.5% 17.9% 18.8%
+SRAM usage at approximately 50% of each device’s available mem-
+ory. Table 2 shows the selected microcontrollers, corresponding
+𝐾, average run-time RAM usage, and average MAPE with or with-
+out noise. The results indicate that average SRAM usage remains
+close to 50% on each device, with accuracy decreased by 5.9%, 5.5%,
+and 4.7% only, compared with SE-SDENet trained with 𝐾 = 500.
+In §5.4, we will further analyze the impact of 𝐾 on SE-SDENet’s
+performance. Meanwhile, when the input contains Gaussian noise
+with a relative intensity of 3%, the accuracy drop of SE-SDENet
+on MCUs remains below 3%, demonstrating that SE-SDENet can
+directly handle noisy inputs on MCUs.
+Throughput on different devices. In this experiment, we run
+a single model per thread and execute multiple threads in parallel.
+The number of concurrently running models is gradually increased
+until the device’s computational resources are fully utilized. This
+setup simulates realistic edge computing environments, ensuring
+maximum resource utilization. For the setup, we use the STM32H7
+microcontroller and include three more powerful edge devices: an
+Android smartphone with a Snapdragon 865 CPU, a personal com-
+puter (PC) with an Intel Xeon W-2133 CPU, and the NVIDIA Jetson
+AGX Orin. We choose the LibCity dataset for this experiment and
+set 𝐾 to 50, 200, 300, and 500 across the four devices. Fig. 14 shows
+that when running a single model, SE-SDENet achieves approxi-
+mately 5.1×, 3.4×, 2.7×, and 3.1× higher throughput than SDENet
+on the four devices, respectively. When the available computational
+resources are not fully utilized by the parallel models, SE-SDENet
+achieves 6.6× higher throughput than SDENet on average. In the
+comparison, we include a vanilla RNN with only three layers, de-
+noted by vRNN, as a new baseline to achieve the upper bound
+of the throughput. Note that the vRNN achieves a low accuracy
+(42.9% MAPE) on the LibCity dataset. On four different devices,
+the throughput of SE-SDENet reaches 59%, 79%, 81%, and 89% of
+the throughput of vRNN, respectively. Compared with CFC, which
+utilizes a closed-form solution, the throughput of SE-SDENet differs
+from that of CFC by no more than ±5.1%. The result highlights
+SE-SDENet’s small inference latency and small memory footprint,
+which are critical for edge environments.
+5.4 Influence of 𝐾
+This section analyzes the impact of the number of collocation points
+𝐾 on the efficiency and accuracy of SE-SDENet.
+Influence of 𝐾 on the efficiency. We first evaluate the in-
+fluence of 𝐾 on the time for solving the optimization problem for
+selecting the optimal collocation points. When 𝐾 increases from 50
+to 1100, the time for solving the problem increases by 6.4×, 5.1×,
+and 3.1× on the Android smartphone, the CPU-based PC, and the
+GPU-powered Jetson Orin, respectively. When 𝐾 = 1100, the max-
+imum solving latency on the phone is 106 ms. We then evaluate
+
+
+--- PAGE 10 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA Yimin Dai, Li-Lian Wang, and Rui Tan
+1 2 3
+0
+3
+6
+9T.P (p/s)
+STM32F7
+1 2 3 4 5 6
+0
+50
+100
+150
+Android
+1 3 5 7 9
+0
+80
+160
+240
+320
+PC-CPU
+1 3 5 7 9 11 13
+100
+350
+600
+850
+Jetson Orin
+Number of concurrently running models
+SE-SDENet CFC vRNN SDENet TCN
+Figure 14: Throughput comparison of SE-SDENet, SDENet, TCN, CFC, RNN across different edge devices as the number of
+concurrently running models increases.
+Table 3: Inference time and CPU/GPU usage for different
+numbers of collocation points.
+K Inference Time (ms) Avg CPU/GPU Usage
+Phone PC Jetson Phone PC Jetson
+50 2.1 1.28 0.71 7.4% 1.9% 2.1%
+100 3.5 3.66 1.6 10.1% 3.2% 2.7%
+300 11.8 8.23 4.7 13.2% 6.3% 4.1%
+500 43.2 20.25 8.1 17.2% 9.5% 7.2%
+700 65.3 34.3 14.4 22.1% 11.6% 9.1%
+900 97.2 70.5 26.4 29.8% 12.5% 10.3%
+1100 124.3 87.8 38.7 39.4% 15.3% 12.4%
+the inference latency and corresponding GPU/CPU usage for vary-
+ing 𝐾 values on the PPG-DaLiA dataset. The CPU/GPU usages on
+the three devices are measured by the dumpsys service, the psutil
+library, and the tegrastats utility, respectively. The number of pre-
+diction steps is 90. Table 3 presents the results obtained on three
+different devices. For inference time, when 𝐾 increases from 100
+to 500, the inference latency increases by 9.6×, 5.5×, and 5.1× on
+the three devices, respectively. Similarly, the CPU/GPU usage in-
+creases by 1.7×, 3.9×, and 3.8× on the three devices, respectively.
+These results demonstrate that changes in the number of colloca-
+tion points significantly impact inference time and computational
+resource usage, providing opportunities for adjusting the inference
+delay and resource usage by dynamically adjusting the number of
+collocation points.
+Influence of 𝐾 on the accuracy. We examine the impact of
+adjusting 𝐾 on accuracy during testing and compare our method of
+adjusting 𝐾 with uniformly sampling 𝐾 collocation points. During
+training, the maximum 𝐾 is set to 600. Fig. 15 shows that as 𝐾
+decreases during testing, our method consistently achieves lower
+average MAPE than uniform sampling. The blue dashed line repre-
+sents the MAPE at 𝐾 = 600. When 𝐾 decreases to 500, 400, 300, and
+200, MAPE only increases by 1.07%, 1.89%, 2.12%, and 2.93% on aver-
+age, respectively. However, as shown in Table 3, the computational
+resource usage of SE-SDENet can be reduced by approximately 50%,
+and the latency decreases by around 70% when 𝐾 is reduced from
+600 to 200. This demonstrates that reducing 𝐾 can significantly
+lower computational cost with minimal impact on average accu-
+racy. This is achieved by the complexity-aware training framework,
+which optimizes the SE-SDENet’s weights based on different time
+complexity requirements. In the meantime, we also observe greater
+accuracy fluctuations as 𝐾 decreases. At 𝐾 = 200, the average
+MAPE variance is 2.4%, compared with 0.94% at𝐾 = 600. Due to the
+reduced 𝐾, the chosen collocation points cannot cover the entire
+range of et, leading to accuracy fluctuation for some samples.
+5
+10
+15
+20MAPE
+OU
+Ours Uniform
+10
+20
+30MAPE
+PPG-DaLiA
+Ours Uniform
+1 2 3 4 5
+#Collo-Points (102)
+10
+20
+30MAPE
+LibCity
+Ours Uniform
+1 2 3 4 5
+#Collo-Points (102)
+10
+20
+30MAPE
+ETT
+Ours Uniform
+Figure 15: Comparison between the complexity-aware frame-
+work and uniform sampling methods. The blue line indicates
+MAPE at 𝐾 = 600.
+0 50 100
+-15
+0
+15
+Rel Diff
+STM32H7
+0 50 100
+Phone
+0 50 100
+PC
+0 50 100
+Jetson
+Required Latency (ms)
+Figure 16: The relative differences between the actual latency
+and the required latency.
+5.5 Evaluation of SE-SDENet’s Complexity
+Adjustment Ability
+This section evaluates whether SE-SDENet can adjust its complexity
+at run-time to meet system latency requirements. First, we profile
+the deployment device to establish the relationship between 𝐾 and
+the corresponding latency on that device. The works [10, 28], which
+design faster modeling of execution time on specific devices, can
+serve as a component of our system. We test the OU process dataset
+on four devices, with specified latency requirements ranging from
+10 ms to 100 ms. On the four devices, the maximum values of 𝐾
+are 140, 1000, 1500, and 3000, respectively. In Fig. 16, we show the
+relative differences between the actual latency and the required
+latency. The maximum relative differences observed across the four
+devices are 7.1%, 11.1%, 8.3%, and 8.8%, respectively. Even on the
+Jeston Orin, with a wide adjustable range of 𝐾, the average relative
+difference maintains below 4.71%.
+
+
+--- PAGE 11 ---
+Stochastic Differential Equation Networks for Time Series at Edge SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+(a) Robot car and sensors.
+0 1 2 3
+#PED
+0
+40
+80
+120Time (s) (b) #detected pedestrians.
+Figure 17: Experiment settings.
+6 CASE STUDY: RUN-TIME MODEL
+COMPLEXITY ADJUSTMENT
+This section considers an autonomous robot scenario where model
+complexity should be dynamically adjusted at run-time to meet com-
+putational and throughput constraints. Fig. 17a shows the robotic
+car we use to collect data from two cameras, an IMU, and motor
+power data from Robot Operating System (ROS) during operation.
+We use the YOLOv8-tiny model to process camera data and train
+an SE-SDENet to predict IMU-measured acceleration in two di-
+rections based on motor power in the front and back of the car.
+In an autonomous driving scenario, the system adapts to varying
+environments by utilizing different sensor data, leading to fluctua-
+tions in available resources. To simulate this setup, we process only
+the main camera data when fewer than 2 pedestrians are detected;
+otherwise, we also process the side camera for additional environ-
+mental sensing until fewer than 2 pedestrians are detected. Fig. 17b
+shows the pedestrian count in the test period. All data is processed
+on a Jetson Orin, where we require SE-SDENet’s throughput to
+remain above 55 samples per second (sps) while ensuring GPU
+usage stays within available resources.
+Fig. 18 shows SE-SDENet’s latency and GPU usage on the Jetson
+for different 𝐾. At run-time, we select the maximum 𝐾 that meets
+both resource and throughput constraints based on the profiling
+result. The first row of Fig. 19 plots the available GPU resource and
+the GPU resource used by the SE-SDENet in 120 seconds. When
+available GPU resource decreases at around the 19-second and 77-
+second marks due to the activation of the second YOLO model,
+SE-SDENet adjusts its model complexity, maintaining at least a
+2.4% gap between consumed resource and available resource. The
+second row of Fig. 18 shows the corresponding throughput. SE-
+SDENet maintains a minimum throughput of 49.7 sps and achieves
+at least 55 sps throughput in 90.09% of measurements. The third
+row shows that the MAE fluctuations remain within 3.7, and the
+model maintains an average MAE of 6.1.
+7 DISCUSSION
+Building a foundation model for time series processing based on
+SE-SDENet is an interesting research direction, as it can reduce
+1 3 5 7 9
+K (102)
+0
+20
+40Delay(ms)
+1 3 5 7 9
+K (102)
+4
+8
+12GPU Use%
+Figure 18: Latency and GPU usage profiling with different 𝐾.
+5
+20
+35GPU %
+Available Used
+50
+60
+70T.P (sps)
+0 20 40 60 80 100 120
+Time (s)
+4
+9MAE
+Figure 19: Run-Time GPU usage, throughput, and MAE in
+120 seconds.
+the resource usage of foundation models. Our experiments show
+that increasing the number of collocation points quickly reaches
+a saturation point in accuracy improvement. However, we find
+that stacking SE-SDENet enhances long-term sequence prediction
+accuracy at the cost of reduced stability. The decline in stability
+may be due to the introduction of excessive randomness. Enhancing
+the stability of SE-SDENet at the scales of billions of parameters
+will be beneficial for constructing a foundation model based on
+SE-SDENet. On the other hand, our current implementation adjusts
+SE-SDENet’s complexity at fixed intervals to meet computational
+constraints. We believe that leveraging prior knowledge of resource
+consumption on edge devices to adaptively adjust the frequency
+of model complexity updates will facilitate the deployment of SE-
+SDENet on resource-rich devices.
+8 CONCLUSION
+This paper presents SE-SDENet, a novel framework that achieves
+stability, efficiency, and adaptability for continuous-time neural
+networks deployed on edge devices. Our theoretical framework
+guarantees SE-SDENet’s stability during training. In addition, the
+complexity-aware training and inference framework allows SE-
+SDENet to achieve high throughput and gives SE-SDENet the ability
+to dynamically adjust model complexity in response to varying
+resource constraints.
+ACKNOWLEDGMENTS
+This research is supported by the Singapore Ministry of Education
+under its AcRF Tier-1 grants RT14/22 and RG88/22.
+
+
+--- PAGE 12 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA Yimin Dai, Li-Lian Wang, and Rui Tan
+REFERENCES
+[1] Mohammad Arif Ul Alam, Nirmalya Roy, and Archan Misra. 2019. Tracking
+and behavior augmented activity recognition for multiple inhabitants. IEEE
+Transactions on Mobile Computing 20, 1 (2019).
+[2] Pandarasamy Arjunan, Harshad D. Khadilkar, Tanuja Ganu, Zainul M. Charbi-
+wala, Amarjeet Singh, and Pushpendra Singh. 2015. Multi-User Energy Con-
+sumption Monitoring and Anomaly Detection with Partial Context Information.
+BuildSys (2015).
+[3] Shaojie Bai, J. Zico Kolter, and Vladlen Koltun. 2018. An Empirical Evaluation of
+Generic Convolutional and Recurrent Networks for Sequence Modeling. arXiv
+(2018).
+[4] Bryan Bo Cao, Abrar Alali, Hansi Liu, Nicholas Meegan, Marco Gruteser, Kristin
+Dana, Ashwin Ashok, and Shubham Jain. 2022. Vitag: Online wifi fine time
+measurements aided vision-motion identity association in multi-person environ-
+ments. SECON (2022).
+[5] Ngoc Huy Chau, Éric Moulines, Miklos Rásonyi, Sotirios Sabanis, and Ying Zhang.
+2021. On stochastic gradient langevin dynamics with dependent data streams:
+The fully nonconvex case. SIAM Journal on Mathematics of Data Science 3, 3
+(2021).
+[6] Ricky TQ Chen, Yulia Rubanova, Jesse Bettencourt, and David K Duvenaud. 2018.
+Neural ordinary differential equations. NeurIPS (2018).
+[7] Yimin Dai and Rui Tan. 2024. FedCFC: On-Device Personalized Federated Learn-
+ing with Closed-Form Continuous-Time Neural Networks. IPSN (2024).
+[8] Abhimanyu Das, Weihao Kong, Rajat Sen, and Yichen Zhou. 2024. A decoder-only
+foundation model for time-series forecasting. ICML (2024).
+[9] Thomas Hakon Gronwall. 1919. Note on the derivatives with respect to a param-
+eter of the solutions of a system of differential equations. Annals of Mathematics
+20, 4 (1919).
+[10] Jussi Hanhirova, Teemu Kämäräinen, Sipi Seppälä, Matti Siekkinen, Vesa
+Hirvisalo, and Antti Ylä-Jääski. 2018. Latency and throughput characterization
+of convolutional neural networks for mobile computer vision. MMSys (2018).
+[11] Ramin Hasani, Mathias Lechner, Alexander Amini, Lucas Liebenwein, Aaron
+Ray, Max Tschaikowski, Gerald Teschl, and Daniela Rus. 2022. Closed-form
+continuous-time neural networks. Nature Machine Intelligence 4, 11 (2022).
+[12] Ramin Hasani, Mathias Lechner, Alexander Amini, Daniela Rus, and Radu Grosu.
+2021. Liquid time-constant networks. AAAI (2021).
+[13] Haruyuki Ichino, Katsuhiko Kaji, Ken Sakurada, Kei Hiroi, and Nobuo Kawaguchi.
+2016. HASC-PAC2016: large scale human pedestrian activity corpus and its
+baseline recognition. UbiComp (2016).
+[14] Kiyosi Itô. 1951. On a formula concerning stochastic differentials. Nagoya
+Mathematical Journal 3, 4 (1951).
+[15] Qiyu Kang, Yang Song, Qinxu Ding, and Wee Peng Tay. 2021. Stable neural
+ode with lyapunov-stable equilibrium points for defending against adversarial
+attacks. NeurlPS (2021).
+[16] William Karush. 1939. Minima of functions of several variables with inequalities
+as side constraints. M. Sc. Dissertation. Dept. of Mathematics, Univ. of Chicago
+(1939).
+[17] Jacob Kelly, Jesse Bettencourt, Matthew J Johnson, and David K Duvenaud. 2020.
+Learning differential equations that are easy to solve. NeurlPS (2020).
+[18] Patrick Kidger, James Foster, Xuechen Li, and Terry J Lyons. 2021. Neural sdes
+as infinite-dimensional gans. ICLR (2021).
+[19] Eugene Lee and Chen-Yi Lee. 2021. PPG-based smart wearable device with
+energy-efficient computing for mobile health-care applications. IEEE Sensors
+Journal 21, 12 (2021).
+[20] Hsueh-Ti Derek Liu, Francis Williams, Alec Jacobson, Sanja Fidler, and Or Litany.
+2022. Learning smooth neural functions via lipschitz regularization. SIGGRAPH
+(2022).
+[21] Steffan Lloyd, Rishad A. Irani, and Mojtaba Ahmadi. 2020. Using Neural Networks
+for Fast Numerical Integration and Optimization. IEEE Access 8, 4 (2020).
+[22] Juan Abdon Miranda-Correa, Mojtaba Khomami Abadi, Nicu Sebe, and Ioannis
+Patras. 2018. AMIGOS: A Dataset for Affect, Personality and Mood Research on
+Individuals and Groups. IEEE Transactions on Affective Computing 12, 3 (2018).
+[23] YongKyung Oh, Dong-Young Lim, and Sungil Kim. 2024. Stable neural stochastic
+differential equations in analyzing irregular time series data. arXiv (2024).
+[24] Michael Poli, Stefano Massaroli, Atsushi Yamashita, Hajime Asama, and Jinkyoo
+Park. 2020. Hypersolvers: Toward fast continuous-depth models. NeurlPS (2020).
+[25] Indlekofer Ina Reiss, Attila and Philip Schmidt. 2019. PPG-DaLiA. UCI Machine
+Learning Repository.
+[26] Jie Shen, Tao Tang, and Li-Lian Wang. 2011.Spectral methods: algorithms, analysis
+and applications. Springer Science & Business Media.
+[27] Bernard W Silverman. 2018. Density estimation for statistics and data analysis .
+Routledge.
+[28] Tianxiang Tan and Guohong Cao. 2021. Efficient execution of deep neural
+networks on mobile devices with npu. IPSN (2021).
+[29] A Vaswani. 2017. Attention is all you need. NeurlPS (2017).
+[30] Aladin Virmaux and Kevin Scaman. 2018. Lipschitz regularity of deep neural
+networks: analysis and efficient estimation. NeurlPS (2018).
+[31] Jingyuan Wang, Jiawei Jiang, Wenjun Jiang, Chao Li, and Wayne Xin Zhao. 2021.
+LibCity: An Open Library for Traffic Prediction. SIGSPATIAL (2021).
+[32] Xin Wang and Edward K Blum. 1992. Discrete-time versus continuous-time
+models of neural networks. J. Computer and System sciences 45, 1 (1992).
+[33] Haoyi Zhou, Shanghang Zhang, Jieqi Peng, Shuai Zhang, Jianxin Li, Hui Xiong,
+and Wancai Zhang. 2021. Informer: Beyond Efficient Transformer for Long
+Sequence Time-Series Forecasting. AAAI (2021).
+A PROOF OF THEOREM 1
+Proof. Suppose z0 ∈ R 𝑑 and y0 ∈ R 𝑑 are initial values of the
+dynamic dx𝑡 = 𝑓 (x𝑡 , 𝑡)d𝑡 +𝑔(x𝑡 , 𝑡)db𝑡 and z𝑡 ∈ R 𝑑 and y𝑡 ∈ R 𝑑 are
+the corresponding values at timestamp 𝑡. Considering the process
+r𝑡 = z𝑡 − y𝑡 , we first compute the value of ∥r𝑡 ∥2. Based on Itô’s
+lemma [14] for the function 𝑓 (r𝑡 ) = ∥r𝑡 ∥2 = r⊤
+𝑡 r𝑡 , we have:
+d∥r𝑡 ∥2 = 2r⊤
+𝑡 (𝑑z𝑡 − 𝑑y𝑡 ) + Tr((𝑔(z𝑡 ) − 𝑔(y𝑡 )) ⊤ (𝑔(z𝑡 ) − 𝑔(y𝑡 ))) d𝑡 .
+Substituting the expressions for 𝑑z𝑡 and 𝑑y𝑡 into the above expes-
+sion gives d∥r𝑡 ∥2 = 2r⊤
+𝑡 (𝑓 (z𝑡 ) − 𝑓 (y𝑡 )) d𝑡 +
+2r⊤
+𝑡 (𝑔(z𝑡 )db𝑡 − 𝑔(y𝑡 )𝑑b𝑡 ) +Tr((𝑔(z𝑡 ) −𝑔(y𝑡 )) ⊤ (𝑔(z𝑡 ) −𝑔(y𝑡 ))) d𝑡 .
+Take expectation on both sides and note that expectation of the
+terms involving db𝑡 vanishes to zero due to zero mean of the b𝑡 ,
+we obtain d
+d𝑡 E∥r𝑡 ∥2 = E
+
+Tr((𝑔(z𝑡 ) − 𝑔(y𝑡 )) ⊤ (𝑔(z𝑡 ) − 𝑔(y𝑡 )))
+
++
+2E
+
+r⊤
+𝑡 (𝑓 (z𝑡 ) − 𝑓 (y𝑡 ))
+
+. Based on Assumption 1, there are con-
+stants 𝑐 𝑓 and 𝑐𝑔 such that ∥𝑓 (z𝑡 ) − 𝑓 (y𝑡 ) ∥ ≤ 𝑐 𝑓 ∥r𝑡 ∥, and ∥𝑔(z𝑡 ) −
+𝑔(y𝑡 ) ∥ ≤ 𝑐𝑔 ∥r𝑡 ∥. Therefore, we can bound the left side of the ex-
+pectation by d
+d𝑡 E∥r𝑡 ∥2 ≤ 2𝑐 𝑓 E∥r𝑡 ∥2 + 𝑐2𝑔E∥r𝑡 ∥2. By applying Gron-
+wall’s inequality [9], we obtain E∥r𝑡 ∥2 ≤ E∥r0 ∥2𝑒 (2𝑐 𝑓 +𝑐2
+𝑔 )𝑡 . Based
+on the relationship between the W2 distance and the 𝐿2 distance,
+we have W2 (z𝑡 , y𝑡 ) ≤ W2 (z0, y0)𝑒
+
+1
+2 (2𝑐 𝑓 −𝑐2
+𝑔 )𝑡
+
++ 𝑒𝑐2
+𝑔𝑡 W2 (z0, y0).
+In what follows, we show that there exists an upper bound for
+𝑒𝑐2
+𝑔𝑡 W2 (z0, y0), denoted by Υ. Assume that z0 and y0 are the so-
+lutions of dˆx𝑡 = 𝑔( ˆx𝑡 , 𝑡)db𝑡 at time ˆ𝑡, with initial values ˆz and ˆy,
+respectively. The diffusion function 𝑔 is identical to that of the
+original process. To make this proof self-contained, we restate two
+existing results as the following two lemmas to establish an upper
+bound for W2 (z0, y0).
+Lemma 1 (Theorem 2.3 in [ 5]). If ∃𝑎 > 0 and a Lyapunov
+function 𭟋(·), such that ∀ˆxt, 1
+2 Tr
+
+𝑔 ( ˆxt, 𝑡) 𝑔 ( ˆxt, 𝑡)𝑇 ∇2
+ˆxt
+𭟋( ˆxt)
+
++ 𝜕𭟋
+𝜕𝑡 ≤ 𝑎𭟋( ˆxt), then ∃𝑏 > 0, such that W1,2 (𭟋(z𝑡 ), 𭟋 (y𝑡 )) ≤
+𝑏𝑒 −𝑎𝑡 W1,2 (𭟋(ˆz0), 𭟋 ( ˆy0))). The W1,2 is the geometric ergodicity of
+the SDE.
+Lemma 2 (Theorem 3.5 in [23]). Given a Lyapunov function 𭟋(·),
+W2 (z𝑡 , y𝑡 ) ≤
+√︁
+2W1,2 (𭟋(z𝑡 ), 𭟋(y𝑡 )) .
+Based on the above two lemmas, if ∃𝑎 > 0 and a Lyapunov
+function 𭟋(·) satisfies the condition in Lemma 2 , then ∃𝑏, such
+that
+√︁
+2W1,2 (𭟋(z0), 𭟋(y0)) ≤ 𝑒 − 1
+2 𝑎𝑡√︁
+2𝑏W1,2 (𭟋(ˆz), 𭟋 ( ˆy)). There-
+fore, we have W2 (z0, y0) ≤ 𝑒 − 1
+2 𝑎𝑡√︁
+2𝑏W1,2 (𭟋(ˆz), 𭟋 ( ˆy)). Next, we
+verify that setting 𝑎 = 2𝑐2𝑔 and 𭟋( ˆx) = ∥ ˆx∥2 satisfies the condi-
+tion in Lemma 2. Simplifying the left side of the condition gives
+1
+2 Tr
+
+𝑔 (xt) 𝑔 (xt)𝑇 ·2Id
+
+= 𝑑 ·𝑔 (xt) 𝑔 (xt)𝑇 ≤ 𝑐2𝑔 ∥x𝑡 ∥2 = 𝑎𭟋(x𝑡 ).
+Therefore, we have𝑒𝑐2
+𝑔𝑡 W2 (z0, y0) ≤ 𝑒𝑐2
+𝑔𝑡 𝑒 − 1
+2 𝑎𝑡√︁
+2𝑏W1,2 (𭟋(ˆz), 𭟋 ( ˆy))
+=
+√︁
+2𝑏W1,2 (𭟋(ˆz), 𭟋 ( ˆy)). We defineΥ =
+√︁
+2𝑏 W1,2 (𭟋(´z), 𭟋( ´y)), which
+completes the proof. □

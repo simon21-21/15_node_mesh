@@ -1,0 +1,2187 @@
+
+--- PAGE 1 ---
+1
+From Novice to Expert: Cost-Aware Bandits for
+Evolving Worker Performance in Crowdsensing
+Yin HuangStudent Member, IEEEQingsong LiuMember, IEEEJie XuSenior Member, IEEE
+Abstract—Mobile crowdsensing (MC) recruits mobile users to perform sensing tasks using their smartphones, enabling large-scale
+applications such as traffic monitoring and environmental sensing. A fundamental challenge is online worker recruitment under
+uncertainty, where the platform must learn workers’ sensing performance while operating with a limited budget. Existing
+learning-based MC recruitment methods typically assume that each worker’s sensing quality is stationary with a fixed mean over time.
+In practice, however, worker performance often improves with experience and eventually stabilizes, while the incurred sensing cost can
+be unknown in advance due to time-varying device and context states. In this paper, we study a budget-constrained online recruitment
+problem in which the platform selects one worker in each round, observes the sensing quality and incurred cost, where the expected
+sensing quality of each worker increases with experience and eventually converges to a plateau, and repeats until the budget is
+exhausted. We formulate this problem as a structured bandit model where each worker’s expected reward evolves according to an
+unknown increasing-then-converging function of its participation count, and each worker has an unknown expected cost. We develop a
+cost-aware online learning framework that jointly learns evolving reward trajectories and heterogeneous costs, detects performance
+saturation, and allocates the limited budget to maximize long-term sensing utility. We provide theoretical performance guarantees and
+validate the proposed approach through extensive experiments, demonstrating consistent improvements over baselines that ignore
+experience-driven dynamics or assume known costs.
+Index Terms—Crowdsourcing, Multi-armed Bandits, Worker Selection, Budget Constraints.
+✦
+1 INTRODUCTION
+M
+Obile crowdsensing (MC) has emerged as a power-
+ful paradigm for collecting data from widespread
+locations via everyday mobile devices [1]. By leveraging
+the sensors and connectivity of ubiquitous smartphones,
+MC enables large-scale sensing applications that would be
+infeasible for any single user. For instance, MC platforms
+have been used to monitor city traffic, measure urban noise
+and pollution levels, and map wireless network coverage.
+In a typical MC system, a central platform recruits a crowd
+of smartphone users (workers) to perform sensing tasks,
+aggregating their contributions to build rich spatiotempo-
+ral datasets. The success of such applications hinges on
+effective worker recruitment, selecting the right participants
+to maximize data quality under practical constraints like
+limited budgets and heterogeneous device capabilities.
+Despite extensive research on MC recruitment and
+task allocation algorithms, most prior models assume that
+each worker’s sensing performance is fixed or stationary
+over time. In reality, however, participant performance can
+evolve as they gain experience. Just as crowdworkers on on-
+line platforms learn and improve with each task completed,
+MC participants may become more proficient at sensing
+tasks through repeated participation. Empirical evidence
+from crowdsourcing supports this learning effect: for exam-
+•Y. Huang and J. Xu are with the Department of Electrical and Computer
+Engineering, University of Florida. Email:{yin.huang, jie.xu}@ufl.edu.
+•Q. Liu is with the Manning College of Information and Com-
+puter Sciences, University of Massachusetts Amherst. Email: qing-
+songliu@umass.edu.
+ple, the accuracy of Topcoder developers [2] was observed
+to increase significantly with the number of tasks completed
+before eventually stabilizing at a high level. We model this
+behavior by assuming that each worker’s expected reward
+follows anincreasing-then-convergingtrajectory, a structure
+that captures both early-stage learning and eventual per-
+formance saturation. This suggests a crucial gap in current
+crowdsensing frameworks: worker improvement dynamics
+are largely ignored. Failing to account for learning means
+existing approaches may undervalue novice workers who
+could become top-performers with more experience, or
+overcommit to individuals who have already reached their
+performance plateau.
+While prior work has leveraged multi-armed bandit
+(MAB) frameworks for modeling worker selection in MC
+systems [3], [4], [5], these formulations typically assume
+that each worker’s quality is stationary and represented
+by a fixed, unknown reward parameter. In this work, we
+consider a mobile crowdsensing system with a small, fixed
+pool of participants in which each task is assigned to one
+worker, a setting motivated by short-term campaigns built
+from location-specific microtasks, such as street-issue verifi-
+cation (e.g., potholes or broken street lights), in-store retail
+audits (e.g., price checks or on-shelf availability checks),
+and localized environmental measurements (e.g., noise or
+air-quality readings), where the platform naturally operates
+over a bounded set of currently available participants and
+each assignment corresponds to a single report, visit, or
+measurement [3], [6], [7], [8], [9]. In each round, the plat-
+arXiv:2607.13546v1  [cs.LG]  15 Jul 2026
+
+
+--- PAGE 2 ---
+2
+form assigns the sensing task to a worker, observes the
+obtained sensing quality and the incurred cost, and then
+updates its recruitment policy for subsequent rounds; the
+process terminates when the cumulative cost exhausts the
+total budget. Under this sequential decision process, the
+platform must balance exploration and exploitation since
+both workers’ sensing quality and recruitment cost are
+initially unknown. The budget constraint further amplifies
+the cost of exploration because every trial consumes lim-
+ited resources. Moreover, workers’ sensing quality is non-
+stationary and personalized: a worker may improve with
+experience during early participation and then gradually
+stabilize, while different workers can exhibit different learn-
+ing speeds and plateau levels. Finally, we also consider
+unknown costs in a realistic manner. In practice, a worker’s
+effective sensing cost depends on its instantaneous device
+and context state, such as battery level, network conditions,
+and surrounding environment; thus, even if the platform
+adopts a pre-specified cost function, the worker-specific cost
+parameter is not known a priori and is estimated by the
+worker in each round based on these factors, making the
+platform learn the expected cost online.
+In this paper, we formulate the online worker selec-
+tion problem as a structured bandit setting in which each
+worker’s expected sensing quality evolves according to
+an unknown, increasing-then-converging function, and ex-
+pected cost incurs a fixed but unknown cost. The goal is to
+allocate a finite task budget across workers to maximize the
+cumulative qualities obtained. This setting requires not only
+resolving uncertainty and learning heterogeneous costs, but
+also modeling each worker’s full learning trajectory, includ-
+ing their initial skill level, rate of improvement, and con-
+vergence point. To address this, we develop a cost-sensitive
+extension of theTime-Increasing Upper Confidence Bound(TI-
+UCB) algorithm, called CATI-UCB, which is designed to
+operate under structured reward dynamics and budget con-
+straints. CATI-UCB combines three core components: it uses
+a reward-cost ratio to guide exploration and exploitation;
+it fits an online linear model to estimate each worker’s
+early learning behavior; and it employs change-point detec-
+tion to identify when learning saturates. These components
+work together to adaptively prioritize workers based on
+their long-term efficiency rather than short-term reward.
+We prove that CATI-UCB achieves sublinear regret relative
+to the optimal policy, and we empirically demonstrate that
+it significantly outperforms existing baselines that ignore
+temporal reward structure or assume stationarity.
+In summary, our main contributions are as follows:
+•We formulate a new online worker selection prob-
+lem in crowdsourcing where each worker’s ex-
+pected reward follows an unknown, increasing-then-
+converging function, and expected cost incurs a
+fixed but unknown cost. This setting captures real-
+istic worker learning dynamics and introduces new
+algorithmic challenges beyond standard stationary
+bandit models.
+•We propose CATI-UCB, a structured bandit al-
+gorithm that jointly addresses uncertainty, cost-
+awareness, and non-stationary reward dynamics.
+The algorithm estimates each worker’s learning
+curve via online linear regression, detects perfor-
+mance saturation through change-point detection,
+and selects workers based on an upper confidence
+bound of the reward-to-cost ratio.
+•We prove that CATI-UCB achieves logarithmic re-
+gret compared with the optimal policy under non-
+stationary rewards.
+•We evaluate CATI-UCB through extensive synthetic
+experiments that model realistic worker learning pat-
+terns. The results show that CATI-UCB consistently
+outperforms baseline methods.
+2 RELATED WORK
+Mobile Crowdsensing and worker recruitment:Mobile
+crowdsensing (MC) studies how to recruit mobile users
+to perform sensing tasks under uncertainty, and a large
+body of work has formulated worker recruitment as an
+online learning problem using multi-armed bandits or re-
+lated frameworks to handle unknown worker quality, lim-
+ited budget, and incentive constraints [4], [5], [10], [11],
+[12], [13], [14], [15]. Recent studies have further broadened
+the scope of MC recruitment, for example by addressing
+insufficient participation through social-network-assisted
+recruitment [16] or by studying dynamic online dispatch
+under time-varying resource-quality tradeoffs [3]. This line
+of work typically studies sequential server-assigned recruit-
+ment under newly observed feedback, which is also the
+setting considered in this paper. However, most existing
+learning-based MC formulations either assume stationary
+worker quality or focus on other uncertainties such as truth
+discovery, trust/reputation, requester-side uncertainty, or
+incentive design [10], [11], [13], [14], [15]. In contrast, our
+work focuses on a different source of non-stationarity: a
+worker’s expected sensing reward improves with repeated
+participation and eventually saturates. Motivated by em-
+pirical evidence on skill improvement [2], we model each
+worker’s expected reward as anincreasing-then-converging
+function of participation count, while simultaneously learn-
+ing worker costs online under a finite budget.
+Non-stationary Bandits:The increasing-then-
+converging reward trend studied in our work is closely
+related to the non-stationary bandit literature, which
+addresses changing reward distributions over time [17],
+[18]. Existing approaches typically assume either piecewise-
+stationary [19], [20], [21] or smoothly-varying [21], [22]
+rewards, and adapt through sliding windows, change-point
+detection, or discounting techniques. More recently, rested
+bandits [23], [24], [25] have been proposed, where rewards
+depend on how often an arm is pulled, capturing trends
+like skill acquisition. Some works model monotonic or
+increasing reward patterns [26], [27], but most of these
+methods assume simplified or deterministic trends and
+
+
+--- PAGE 3 ---
+3
+do not explicitly model the increasing-then-converging
+pattern observed in skill-based tasks. The recent work [28]
+considers an increasing-then-converging structure similar
+to ours, but focuses on model selection and does not
+address budget constraints. In contrast, our work integrates
+the increasing-then-converging structure with cost-sensitive
+online learning under a finite budget, enabling more
+efficient resource allocation.
+Bandits with Knapsack:“Bandits with knapsack”
+(BwK) extends the multi-armed bandit problem to settings
+with limited resources, aiming to maximize total rewards
+under a budget constraint [29], [30], [31]. Applications in-
+clude dynamic pricing [32], procurement [33], and pay-per-
+click ad allocation [34]. BwK research can be broadly catego-
+rized into stochastic and adversarial settings. In the stochas-
+tic case, where each arm follows a fixed but unknown
+distribution [29], [35], [36], [37], optimal regret bounds have
+been achieved by successive elimination [29], UcbBwK [35],
+and primal-dual algorithms [37]. In the adversarial case, re-
+wards can be manipulated by an adversary [38], [39]. Recent
+work also explores non-stationary BwK [40]. However, these
+methods generally do not account for the increasing-then-
+converging patterns observed in skill-based tasks, leading
+to suboptimal performance. In contrast, our CATI-UCB
+explicitly models this trend and adaptively detects conver-
+gence points under budget constraint, outperforming prior
+approaches both theoretically and empirically in online
+worker recruitment.
+3 SYSTEMMODEL
+We consider a mobile crowdsensing (MC) setting in which
+a requester launches a short-term sensing campaign with a
+fixed budget, and a platform is responsible for coordinating
+task assignments among a fixed pool ofKcommitted and
+currently available mobile workers, as illustrated in Fig. 1.
+The campaign proceeds in rounds. In each round, the plat-
+form selects one worker to execute one sensing job (e.g., cap-
+turing traffic photos at an intersection, measuring ambient
+noise, or collecting WiFi fingerprints), based on the feedback
+accumulated from previous assignments. After the selected
+worker completes the sensing job and uploads the sensed
+data, the platform evaluates the outcome and observes two
+signals: a reward that reflects the worker’s current sensing
+performance (e.g., data validity, clarity, timeliness, or com-
+pliance with task requirements), and the incurred cost. In
+our primary interpretation, this cost represents the realized
+execution delay (or task completion time), normalized to
+[0,1]; more generally, it can also absorb other execution-
+related burdens such as network usage through a scalar cost
+definition. The platform then updates its internal selection
+strategy and proceeds to the next round. This interactive
+process continues until the total budget is exhausted. Under
+this interpretation, the budget can be viewed as a deadline-
+like cumulative delay budget, and the platform’s objective
+is to allocate the limited budget across workers over time
+so as to maximize the cumulative sensing utility before this
+budget is consumed. We do not explicitly model worker
+refusals, arrivals, or departures in this paper; instead, we
+focus on a fixed worker pool so as to isolate the online
+learning problem induced by evolving worker performance
+and unknown costs. This setup captures practical scenarios
+such as sustained urban monitoring, iterative participant
+onboarding and calibration, and continuous improvement
+of sensing quality on real-world MC platforms.
+Platform
+Requestor
+Workers
+1: Request Task
+4: Return Results
+3: P
+rocessing
+Results
+2: T
+ask assignment
+Processing 
+Task
+Reward
+Update
+Worker 
+Profiles
+Objective Function            
+& Strategy
+Task 
+Assignment
+Fig. 1.Illustration of the main procedures in the mobile crowdsensing platform
+Online Worker Recruitment:The online worker recruit-
+ment involves a finite set of candidate workers denoted by
+{1,2, . . . , K}, where workeridenotes thei-th participant
+amongKworkers. Time is slotted into rounds indexed
+byt= 1,2, . . .. In each roundt, the platform assigns
+the sensing job to exactly one workerA t ∈[K]based
+on the feedback accumulated from previous assignments
+(i.e., observed sensing quality and incurred cost), and then
+updates its selection strategy for subsequent rounds.
+Reward & Cost Feedback:After workerA t completes
+the sensing job and uploads the sensed data, the plat-
+form evaluates the returned data using a quality assess-
+ment pipeline (e.g., completeness, timeliness, and cross-
+validation with redundant measurements when available),
+and obtains a normalized quality scorer At,t ∈[0,1]as
+the reward. Meanwhile, the platform observes the realized
+costY At,t ∈[0,1]associated with recruiting workerA t,
+which primarily represents realized execution delay, and
+more generally may also absorb other execution-related
+burdens such as bandwidth consumption through a scalar
+cost definition.
+We model(r i,t, Yi,t)as stochastic feedback. Specifically,
+conditional on workeri’s experience level, the reward ob-
+servations are independent draws from an unknown dis-
+tribution with a mean that evolves with experience. Let
+Ni,t =Pt
+s=1 1{As =i}denote the number of times worker
+ihas been selected up to the end of roundt. We write the
+expected reward asµ i(t) = ˜µi(Ni,t), where the unknown
+function˜µi(n)is nondecreasing innand converges to a
+plateau, capturing the learning-by-doing effect commonly
+observed in crowd work settings [2].
+For the cost, we assume that workerihas an unknown,
+worker-specific expected costc i, and the observed costs
+{Yi,t}are independent draws from an unknown distri-
+bution with meanc i and support in[0,1]. This captures
+
+
+--- PAGE 4 ---
+4
+𝑣𝑖
+෤𝜇𝑖
+𝑛
+෤𝜇𝑖(0)
+෥𝜇𝑖 𝑣𝑖 = 𝜇𝑖
+∗
+Fig. 2.Piece-wise Linear Function
+practical MC deployments where the realized sensing cost
+depends on the worker’s instantaneous device/context state
+(e.g., battery level, network condition, and environment
+factors). As a result, even if the platform specifies a cost
+model, the effective cost parameter is not known a priori
+and must be learned online from observations.
+We denote byν i theconvergence pointof workeri,
+representing the number of tasks needed for the worker’s
+performance to stabilize, and byµ ∗
+i the correspondingex-
+pected converged reward, equal to˜µ i(νi). The value ofν i
+varies across workers, reflecting different learning rates. The
+shape of the reward trajectory˜µi(n)may vary in form and
+can be approximated using different function classes. In our
+work, we adopt apiece-wise linearapproximation of˜µ i(n)to
+preserve the structure of increasing-then-converging reward
+while enabling efficient analysis and algorithmic design,
+which is shown as Fig 2. Specifically, we assume that each
+worker’s reward initially increases linearly with the num-
+ber of tasks, then stabilizes atµ ∗
+i once learning saturates
+within the budget. This approximation is characterized by
+three parameters:(1) the initial reward level (reflecting prior
+ability),˜µi(0), (2) the convergence pointν i (when learning
+plateaus), and (3) the learning rate (how quickly perfor-
+mance improves) µ∗
+i −˜µi(0)
+νi
+. This model captures key trends
+in worker learning behavior. Furthermore, our experiments
+show that the algorithm performs well even when the true
+reward follows other forms (e.g.,negative exponential),
+outperforming baselines across settings.
+Budget Constraint:After observing the reward cost
+pairs(r At,t, YAt,t), the platform then correspondingly up-
+dates its selection policy for the next round of worker selec-
+tion and the total budget is decreased by the cost produced
+by the selected worker. DenoteBas the total budget, then
+the stopping timeT A,B for the selecting algorithmAcan be
+characterized by:PTA,B −1
+t=1 YAt,t ≤B < PTA,B
+t=1 YAt,t.
+Objective:The goal of the platform is to efficiently
+select the most suitable worker being selected, i.e., yield-
+ing the highest cumulative reward until the budget is ex-
+hausted. Specifically, let the total reward accumulated by
+the selection algorithmAup to timeT A,B be denoted as
+RA,B =PTA,B
+t=1 rAt,t, the platform’s goal can be formulated
+as follows:
+maxR A,B =
+TA,BX
+t=1
+rAt,t s.t.
+TA,B −1X
+t=1
+YAt,t ≤B <
+TA,BX
+t=1
+YAt,t.
+Let{q i,B}K
+i=1 be a valid worker-selection allocation under
+budgetBsuch that PK
+i=1 ciqi,B ≤Bwhereq i,B is the
+number of times workeriis selected. Then the total reward
+for this allocation isR= PK
+i=1
+Pqi,B
+t=1 µi(t). Therefore, the
+optimal expected rewardR ∗(B)under known reward and
+cost functions is the solution to the following combinatorial
+optimization problem:
+R∗(B) := max
+{qi,B ≥0}K
+i=1
+( KX
+i=1
+qi,BX
+n=1
+˜µi(n)
+
+KX
+i=1
+ciqi,B ≤B
+)
+.
+(1)
+This formulation characterizes the best achievable cumu-
+lative reward when full knowledge of reward trajectories
+and costs is available, and switching between workers is al-
+lowed. We use expected regret to evaluate the performance
+of the algorithmA, which is defined below.
+REGRET(A, B) =R ∗(B)−E[R A,B]
+=R ∗ −
+KX
+i=1
+E[
+Ni,TA,BX
+s=1
+µi,s],(2)
+whereN i,TA,B is the actual number of times that worker
+ihas been selected by the platform till ending time step
+TA,B,µ i,s denotes the expected reward of workeriat its
+s-th selection/pull, and theEis taken over the randomness
+of rewards, costs, and the selecting algorithm.
+In our setting, the values of˜µ i(n),ν i,µ ∗
+i , and the
+costc i of selecting workeriare unknown and must be
+learned online. This departs from classical bandit models in
+crowdsourcing, which assume stationary rewards and rep-
+resent each worker with a single scalar. Such simplifications
+overlook the non-stationary, structured reward evolution of
+real workers, whose performance improves then stabilizes.
+Capturing this increasing-then-converging behavior poses
+new challenges: the platform must identify high-performing
+workers, anticipate their learning, detect convergence, and
+account for heterogeneous costs under a finite budget. Exist-
+ing algorithms that assume stationarity or ignore this non-
+stationary trend are thus inadequate, motivating a struc-
+tured, cost-sensitive, non-stationary framework.
+Remark:We focus on tasks from the same category/type
+in this work, but our framework can be extended to het-
+erogeneous tasks by incorporating task types/features (e.g.,
+letting reward/cost depend on the current task context). For
+a finite number of task types, one can maintain separate
+learning-curve/cost estimates per (worker, type) and apply
+the same cost-aware UCB selection rule conditioned on the
+task type.
+Before we dive into the learning algorithm development,
+let us have a better understanding of the optimal offline
+policy.
+Lemma 1(Asymptotic structure of the offline optimum).Let
+ρ⋆ := max
+i∈[K]
+µ⋆
+i
+ci
+, i † ∈arg max
+i∈[K]
+µ⋆
+i
+ci
+.
+Then there exists a constantC 0 >0, independent of the budget
+B, such that
+ρ⋆B−C 0 ≤R ⋆(B)≤ρ ⋆B,∀B≥0.
+
+
+--- PAGE 5 ---
+5
+In particular,R ⋆(B) =ρ ⋆B+O(1).Moreover, the single-worker
+policy that allocates all available budget to workeri † is optimal
+up to an additive constant independent ofB.
+Proof.Recall that
+R⋆(B) = max
+{qi∈Z≥0}K
+i=1
+( KX
+i=1
+qiX
+n=1
+˜µi(n)
+
+KX
+i=1
+ciqi ≤B
+)
+.
+We first prove the upper bound. For any feasible allocation
+{qi}K
+i=1, since˜µi(n)≤µ ⋆
+i for alliandn, we have
+KX
+i=1
+qiX
+n=1
+˜µi(n)≤
+KX
+i=1
+µ⋆
+i qi =
+KX
+i=1
+µ⋆
+i
+ci
+ciqi ≤ρ ⋆
+KX
+i=1
+ciqi ≤ρ ⋆B.
+Taking the maximum over all feasible allocations yields
+R⋆(B)≤ρ ⋆B.Next, we prove the lower bound by consid-
+ering the policy that allocates the budget only to workeri †.
+Letq † :=
+j
+B
+ci†
+k
+.This is feasible sincec i† q† ≤B. Under the
+piecewise linear increasing-then-converging model, worker
+i† reaches the plateauµ ⋆
+i† afterν i† selections, and hence
+˜µi†(n) =µ ⋆
+i† ,∀n≥ν i† .
+Therefore, we have Pq†
+n=1 ˜µi†(n)≥µ ⋆
+i†(q† −ν i†)+.Using
+q† ≥ B
+ci†
+−1, we obtain
+q†
+X
+n=1
+˜µi†(n)≥µ ⋆
+i†
+ B
+ci†
+−1−ν i†
+
+=ρ ⋆B−µ ⋆
+i†(1 +ν i†).
+Since this reward is achievable by a feasible policy, it follows
+thatR ⋆(B)≥ρ ⋆B−µ ⋆
+i†(1 +ν i†).
+Thus, by settingC 0 :=µ ⋆
+i†(1 +ν i†),we conclude that
+ρ⋆B−C 0 ≤R ⋆(B)≤ρ ⋆B,∀B≥0.
+Hence,
+R⋆(B) =ρ ⋆B+O(1).
+The last statement follows immediately from the lower-
+bound construction above.
+Remark:Lemma 1 provides a uniform finite-budget
+characterization of the offline optimum and does not require
+all workers to reach their plateaus before the budget is ex-
+hausted. The upper bound only relies on˜µi(n)≤µ ⋆
+i for all
+iandn. For the lower-bound construction, letq † =
+j
+B
+ci†
+k
+.
+Ifq † < ν i†, then(q † −ν i†)+ = 0, and hence the lower
+bound remains valid, although it may be loose. Thus, no
+assumption of the formν i ≪T A,B is required.
+The additive constantC 0 accounts for the finite reward
+deficit incurred during the pre-convergence phase. Con-
+sequently,R ⋆(B) =ρ ⋆B+O(1), ρ ⋆ = max i∈[K]
+µ⋆
+i
+ci
+.
+Therefore, allocating the budget to any workeri † ∈
+arg maxi∈[K]
+µ⋆
+i
+ci
+is asymptotically optimal up to an additive
+constant. This large-budget interpretation is a consequence
+of Lemma 1 rather than an additional assumption required
+by the lemma.
+4 ALGORITHMDESIGN
+In Section 4.2, we propose the Cost-aware Time-increasing
+UCB (CATI-UCB) algorithm for the online worker recruit-
+ment problem formulated in Section 3.
+4.1 Overview of the CATI-UCB Algorithm
+To address the challenges of unknown, non-stationary re-
+wards and heterogeneous costs, we propose the CATI-
+UCB (Algorithm 1). Unlike standard bandit approaches
+that model each worker with a fixed reward parameter,
+our setting explicitly accounts for each worker’s initial
+skill, learning rate, and convergence pointν i, defining the
+increasing-then-converging reward trajectory˜µ i(n). Com-
+bined with the unknown costc i, these attributes deter-
+mine each worker’s long-term efficiency under budget con-
+straints. CATI-UCB leverages this structure through three
+components: (i) modeling the increasing reward trend with
+online piecewise linear regression to predict short-term
+improvement; (ii) detecting when learning stabilizes via
+change-point detection; and (iii) selecting workers based on
+cost-aware upper-confidence estimates of their reward-to-
+cost ratio. These components interact in a loop to dynami-
+cally balance exploration and exploitation until the budget
+is exhausted, prioritizing long-term over short-term gains.
+4.2 CATI-UCB Algorithm
+At the initial phase of the CATI-UCB, each worker is se-
+lected once to get the initial estimation value of the reward
+and cost.
+4.2.1 Increasing Reward Prediction
+To estimate a worker’s initial skill and learning rate, CATI-
+UCB models the early-stage reward trajectory using a sim-
+ple linear approximation:
+¯µi,Ni,t = ˆai,Ni,t ·N i,t + ˆbi,Ni,t (3)
+whereN i,t is the number of times workerihas been selected
+up to timet, and the parametersˆa i,Ni,t and ˆbi,Ni,t are
+updated via least squares regression over historical reward
+observations. Here, ˆbi,Ni,t captures the estimated initial
+reward (reflecting the worker’s prior ability), whileˆa i,Ni,t
+estimates the rate of improvement over time (reflecting the
+worker’s learning rate).
+This predictive model enables the algorithm to anticipate
+future rewards based on early performance, allowing more
+informed exploration decisions. When a worker is detected
+to have converged (as indicated in line 11 of Algorithm 1),
+the model fit is reset by settingN i,t = 1and restarting
+the collection of data points used to estimateˆa i,Ni,t and
+ˆbi,Ni,t. This ensures that the linear model continues to reflect
+only the pre-convergence trend, maintaining an accurate
+and adaptive estimate of each worker’s learning dynamics.
+
+
+--- PAGE 6 ---
+6
+4.2.2 Worker Selection Design
+We rank workeriby the ratio of the upper confidence bound
+(UCB) of its estimated reward to the lower confidence
+bound (LCB) of its estimated cost: ˆµi,t
+ˆci,t
+, following the Opti-
+mism in the Face of Uncertainty (OFU) principle. Although
+UCB is a biased estimator, it converges asymptotically. At
+stept, the confidence padding term isϵ i,t = 16
+q
+2 ln(1/δ)
+Ni,t
+,
+yieldingˆµi,t = ¯µi,t +ϵ i,t andˆci,t = ¯ci,t −ϵ i,t. Here,¯µi,t is
+computed via Eq.(3), and¯ci,t is the average cost.
+With the prediction of the increasing reward, CATI-UCB
+seeks to balance exploration and exploitation by adding an
+uncertainty term to the predicted reward of each worker as
+Line 5 of Algorithm 1. The algorithm then selects the worker
+with the maximum value of ˆµi,t
+ˆci,t
+to play, receives a reward
+rAt,t and costY At,t and update the observation records of
+workerias described in Line 6-8 of Algorithm 1.
+The concentration level of the reward’s uncertainty term
+follows Eq. (4). To simplify the notation, we useˆµ i,Ni,t as
+ˆµi(t), and¯µi,Ni,t as¯µi(t)in the rest of the paper. Then we
+adopt the following confidence bound:
+ˆµi(t−1) =
+
+
+
+∞,ifN i,t−1 = 0
+¯µi(t−1) + 16
+s
+2 ln(1/δ)
+Ni,t−1
+,otherwise,
+(4)
+According to Proposition 1 of [28], for anyδ∈(0,1),
+µi(t)≤¯µ i(t) + 16
+q
+2 ln(1/δ)
+Ni,t
+holds with probability at least
+1−δ.
+4.2.3 Change Detection
+To identify when a worker’s learning has saturated, CATI-
+UCB incorporates a change detection module to estimate
+the convergence pointν i for each workeri. After a certain
+number of selections, different workers stabilize at distinct
+time steps, each reaching a steady reward levelµ ∗
+i fori∈
+[K]. To estimate the convergence pointν i from the observed
+rewards of each workeri, we track their temporal evolution
+using two overlapping windows of lengthω. The windows
+slide as more rewards are collected for workeri.
+At timet+1, we compare the average rewards in the two
+windows: the previous windoww1 = [Ni,t−2ω+1, N i,t−ω]
+and the current windoww 2 = [N i,t −ω+ 1, N i,t], de-
+noted by¯µw1,i(t+ 1)and¯µ w2,i(t+ 1). If their difference
+exceedsγ/2(Line 10, Algorithm 1), a change pointτ i is
+detected, the observations for workeriare reset, and the
+current time stepτ i is recorded. Otherwise, the algorithm
+proceeds to select workers and monitor new rewards. This
+mechanism adaptively distinguishes learning from stabi-
+lization, ensuring that the linear model in the increasing
+phase remains accurate and up-to-date. The statistical guar-
+antee is given in Proposition 1.
+Proposition 1.(Proposition 2 of [28]) The reward change point
+of workeriis considered to be reached, if
+|¯µw1,i(t+ 1)−¯µ w2,i(t+ 1)|> γ/2,
+where¯µw1,i(t+ 1)and¯µ w2,i(t+ 1)are the predicted re-
+wards for workeriat timet+ 1calculated by observations
+in the windoww 1 = [N i,t −2ω+ 1, N i,t −ω], and by ob-
+servations in the windoww 2 = [N i,t −ω+ 1, N i,t]. With
+γ≤
+q
+2
+ω (14 + 12
+|ω−1| )2 ln( 2
+δ ), the above change detection in-
+equality is valid with probability1−δ.
+Algorithm 1CATI-UCB
+1:Input:K, δ,window sizeω, t= 0,.
+2:Initialization: Select each workerionce, observe theX i
+andY i to predict theˆµi,t andˆci,t.
+3:while Pt
+τ=1 cAτ ,τ ≤Bdo
+4:t=t+ 1, ϵ i,t = 16
+q
+2 log 1/δ
+Ni,t
+5:
+At = arg max
+i
+{ ˆµi,t +ϵ i,t
+max{ˆci,t −ϵ i,t,0.001} },
+6:Choose workerA t, and Observe rewardX At,t, YAt,t.
+7:Update reward estimationˆµ At,NAt ,t, and cost esti-
+mationˆcAt,NAt ,t.
+8:N At,t =N At,t + 1.
+9:ifN At,t ≥2wthen
+10:if|ˆµ At,w1 −ˆµ At,w2 | ≥
+1
+2
+q
+2
+w (14 + 12
+|w−1| )
+2
+log(2/δ)then
+11:τ At =t, N At,t = 1
+12:end if
+13:end if
+14:end while
+5 REGRETANALYSIS
+In this section, we provide the regret upper bound of CATI-
+UCB in a typical increasing-then-converging reward within
+a given constrained budget setting.
+Define the optimal worker asarg max i∈[K]
+µ∗
+i
+ci
+, assuming
+all workers have true costs abovec min. The suboptimal gap
+for workeriis∆ i =
+µ∗
+i†
+ci†
+− µ∗
+i
+ci
+. Then, by Eq.2, the regret of the
+increasing-then-converging bandit under budget constraint
+using algorithmAcan be rewritten as in Lemma (2).
+Lemma 2.The expected regret can be characterized by
+REGRET(A, B)≤
+X
+i̸=i†
+ci∆iE[Ni,TA,B] +µ ∗
+i† /ci† +
+X
+i∈[N]
+νiµ∗
+i .
+Proof.Note that the stopping timeT A,B, defined byPTA,B −1
+t=1 YAt,t ≤B < PTA,B
+t=1 YAt,t, is a random variable
+depending onB. Then the proof of Lemma 2 consists of
+two steps:
+Step 1.LetB t denote the remaining budget at roundt,
+andI(B t ≥0)the indicator of a valid round. LetMbe
+the optimal policy that achievesR ∗, the optimal expected
+total reward with known reward and cost distributions, and
+
+
+--- PAGE 7 ---
+7
+letA ∗
+t denote its selected action. We first show thatR ∗ ≤
+(B+ 1)
+µ∗
+i†
+ci†
+.
+R∗ =E
+" ∞X
+t=1
+rA∗
+t ,tI(Bt ≥0)
+#
+≤E
+" ∞X
+t=1
+µ∗
+A∗
+t
+I(Bt ≥0)
+#
+≤E
+" ∞X
+t=1
+cA∗
+t
+µ∗
+i†
+ci†
+I(Bt ≥0)
+#
+= µ∗
+i†
+ci†
+E
+" ∞X
+t=1
+cA∗
+t I(Bt ≥0)
+#
+= µ∗
+i†
+ci†
+E
+" ∞X
+t=1
+cA∗
+t ,tI(Bt ≥0)
+#
+≤(B+ 1) µ∗
+i†
+ci†
+,
+where the first inequality holds sinceµ i,t ≤µ ∗
+i and the
+second follows from the suboptimal worker definition:
+µ∗
+A∗
+t
+cA∗
+t
+≤
+µ∗
+i†
+ci†
+.
+Step 2.According to step 1, the optimal reward
+can be upper bounded asR ∗ ≤(B+ 1)
+µ∗
+i†
+ci†
+<
+E
+hPTA,B
+t=1 cAt,t + 1
+i µ∗
+i†
+ci†
+.Accordingly, the regret can be
+bounded as
+Regret(A, B)≤E
+
+
+TA,BX
+t=1
+cAt,t + 1
+
+ µ∗
+i†
+ci†
+−E
+
+
+TA,BX
+t=1
+rAt,t
+
+
+=E
+
+
+TA,BX
+t=1
+ µ∗
+i†
+ci†
+cAt,t −r At,t
+
+ + µ∗
+i†
+ci†
+≤E
+
+
+TA,BX
+t=1
+ µ∗
+i†
+ci†
+cAt −µ ∗
+At
+
+ +
+X
+i∈[N]
+νiµ∗
+i + µ∗
+i†
+ci†
+=
+X
+i̸=i†
+ci∆iE[Ni,TA,B] + µ∗
+i†
+ci†
++
+X
+i∈[N]
+νiµ∗
+i ,
+where the inequality is due to
+E
+
+
+TA,BX
+t=1
+rAt,t
+
+ =E
+
+
+KX
+i=1
+Ni,TA,BX
+l=0
+µi(l)
+
+
+=E
+
+
+KX
+i=1
+Ni,TA,BX
+l=0
+µ∗
+i
+
+ −ν iµ∗
+i +
+νiX
+l=0
+µi(l)
+≥E
+
+
+KX
+i=1
+Ni,TA,BX
+l=0
+µ∗
+i
+
+ −ν iµ∗
+i .
+We next only focus on the expected selecting time of each
+suboptimal worker. Define two events thatF i ={τ i ≥ν i}
+andD i ={τ i ≤ν i +ω}.F i implies that thei-th change
+point can only be detected by the algorithm after the change
+occurs. DenoteF c
+i andD c
+i as the complementary event of
+Fi andD i. This leads to the following result:
+Lemma 3.Letγ= 2
+q
+2
+ω (14 + 12
+|ω−1| )2 ln(B), then
+P(FiDi)>1− 1
+B .
+Proof.P(F iDi) =P(v i < τ1 < v i +ω), which means that if
+a change occurs, the algorithm detects it within the window
+ω. By inequality (8) in [28],
+P(FiDi) =P(|ˆµw1,i(t+ 1)−ˆµ w2,i(t+ 1)|> γ
+2 )
+>1−exp{− ω( γ
+2 )2
+2(14 + 12
+|ω−1| )2 }.
+Then substituteγ= 2
+q
+2
+ω (14 + 12
+|ω−1| )2 ln(B)to1−
+exp{− ω( γ
+2 )2
+2(14+ 12
+|ω−1| )2 }, we haveP(F iDi)>1− 1
+B .
+Then, we introduce two notations as follows,
+T0 =⌊ 2B
+cmin
+⌋, N 0 = 2 logB· 1
+min2{ ∆i(ci)2
+8(µ∗
+i +ci) , ci
+4 }
+.
+Lemma 4.For anyt≥T 0, we haveP(B t+1 ≥0)≤
+exp(−2(B−tc min)2/t).
+Proof.Recall that the cost incurred at roundtisc t. When
+t≥T 0 we haveE[c 1] +· · ·+E[c t]≥t·c min ≥2B > B.
+Accordingly, it holds that
+P(Bt+1 ≥0) =P(c 1 +· · ·+c t ≤B)
+≤P(c 1 +· · ·+c t −E[c 1]− · · · −E[c t]
+≤B−E[c 1]− · · · −E[c t])
+≤exp{− 2(B−E[c 1]− · · · −E[c t])2
+t }
+≤exp{− 2(B−tc min)2
+t },
+where the second inequality holds due to the Hoeffding
+inequality.
+Here, denote that algorithm CATI-UCB asC, we are
+ready to have a regret bound for our algorithm:
+Theorem 1.Letγ= 2
+q
+2
+ω (14 + 12
+|ω−1| )2 ln(B), the regret of
+our algorithm CATI-UCB can be bounded by :
+Regret(C, B)≤
+X
+i̸=i†
+ci∆i ·(N 0 + 4T0
+B2 +F(B, c min) + 2ω+
+νi +
+2B
+cmin
++ 1 +F(B, c min)
+B ) + µ∗
+i†
+ci†
++
+X
+i∈[N]
+νiµ∗
+i ,
+where
+T0 =⌊ 2B
+cmin
+⌋, N 0 = 2 logB
+min2
+n
+∆i(ci)2
+8(µ∗
+i +ci) , ci
+4
+o ,and
+F(B, c min) = exp
+
+
+
+−2(B−1) 2
+2B
+cmin
++ 1 · 1
+1−exp −4(B−1)cmin
+2B
+cmin
++1
+
+
+
++ exp
+
+− cmin(B−c min)2
+B
+
++
+∞X
+ℓ=T0+1
+exp
+
+−ℓ(cmin)2	
+Remark:The termF(B, c min)tends to zero asBtends to
+infinity,N 0 is a logarithmic relationship with respect toB,
+
+
+--- PAGE 8 ---
+8
+and the remaining terms are constant terms, therefore, we
+can get the regret upper bound of CATI-UCB ofO(log(B)),
+which implies a fast convergence rate.
+Proof.The right side of Lemma (2) shows that the regret of
+our algorithm is related to the number of selects for each
+suboptimali, it can be characterized by
+E[Ni,TC,B ] =E[N i,TC,B −ν i] +ν i
+≤E[N i,TC,B −τ i|FiDi] +E[τ i −ν i|FiDi]
++E[T C,B |F c
+i Dc
+i ]·(1−P(F iDi)) +ν i
+≤E[N i,TC,B −τ i|FiDi]
+| {z }
+(i)
++E[τ i −ν i|FiDi]| {z }
+(ii)
++E[T C,B](1−P(F iDi))| {z }
+(iii)
++νi,
+where the first inequality is due toN i,TC,B ≤T C,B and
+P(FiDi)≤1.
+To bound part (i), it can be decomposed as follows,
+E[Ni,TC,B −τ i|FiDi]≤E[N i,TC,B |FiDi]
+≤E
+" T0X
+t=1
+I{At =i, F iDi}
+#
++E
+
+
+∞X
+T0+1
+I{Bt ≥0}
+
+
+≤N0 +τ i +E
+" T0X
+t=1
+I{At =i, N i,t ≥N 0 +τ i, FiDi}
+#
++E
+
+
+∞X
+T0+1
+I{Bt ≥0}
+
+ .
+For notational convenience, denoteE t as the eventI{A t =
+i, Ni,t ≥N 0 +ν i, FiDi}. Sinceµ ∗
+i† /ci† =µ ∗
+i /ci + ∆i, ifE t
+holds, which means that workeriis selected at timet, then
+at least one of the following two events must happen:
+E1
+t : ˆµi†
+ˆci†
+≤ µ∗
+i†
+ci†
+− ∆i
+2 , Ni,t ≥N 0 +τ i, FiDi,
+E2
+t : ˆµi
+ˆci
+> µ∗
+i
+ci
++ ∆i
+2 , Ni,t ≥N 0 +τ i, FiDi.
+Otherwise, let{E 1
+t }c and{E 2
+t }c denote the complements
+event ofE 1
+t andE 2
+t . If both occur simultaneously, then:
+{E1
+t }c ⇒ ˆµi†
+ˆci†
+> µ∗
+i
+ci
++ ∆i − ∆i
+2 = µ∗
+i
+c∗
+i
++ ∆i
+2 ≥ ˆµi
+ˆci
+,
+where the last inequality corresponds to{E 2
+t }c. Thus, we
+have
+ˆµi†
+ˆci†
+> ˆµi
+ˆci
+, which contradicts the fact that workeriwas
+selected in roundt.
+By the concentration inequality (setδ= 1/B),
+P(ˆµi† > µ ∗
+i† |Ni,t ≥N 0 +τ i)≥1− 1
+B2 ,
+P(ˆci† < c i† |Ni,t ≥N 0 +τ i)≥1− 1
+B2 ,
+which givesP
+ 
+E1
+t
+
+≤ 2
+B2 . Similarly, with probability at
+least1− 2
+B2 ,
+ˆµi
+ˆci
+≤ µ∗
+i + 2ϵi,t
+max{ci −2ϵ i,t, η}
+(a)
+≤ µ∗
+i + 2ϵi,t
+ci −2ϵ i,t
+= µ∗
+i
+ci
++ 2ϵi,t(µ∗
+i +c i)
+ci(ci −2ϵ i,t)
+(b)
+≤ µ∗
+i
+ci
++ 4ϵi,t(µ∗
+i +c i)
+(ci)2
+(c)
+≤ µ∗
+i
+ci
++ ∆i
+2 .
+where the inequalities (a), (b), and (c) hold sinceN i,t ≥N 0
+ensures that2ϵ i,t ≤0.5c i andϵ i,t ≤ ∆i(ci)2
+8(µ∗
+i +ci) . Therefore,
+P(A2
+t )≤ 2
+B2 , and thus
+E[Ni,TC,B −τ i|FiDi]
+≤N0 +
+T0X
+t=N0+τi+1
+I{At}+
+∞X
+T0+1
+I{Bt ≥0}
+≤N0 + 4T0
+B2 +
+∞X
+T0+1
+I{Bt ≥0}+ν i +w.
+Accroding to the Lemma 4, for anyt≥T 0, we have
+P(Bt+1 ≥0)≤exp(−2(B−tc min)2/t). Now we are going
+to boundP∞
+t=T0+1 P(Bt ≥0). It holds that
+∞X
+t=T0+1
+P(Bt ≥0)≤
+∞X
+t=T0
+P(Bt+1 ≥0)
+= exp
+
+− cmin(B−c min)2
+B
+
++
+∞X
+t=T0+1
+P(Bt+1 ≥0)
+=X+
+∞X
+ℓ=1
+exp
+
+−2(B−T 0 ·c min −ℓ·c min)2
+ℓ+T 0
+
+≤X+
+∞X
+ℓ=1
+exp
+
+−2(B−c min +ℓ·c min)2
+ℓ+T 0
+
+≤X+
+∞X
+ℓ=1
+exp
+(
+−2(B−c min +ℓ·c min)2
+2B
+cmin
++ℓ
+)
+≤X+
+T0X
+ℓ=1
+exp
+(
+−2(B−c min +ℓ·c min)2
+2B
+cmin
++ℓ
+)
++
+∞X
+ℓ=T0+1
+exp
+(
+−2(B−c min +ℓ·c min)2
+2B
+cmin
++ℓ
+)
+≤X+Z+
+∞X
+ℓ=T0+1
+exp
+
+−ℓ(cmin)2	
+,
+where the second equality substituteexp
+n
+− cmin(B−cmin)2
+B
+o
+to X, the second and third inequalities are due to the
+definition ofT 0, the forth inequality usesZto substi-
+tutePT0
+ℓ=1 exp
+
+− 2(B−cmin+ℓ·cmin)2
+2B
+cmin
++ℓ
+
+, and this term can be
+bounded byexp
+
+
+
+−2(B−1)2
+2B
+cmin
++1 · 1
+1−exp −4(B−1)cmin
+2B
+cmin
++1
+
+
+. We use
+F(B, c min)to bound the right side of the above inequality.
+Please note thatF(B, c min)tends to zero asBtends to
+infinity.
+Combining all things together we obtain for anyi̸=i †,
+E[Ni,TC,B −τ i|FiDi]≤N 0 + 4T0
+B2 +F(B, c min)+ω+ν i.(5)
+For the part (ii), it can be bounded by
+E[τi −ν i|FiDi]≤ω.(6)
+
+
+--- PAGE 9 ---
+9
+According to the Lemma 3, the part (iii) can be bound by:
+E[TC,B](1−P(F iDi))≤ T0 +E
+P∞
+T0+1 I{Bt ≥0}
+
+B
+≤
+2B
+cmin
++ 1 +F(B, c min)
+B .(7)
+Combining (5), (6) and (7), we boundE[N i,Tc,B]as:
+E[Ni,TC,B ]≤N 0 + 4T0
+B2 +F(B, c min) + 2ω
++ν i +
+2B
+cmin
++ 1 +F(B, c min)
+B .
+By Lemma 2, the regret of CATI-UCB can be bound by:
+Regret(C, B)≤
+X
+i̸=i†
+ci∆iE[Ni,TC,B ] + µ∗
+i†
+ci†
++
+X
+i∈[N]
+νiµ∗
+i
+≤
+X
+i̸=i†
+ci∆i ·(N 0 + 4T0
+B2 +F(B, c min) + 2ω+ν i+
+2B
+cmin
++ 1 +F(B, c min)
+B ) + µ∗
+i†
+ci†
++
+X
+i∈[N]
+νiµ∗
+i .
+Remark 1: Extension to Multiple T ask Types.CATI-
+UCB also extends to multiple task types. Instead of main-
+taining one set of statistics for each worker, we maintain
+separate statistics for each(worker,task type)pair. Specif-
+ically, for each workeriand task typem, we maintain: (i)
+the type-dependent participation countN i,m, (ii) the type-
+dependent reward-learning curve parameters used in the
+online linear prediction module, (iii) the type-dependent
+cost estimate, and (iv) the corresponding change-detection
+statistics for convergence identification. Then, when a task
+of typem t arrives at roundt, CATI-UCB applies exactly the
+same cost-aware UCB rule, but conditioned on the statis-
+tics associated with typem t. After observing the reward
+and cost, only the selected(i, m t)pair is updated. Hence,
+the core mechanism of CATI-UCB remains unchanged; the
+extension simply refines the estimation granularity from
+worker-level to worker-type-level.
+This extension is algorithmically straightforward, but its
+statistical efficiency decreases as the number of task types
+grows. Under a fixed budget, each pair is observed less
+frequently, so its confidence radius,O
+q
+logB
+Ni,m
+
+,shrinks
+more slowly, while at least2ωobservations are required
+before change detection can be performed. Thus, infrequent
+task types lead to slower reward and cost estimation, de-
+layed convergence detection, and potentially larger regret.
+The current analysis therefore treats the heterogeneous-task
+extension as an applicability result for a finite and relatively
+small number of task types; deriving an explicit task-type-
+dependent regret bound is left for future work.
+Remark 2: Extension to Combinatorial Selection.CATI-
+UCB can also be extended to a combinatorial setting in
+which up tomworkers are selected in each round. In
+the simplest additive case, the algorithm still maintains
+worker-level reward-learning, cost-estimation, and change-
+detection statistics as in the single-worker setting, while the
+action in each round becomes the selection of a feasible
+subset. Then, instead of choosing the single worker with
+the largest estimated reward-cost ratio, the platform chooses
+the subset of up tomworkers with the largest estimated
+reward-cost ratios. If the optimal subset is denoted byS ∗,
+then for any candidate subsetSone may define the gap
+∆S =P
+i∈S∗ µ∗
+i −P
+i∈S µ∗
+i ,which leads to a regret decom-
+position of the formRegret≤ P
+S̸=S ∗ ∆S E[NS] +O(1).
+Since every suboptimal subset must contain at least one
+suboptimal worker, the number of selections of such subsets
+can be bounded through the number of pulls of suboptimal
+workers. Thus, the same high-level proof idea still yields a
+regret upper bound.
+6 EXPERIMENT
+In this section, we first evaluate CATI-UCB on synthetic data
+under piecewise linear and negative exponential reward
+functions to validate its performance and robustness. We
+then present additional experiments on hyperparameter
+sensitivity, heterogeneous task types, and trace-driven real-
+world data to further demonstrate the effectiveness of the
+proposed framework.
+6.1 Experimental Setup
+We first introduce the baselines and experimental settings,
+and then describe the evaluation metrics.
+6.1.1 Baselines
+We compare our proposed algorithm against the following
+baseline algorithms and methods:
+•Primal-Dual [41]: a primal-dual algorithm designed
+for constrained budget bandits problem.
+•TIUCB [28]: a model selection algorithm designed for
+time-increasing bandits problem.
+•Budget-TIUCB: a time-increasing bandit algorithm
+that takes into account the constraint budget during
+the process, which is adapted based on [28].
+•UCB c [42]: A bandit algorithm that maximizes total
+reward under a budget constraint by dividing the
+reward’s upper bound by the cost’s lower bound.
+6.1.2 Parameter Setting and Metric.
+For our proposed CATI-UCB algorithm, we set the change
+detection windowω= 16and thresholdγ= 0.2in all
+experiments. To introduce the variability, random noise
+is uniformly sampled from[−0.05,0.05]for the synthetic
+simulations and is added to both the realized reward and
+cost at each round. All experiments are conducted under
+budget constraintsB∈ {50,100,200,400}, and each setting
+is repeated 20 times with independent random seeds to
+ensure robustness and reliability. The reported regret is
+
+
+--- PAGE 10 ---
+10
+TABLE 1
+Statistics of the Piecewise Linear Function (Budget = 200)
+¯r ¯c ¯r
+¯c ¯τ (%)opt
+CATI-UCB 0.741 0.602 1.231 357.4 69.66
+Primal-Dual 0.749 0.682 1.097 314.8 58.57
+TIUCB 0.749 0.684 1.095 314.2 58.62
+Budget-TIUCB 0.753 0.676 1.114 318.0 62.26
+UCBc 0.755 0.671 1.125 320.6 55.95
+computed with respect to the same offline oracle under the
+corresponding budget setting, i.e.,
+Regret(A, B) =R ∗(B)−E[R A,B],
+whereR ∗(B)denotes the optimal expected cumulative
+reward achieved by an oracle that knows the reward tra-
+jectories and expected costs in advance. Hence, the regret
+values quantify the gap between each online policy and
+the best achievable expected utility under the same budget.
+We also report the mean reward, mean cost, reward-cost
+ratio, stopping time, and optimal-selection percentage for
+interpretability. According to the Lemma 1, the optimal
+strategy is to allocate all budget to the worker with highest
+reward-cost ratio.
+6.2 Piecewise Linear Function Data
+0.6
+0.8
+1.0i(n)
+Detected turning point
+Worker 1
+Worker 1 (ground truth)
+Worker 1 - w1
+Worker 1 - w2
+0 20 40 60 80 100
+Number of Selected (n)
+0.6
+0.8
+1.0i(n)
+Detected turning point
+Worker 2
+Worker 2 (ground truth)
+Worker 2 - w1
+Worker 2 - w2
+(a) Reward Functions
+50 100 200 400
+Budget
+0
+20
+40
+60
+80
+100
+120Regret
+CATI-UCB
+Primal-Dual
+TIUCB
+Budget-TIUCB
+UCBc (b) Cumulative Regret
+Fig. 3. Performance of Piecewise Linear Function
+We consider a synthetic setting where each worker’s
+reward increases linearly and then plateaus. As shown in
+Fig 3(a), Worker 1 starts atµ 1(0) = 0.55and reaches
+µ⋆
+1 = 0.70afterν 1 = 25selects, while Worker 2 starts at
+µ2(0) = 0.45and surpasses Worker 1 by reachingµ ⋆
+2 = 0.80
+afterν 2 = 50selects. For anyi∈ {1,2}, the reward function
+isµ i(t) =µ i(0) + µ⋆
+i −µi(0)
+νi
+tfort < ν i andµ i(t) =µ ⋆
+i for
+t≥ν i.
+To evaluate the change-point detection module in CATI-
+UCB, we also visualize the estimated reward curves under
+two window sizes (w1,w2). When the difference between
+these two estimates exceeds a detection threshold, the al-
+gorithm detects a change point, which is marked by the
+red dot. After detection, the algorithm resets the selecting
+statistics, resulting in a sharp spike in the estimated reward
+due to setting the countN i,t = 1. As more observations
+TABLE 2
+Statistics of The Negative Exponential Function (Budget = 200)
+¯r ¯c ¯r
+¯c ¯τ (%)opt
+CATI-UCB 0.584 0.356 1.643 562.2 85.80
+Primal-Dual 0.645 0.494 1.305 404.8 51.43
+TIUCB 0.652 0.508 1.282 393.0 47.63
+Budget-TIUCB 0.671 0.545 1.231 367.2 38.77
+UCBc 0.601 0.396 1.518 504.8 75.79
+accumulate, the estimate stabilizes and gradually converges
+to the true post-change value. A similar pattern is observed
+for Worker 2, showing the robustness of our change-point
+detection scheme.
+Fig 3(b) reports the cumulative regret with 2 workers as
+budget increases. CATI-UCB consistently outperforms all
+baselines and achieves sublinear regret. Except for TIUCB,
+all other algorithms can achieve sublinear regret because
+they are also designed to balance reward and cost. Note that
+none of these algorithms have theoretical guarantees under
+the increasing-then-converge with budget constraint bandit
+problem. While UCBc performs well due to cost-awareness,
+it fails to model reward dynamics and underperforms our
+method. TIUCB performs worst, as it disregards budget
+constraints and tends to select high-cost workers with large
+empirical rewards, exhausting budget prematurely.
+We further report mean reward¯r, mean cost¯c, reward-
+cost ratio¯r/¯c, stopping timeτ, and optimal selecting per-
+centage (%opt) forB= 200in Table 1. Table 1 shows that
+TIUCB has the largest mean costs for selecting the worker
+of these algorithms, which leads to the smallest termination
+time. CATI-UCB achieves the best¯r/¯c, the longest task
+horizon, and the highest optimal selection rate, showing its
+ability to balance reward and cost while adapting to worker
+quality.
+6.3 Negative Exponential Function Data
+Beyond the piecewise linear setting, prior studies have
+suggested that a worker’s learning curve can also be well
+captured by a negative exponential function [2]. To validate
+the robustness of our algorithm under alternative reward
+structures, we conduct additional experiments where each
+worker’s expected reward follows the negative exponential
+function.
+We use two sets of synthetic reward functions to sim-
+ulate models with increasing-then-converging performance
+patterns. The formats of two functions are as follows:
+Fexp ={f(t) =c(1−e −at)}, and
+Fpoly ={f(t) =c(1−b(t+b 1/ρ)
+−ρ
+)}.
+These two families of functions are able to represent
+the general increasing-then-converging pattern of different
+shapes [27], [28], where functions originating fromF exp
+exhibit a rapid increase before converging, while those from
+Fpoly may display much slower growth rates.
+
+
+--- PAGE 11 ---
+11
+0.50
+0.75
+1.00
+1.25i(n)
+Detected turning point
+Exponential Growth
+Exponential Growth
+Exponential Growth - w1
+Exponential Growth - w2
+0 20 40 60 80 100
+Number of Selected (n)
+0.50
+0.75
+1.00
+1.25i(n)
+Detected turning point
+Polynomial Growth
+Polynomial Growth
+Polynomial Growth - w1
+Polynomial Growth - w2
+(a) Reward Functions
+50 100 200 400
+Budget
+0
+100
+200
+300Regret
+CATI-UCB
+Primal-Dual
+TIUCB
+Budget-TIUCB
+UCBc (b) Cumulative Regret
+Fig. 4. Performance of Negative Exponential Function
+0 50 100 150 200
+Number of Pulls (n)
+0.0
+0.2
+0.4
+0.6
+0.8
+mui(n)
+(a) Reward Functions
+50 100 200 400
+Budget
+0
+100
+200
+300Regret
+CATI-UCB
+Primal-Dual
+TIUCB
+Budget-TIUCB
+UCBc (b) Cumulative Regret
+Fig. 5. Performance of 12-worker Bandits
+TABLE 3
+Statistics of the 12-worker Time increasing Bandit (Budget = 200)
+¯r ¯c ¯r
+¯c ¯τ (%)opt
+CATI-UCB 0.457 0.379 1.204 784.0 34.29
+Primal-Dual 0.303 0.273 1.108 732.4 20.56
+TIUCB 0.434 0.384 1.131 520.2 9.57
+Budget-TIUCB 0.271 0.255 1.065 527.4 18.29
+UCBc 0.418 0.379 1.106 528.4 30.02
+6.3.1 2-worker Bandits
+We conducted a two-worker bandit experiment with
+a, b, c, βset to0.0001,1.0,0.8and0.1, and the reward values
+shown in Fig 4(a). To test the trade-off between reward
+and cost, we assigned the exponential worker a high stable
+reward and 0.7 cost, and the polynomial worker a lower
+reward and 0.3 cost. Although the reward is no longer
+piecewise linear, CATI-UCB can still track the dynamics by
+fitting early-stage observations and applying change-point
+detection. As shown in the left panel, the algorithm identi-
+fies convergence points when estimates from two window
+sizes diverge, triggering a reset. This causes a brief spike
+due toN i,t = 1, which quickly stabilizes with more samples.
+Fig. 4(b) and Table 2 also shows that our findings are
+consistent with the piecewise linear case: CATI-UCB con-
+sistently achieves the lowest cumulative regret across all
+budget levels, especially when the budget is large and the
+full learning dynamics unfold. Compared to UCB c, which
+balances reward and cost but cannot adapt to time-evolving
+reward structures, CATI-UCB benefits from modeling the
+non-stationary growth and transitions. TIUCB again per-
+forms worst, as it does not account for budget constraints
+and tends to over-select costly workers based on short-term
+empirical averages. Due to the smoother reward transitions
+and slower initial growth, all algorithms exhibit slightly
+higher regret compared to the piecewise case. Nonetheless,
+CATI-UCB retains a clear advantage under this more realis-
+tic and challenging reward evolution.
+22 23 24 25 26 27
+w
+260
+280
+300
+320Average Final Regret
+(a) Window sizew
+0.0 0.1 0.2 0.3 0.4
+260
+280
+300
+320Average Final Regret
+ (b) Thresholdγ
+Fig. 6. Sensitivity of CATI-UCB to Hyperparameters
+6.3.2 12-worker Bandits
+In order to generalize the effectiveness of our experimental
+results, we also compare the performance of each algorithm
+on 12 workers. Then the value ofa, c, ρ∈(0,1]and
+b∈R≥0are selected randomly and the results are shown
+in Fig 5(b) and Table 3. As the number of workers increases,
+each algorithm needs to spend more cost to explore the
+worker, resulting in a larger regret, so the total regret is
+divided by 10 to better show the performance of each model.
+Table 3 shows that the selecting percentage of the optimal
+(%opt) of each algorithm decreases than that of 2-worker
+bandit setting, further verifying that as the number of
+workers increases, the algorithm spends more cost to learn
+the suboptimal worker. However, CATI-UCB still achieves
+the highest percentage of selecting the optimal worker and
+the highest ¯r
+¯c. TIUCB achieves the smallest percentage of
+selecting the optimal worker and the smallest ¯r
+¯c, which is
+consistent with the CATI-UCB outperform all baselines in
+Fig 5(b).
+6.4 Sensitivity to Change-Detection Hyperparameters
+We next examine the sensitivity of CATI-UCB to the two
+hyperparameters in the change-detection module, namely
+the window sizeωand the thresholdγ. Unless otherwise
+specified, all sensitivity experiments in this subsection are
+conducted under the same12-arm synthetic settingas in the
+main experiments. We report the average final regret over
+repeated runs.
+Fig. 6(a) shows the effect of varying the window size
+overω∈ {2 2,2 3, . . . ,27}. The result exhibits a clear non-
+monotonic pattern. Whenωis too small, the detector be-
+comes overly sensitive to local fluctuations, which leads
+to unstable resets and higher regret. Whenωis too large,
+detection becomes delayed, so the algorithm adapts too
+slowly after the reward trend changes. The best result in
+
+
+--- PAGE 12 ---
+12
+this experiment is achieved aroundω= 2 5, while moderate
+window sizes such asω∈ {16,32}clearly outperform the
+extreme choices. In the main experiments, we useω= 16
+as a representative moderate setting that performs compet-
+itively while preserving a shorter reaction horizon.
+Fig. 6(b) reports the effect of varying the threshold
+overγ∈ {0.01,0.02,0.05,0.1,0.2,0.4}. Compared with the
+window-size study, the regret varies only mildly across a
+broad range of threshold values, indicating that CATI-UCB
+is fairly robust to the exact choice ofγonce it is set in a
+reasonable interval. This is also consistent with the algo-
+rithmic mechanism: since the detection decision is based
+on averaged statistics from two windows, the smoothing
+induced byωalready stabilizes the detector, making per-
+formance less sensitive to the precise threshold value. In
+our experiment, moderate thresholds aroundγ∈[0.1,0.2]
+provide slightly better performance, which is why we use
+γ= 0.2in the main text.
+6.5 Heterogeneous Task Types
+To validate that CATI-UCB extends naturally beyond
+the homogeneous-task setting, we further consider a
+heterogeneous-task scenario with two task types. In this set-
+ting, each worker has task-type-dependent reward dynam-
+ics, so the algorithm maintains separate reward-learning,
+cost-estimation, and change-detection statistics for each
+(worker,task type)pair, as discussed in the above remark
+on multiple task types.
+We first consider a toy setting with2workers and2
+task types. Fig. 7 shows representative type-specific reward
+trajectories under both exponential-growth and polynomial-
+growth patterns. The figure also illustrates the two window-
+based prediction curves and the detected turning point
+for each worker–task pair. We observe that CATI-UCB still
+tracks the reward evolution accurately and successfully
+detects the transition from the growth phase to the sat-
+uration phase for different task types. Then we consider
+a larger setting with12workers and2task types. The
+corresponding type-specific reward trajectories are shown
+in Fig. 8. Compared with the2-worker case, the platform
+now needs to learn many more worker–task pairs, so the
+exploration burden is higher under the same budget.
+Since, in the heterogeneous-task setting, the realized
+reward depends on the task-type sequence and each worker
+has type-dependent reward functions, we report cumulative
+reward instead of a single regret quantity. Fig. 9 shows the
+cumulative reward for both settings. CATI-UCB achieves
+the highest cumulative reward in both cases. At the same
+time, the overall reward in the12-worker case is lower than
+that in the2-worker case under the same budget, since
+more budget must be spent on exploration to learn the
+task-type-dependent reward functions. These results show
+that the proposed framework remains effective beyond the
+homogeneous-task case and continues to outperform the
+baselines in heterogeneous-task settings.
+0
+1i(n)
+T ype 0, Exp.
+Detected Turning Point
+0.2
+0.4
+0.6
+T ype 0, Poly.
+Detected Turning Point
+0 50 100
+Number of Selected (n)
+0
+1i(n)
+T ype 1, Exp.
+Detected Turning Point
+0 25 50 75
+Number of Selected (n)
+0.2
+0.4
+0.6
+T ype 1, Poly.
+Detected Turning Point
+True reward w1 w2
+Fig. 7. Type-Specific Reward Trajectories in the 2-Arm Setting
+0.0
+0.2
+0.4
+0.6
+0.8i( )
+T ask T ype 0: 12 Reward Functions
+0 250 500 750 1000 1250 1500 1750 2000
+Number of Pulls (t)
+0.0
+0.2
+0.4
+0.6i( )
+T ask T ype 1: 12 Reward Functions
+Fig. 8. Type-Specific Reward Trajectories in the 12-Arm Setting
+6.6 Trace-Driven Evaluation Based on a Real-World
+Dataset
+To complement the synthetic experiments, we construct a
+trace-driven benchmark based on a real-world Topcoder
+dataset [2]. Since the original raw records are not pub-
+licly available, we follow the skill-improvement pipeline
+in [2] and build empirical reward trajectories from the pub-
+lished performance trends. Specifically, we use the reported
+worker-performance curves to fit representative reward
+traces, and then sort each worker’s scores chronologically
+to form an empirical reward trajectory.
+Fig. 7(a) shows representative empirical reward trajec-
+tories for two workers. The blue circles denote empirical
+reward observations, while the pink and gray dashed curves
+denote least-squares prediction trajectories under two de-
+tection windows. The orange dots mark the turning points
+detected by CATI-UCB. Compared with the synthetic set-
+ting, these real-data-driven traces are substantially noisier
+and may contain multiple local turning points, which makes
+convergence detection more challenging.
+Fig. 7(b) reports the corresponding budgeted online-
+selection result. CATI-UCB achieves the smallest regret for
+moderate and large budgets, indicating that the proposed
+
+
+--- PAGE 13 ---
+13
+100 200 400 800
+Budget
+0
+200
+400
+600
+800
+1000
+1200Reward
+CATI-UCB
+Primal-Dual
+TIUCB
+Budget-TIUCB
+UCBc
+(a) 2-Arm Setting
+100 200 400 800
+Budget
+0
+200
+400
+600
+800
+1000Reward
+CATI-UCB
+Primal-Dual
+TIUCB
+Budget-TIUCB
+UCBc (b) 12-Arm Setting
+Fig. 9. Cumulative Reward in the Heterogeneous Task-Types Setting
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0i(n)
+Detected turning point
+Detected turning point
+Worker 1
+Worker 1 - w1
+Worker 1 - w2
+Worker 1
+Detected turning point
+0 25 50 75 100 125 150 175 200
+Number of Selected (n)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0i(n)
+Detected turning point
+Detected turning point
+Worker 2
+Worker 2 - w1
+Worker 2 - w2
+Worker 2
+Detected turning point
+(a) Empirical Reward Trajectories
+50 100 200 400
+Budget
+0
+200
+400
+600Regret
+CATI-UCB
+Primal-Dual
+TIUCB
+Budget-TIUCB
+UCBc (b) Cumulative Regret
+Fig. 10. Trace-Driven Evaluation Based on the Topcoder Dataset
+framework remains effective when the reward process is
+derived from real worker-performance data. At the small-
+est budget, the empirical reward sequence is still highly
+unstable and the detector has limited history, so CATI-
+UCB is slightly less favorable than some baselines. As the
+budget increases and more sequential observations become
+available, CATI-UCB becomes consistently superior. These
+trace-driven experiments thus provide direct evidence that
+CATI-UCB is not limited to purely synthetic environments.
+7 CONCLUSION
+In this paper, we studied budget-constrained task allocation
+under structured worker learning, where each worker’s re-
+ward follows an unknown, increasing-then-converging tra-
+jectory with fixed costs. To address this, we proposed CATI-
+UCB, a cost-aware algorithm that estimates reward and cost,
+detects learning convergence via change-point detection,
+and adaptively allocates budget. We provide theoretical
+guarantees and show that CATI-UCB achieves sublinear
+regret and outperforms baselines across synthetic and real-
+world settings. An important direction for future work is
+to characterize the regret dependence on the number and
+arrival frequencies of task types, and to improve statistical
+scalability through parameter sharing or contextual gener-
+alization across related task types.
+REFERENCES
+[1] H. Ma, D. Zhao, and P . Yuan, “Opportunities in mobile crowd
+sensing,”IEEE Communications Magazine, vol. 52, no. 8, pp. 29–35,
+2014.
+[2] Z. Wang, H. Sun, Y. Fu, and L. Ye, “Recommending crowdsourced
+software developers in consideration of skill improvement,” in
+Proceedings of the 32nd IEEE/ACM International Conference on Auto-
+mated Software Engineering (ASE). IEEE, 2017, pp. 717–728.
+[3] Y. Chen, S. Zhang, Y. Jin, Z. Qian, M. Xiao, N. Chen, and Z. Ma,
+“Learning for crowdsourcing: Online dispatch for video analytics
+with guarantee,” inIEEE INFOCOM 2022-IEEE Conference on
+Computer Communications. IEEE, 2022, pp. 1908–1917.
+[4] S. Su, L. Wang, Z. Yu, X. Xia, L. Ma, F. Xiong, Y. Zhang, and
+B. Guo, “Crowdsensing for emergency response in unknown envi-
+ronments: A rapid strategic sensing approach,”IEEE Transactions
+on Mobile Computing, 2025.
+[5] Q. Zhou, X. Zhang, and Z. Yang, “Unknown worker recruitment
+with long-term incentive in mobile crowdsensing,”IEEE Transac-
+tions on Mobile Computing, 2024.
+[6] X. Li, Y. Zhao, X. Zhou, and K. Zheng, “Consensus-based group
+task assignment with social impact in spatial crowdsourcing,”
+Data Science and Engineering, vol. 5, no. 4, pp. 375–390, 2020.
+[7] F. Carrera, S. Guerin, and J. Thorp, “By the people, for the people:
+The crowdsourcing of” streetbump”: An automatic pothole map-
+ping app,”The International Archives of the Photogrammetry, Remote
+Sensing and Spatial Information Sciences, vol. 40, pp. 19–23, 2013.
+[8] N. Maisonneuve, M. Stevens, M. E. Niessen, and L. Steels,
+“Noisetube: Measuring and mapping noise pollution with mobile
+phones,” inInformation Technologies in Environmental Engineering:
+Proceedings of the 4th International ICSC Symposium Thessaloniki,
+Greece, May 28-29, 2009. Springer, 2009, pp. 215–228.
+[9] Y. Tong, J. She, B. Ding, L. Wang, and L. Chen, “Online mobile
+micro-task allocation in spatial crowdsourcing,” in2016 IEEE
+32Nd international conference on data engineering (ICDE). IEEE,
+2016, pp. 49–60.
+[10] G. Gao, J. Wu, Z. Yan, M. Xiao, and G. Chen, “Unknown worker
+recruitment with budget and covering constraints for mobile
+crowdsensing,” in2019 IEEE 25th International Conference on Paral-
+lel and Distributed Systems (ICP ADS). IEEE, 2019, pp. 539–547.
+[11] G. Gao, H. Huang, M. Xiao, J. Wu, Y.-E. Sun, and Y. Du, “Budgeted
+unknown worker recruitment for heterogeneous crowdsensing
+using cmab,”IEEE Transactions on Mobile Computing, vol. 21,
+no. 11, pp. 3895–3911, 2021.
+[12] H. Zhao, M. Xiao, J. Wu, Y. Xu, H. Huang, and S. Zhang,
+“Differentially private unknown worker recruitment for mobile
+crowdsensing using multi-armed bandits,”IEEE Transactions on
+Mobile Computing, vol. 20, no. 9, pp. 2779–2794, 2020.
+[13] J. Tang, K. Fan, W. Xie, F. Han, Z. Qu, A. Liu, N. N.
+Xiong, S. Zhang, and T. Wang, “Btv-cmab: A bi-directional trust
+verification-based combinatorial multiarmed bandit scheme for
+mobile crowdsourcing,”IEEE Internet of Things Journal, vol. 11,
+no. 2, pp. 1925–1938, 2023.
+[14] Y. Ouyang, F. Zeng, N. N. Xiong, A. Liu, and W. Pedrycz, “Mwrs:
+A mab-based worker recruitment scheme with tripartite stackel-
+berg game for reliable mobile crowdsensing,”IEEE Transactions on
+Mobile Computing, vol. 24, no. 7, pp. 5665–5680, 2025.
+[15] H. Song, P . Li, R. Du, H. Yu, W. Huang, L. Nie, H. Bao, and
+Q. Liu, “Unknown task selection and worker recruitment using
+two-stage multi-armed bandit in crowdsensing,”IEEE Internet of
+Things Journal, 2025.
+[16] Z. Wang, Y. Huang, X. Wang, J. Ren, Q. Wang, and L. Wu, “Social-
+recruiter: Dynamic incentive mechanism for mobile crowdsourc-
+ing worker recruitment with social networks,”IEEE Transactions
+on Mobile Computing, vol. 20, no. 5, pp. 2055–2066, 2020.
+[17] Y. Huang, L. Zhang, and J. Xu, “Adversarial group linear bandits
+and its application to collaborative edge inference,” inIEEE INFO-
+COM 2023-IEEE Conference on Computer Communications. IEEE,
+2023, pp. 1–10.
+[18] ——, “Learning the optimal path and dnn partition for collabora-
+tive edge inference,”IEEE Transactions on Mobile Computing, 2025.
+
+
+--- PAGE 14 ---
+14
+[19] A. Garivier and E. Moulines, “On upper-confidence bound poli-
+cies for switching bandit problems,” inInternational conference on
+algorithmic learning theory. Springer, 2011, pp. 174–188.
+[20] Y. Cao, Z. Wen, B. Kveton, and Y. Xie, “Nearly optimal adaptive
+procedure with change detection for piecewise-stationary bandit,”
+inThe 22nd International Conference on Artificial Intelligence and
+Statistics. PMLR, 2019, pp. 418–427.
+[21] O. Besbes, Y. Gur, and A. Zeevi, “Stochastic multi-armed-bandit
+problem with non-stationary rewards,”Advances in neural infor-
+mation processing systems, vol. 27, 2014.
+[22] Y. Russac, C. Vernade, and O. Capp ´e, “Weighted linear bandits
+for non-stationary environments,”Advances in Neural Information
+Processing Systems, vol. 32, 2019.
+[23] C. Tekin and M. Liu, “Online learning of rested and restless
+bandits,”IEEE Transactions on Information Theory, vol. 58, no. 8,
+pp. 5588–5611, 2012.
+[24] J. Seznec, P . Menard, A. Lazaric, and M. Valko, “A single algo-
+rithm for both restless and rested rotting bandits,” inInternational
+Conference on Artificial Intelligence and Statistics. PMLR, 2020, pp.
+3784–3794.
+[25] N. Levine, K. Crammer, and S. Mannor, “Rotting bandits,”Ad-
+vances in neural information processing systems, vol. 30, 2017.
+[26] H. Heidari, M. J. Kearns, and A. Roth, “Tight policy regret bounds
+for improving and decaying bandits.” inIJCAI, 2016, pp. 1562–
+1570.
+[27] A. M. Metelli, F. Trovo, M. Pirola, and M. Restelli, “Stochastic
+rising bandits,” inInternational Conference on Machine Learning.
+PMLR, 2022, pp. 15 421–15 457.
+[28] Y. Xia, F. Kong, T. Yu, L. Guo, R. A. Rossi, S. Kim, and S. Li, “Which
+llm to play? convergence-aware online model selection with time-
+increasing bandits,” inProceedings of the ACM on Web Conference
+2024, 2024, pp. 4059–4070.
+[29] A. Badanidiyuru, R. Kleinberg, and Y. Singer, “Learning on a
+budget: posted price mechanisms for online procurement,” in
+Proceedings of the 13th ACM conference on electronic commerce, 2012,
+pp. 128–145.
+[30] A. Badanidiyuru, R. Kleinberg, and A. Slivkins, “Bandits with
+knapsacks,”Journal of the ACM (JACM), vol. 65, no. 3, pp. 1–55,
+2018.
+[31] Y. Huang, Q. Liu, and J. Xu, “Adversarial combinatorial bandits
+with switching cost and arm selection constraints,” inIEEE INFO-
+COM 2024-IEEE Conference on Computer Communications. IEEE,
+2024, pp. 371–380.
+[32] M. Babaioff, S. Dughmi, R. Kleinberg, and A. Slivkins, “Dynamic
+pricing with limited supply,” 2015.
+[33] A. Singla and A. Krause, “Truthful incentives in crowdsourcing
+tasks using regret minimization mechanisms,” inProceedings of the
+22nd international conference on World Wide Web, 2013, pp. 1167–
+1178.
+[34] R. Combes, C. Jiang, and R. Srikant, “Bandits with budgets: Re-
+gret lower bounds and optimal algorithms,”ACM SIGMETRICS
+Performance Evaluation Review, vol. 43, no. 1, pp. 245–257, 2015.
+[35] S. Agrawal and N. R. Devanur, “Bandits with concave rewards
+and convex knapsacks,” inProceedings of the fifteenth ACM confer-
+ence on Economics and computation, 2014, pp. 989–1006.
+[36] S. Agrawal, N. R. Devanur, and L. Li, “An efficient algorithm for
+contextual bandits with knapsacks, and an extension to concave
+objectives,” inConference on Learning Theory. PMLR, 2016, pp.
+4–18.
+[37] X. Li, C. Sun, and Y. Ye, “The symmetry between arms and
+knapsacks: A primal-dual approach for bandits with knapsacks,”
+inInternational Conference on Machine Learning. PMLR, 2021, pp.
+6483–6492.
+[38] N. Immorlica, K. Sankararaman, R. Schapire, and A. Slivkins,
+“Adversarial bandits with knapsacks,”Journal of the ACM, vol. 69,
+no. 6, pp. 1–47, 2022.
+[39] A. Rangi, M. Franceschetti, and L. Tran-Thanh, “Unifying the
+stochastic and the adversarial bandits with knapsack,”arXiv
+preprint arXiv:1811.12253, 2018.
+[40] S. Liu, J. Jiang, and X. Li, “Non-stationary bandits with knap-
+sacks,”Advances in Neural Information Processing Systems, vol. 35,
+pp. 16 522–16 532, 2022.
+[41] P . R. Diaz, J. A. Killian, L. Xu, A. S. Suggala, A. Taneja, and
+M. Tambe, “Flexible budgets in restless bandits: a primal-dual
+algorithm for efficient budget allocation,” inProceedings of the
+AAAI Conference on Artificial Intelligence, vol. 37, no. 10, 2023, pp.
+12 103–12 111.
+[42] M. Heyden, V . Arzamasov, E. Fouch ´e, and K. B ¨ohm, “Budgeted
+multi-armed bandits with asymmetric confidence intervals,” in
+Proceedings of the 30th ACM SIGKDD Conference on Knowledge
+Discovery and Data Mining, 2024, pp. 1073–1084.

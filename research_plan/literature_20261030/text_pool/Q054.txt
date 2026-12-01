@@ -1,0 +1,1223 @@
+
+--- PAGE 1 ---
+Robotics: Science and Systems 2026
+Sydney, Australia, July 13–17, 2026
+1
+Event-Driven Sleep-Wake Scheduling for
+Heterogeneous Robots under LTL Constraints
+Xuyang Li 1, Leilei Li 1, Jianwu Fang 1†, Boyuan Chen 1 and Jianru Xue 1†
+1State Key Laboratory of Human-Machine Hybrid Augmented Intelligence, Institute of Artificial Intelligence and Robotics
+Xi’an Jiaotong University, Xi’an, Shaanxi 710049, China
+Email:{lixuyang,lileilei2024,2194111706}@stu.xjtu.edu.cn,{fangjianwu,jrxue}@mail.xjtu.edu.cn
+Abstract—In large-scale heterogeneous robot systems (HRS),
+scheduling efficiency in terms of throughput and makespan relies
+on exploiting parallel execution, while human-issued safety and
+precedence instructions impose rigid temporal-logic constraints
+that create severe combinatorial complexity and challenge tra-
+ditional optimization and metaheuristic methods. We propose
+Asynchronous Logic-Induced Sleep-Wake Coordination (ALIS-
+WC), an event-driven reinforcement learning (RL) framework
+that performs sleep-wake scheduling of heterogeneous robots
+under Linear Temporal Logic (LTL) constraints. At its core,
+ALIS-WC applies a two-stage filtering mechanism: it first filters
+out robots that are physically incapable of contributing to the
+current decision, and then uses temporal-logic dependencies
+to label the remaining robots as sleeping or eligible, so that
+the learned scheduling policy only coordinates among idle,
+constraint-compliant robots at each decision event. We first
+design a human-ALIS-WC interaction interface: a lightweight
+language front-end that maps natural-language (NL) mission
+descriptions into LTL safety and precedence clauses for the
+scheduler using a compact 8B translator that achieves high NL-
+to-LTL accuracy. We further design a potential-based reward-
+shaping term over normalized global mission progress that
+provides a difficulty-invariant learning signal and accelerates
+policy learning without changing the underlying objective. Ex-
+periments on large-scale graph-based benchmarks with dozens of
+heterogeneous robots, 100 tasks, and up to 10 LTL clauses show
+that ALIS-WC improves makespan and task completion over
+strong metaheuristic, search-based, and reinforcement-learning
+baselines while maintaining 100% satisfaction of all enforced
+temporal-logic constraints. Additional stress tests with up to 60
+clauses indicate that ALIS-WC remains effective under much
+denser temporal-logic specifications. Code is publicly available
+at https://github.com/lixuyang-m/ALIS-WC.
+I. INTRODUCTION
+With the deployment of large-scale, heterogeneous robot
+fleets in logistics, manufacturing, and service environments,
+multi-robot task allocation has become a central coordination
+challenge whose complexity scales sharply with fleet size
+and capability diversity [1]. Vehicle routing problems with
+multiple commodities represent a major logistics application
+of this paradigm, where heterogeneous fleets handle diverse
+cargo types across distributed depot networks [15]. Beyond
+optimizing efficiency, modern deployments frequently require
+†Corresponding authors.
+This work is supported by the NSFC (Grants No. W2411052 and
+62273057), Outstanding Youth Foundation of Shaanxi Province (Grant No.
+2025JC-JCQN-092), and Key Research and Development Program of Shaanxi
+(Grant No. 2025PT-ZCK-66).
+Region 1
+A
+B
+Depots
+ Tasks
+ Heterogeneous robots
+ Multi-commodity
+A before B
+      must not enter Region1, 
+and Task A must be done 
+before Task B. 
+ Pre trained 
+LLM
+G(Type1->¬Task(C))
+G(Type1->¬Task(D))
+G(Done(A)->Done(B))
+C D
+LTL Shield
+Sleep
+-Wake
+Layer
+RL
+Fig. 1. Overview of the ALIS-WC framework in a heterogeneous multi-
+robot logistics scenario. Natural-language mission descriptions are optionally
+translated by an NL-to-LTL translator into LTL specifications, which feed
+an LTL-based shield and sleep–wake coordination layer that wrap a learned
+scheduling policy for heterogeneous robots in the logistics environment.
+externally imposed high-level instructions from human su-
+pervisors, such as priority adjustments for urgent shipments
+(e.g., medical supplies must be delivered before regular in-
+ventory) or temporary safety restrictions during maintenance
+(e.g., prohibiting vehicles from specific zones). These temporal
+relationships can be systematically formalized using Linear
+Temporal Logic (LTL) constraints, providing rigorous specifi-
+cation frameworks for complex operational requirements [27].
+The combination of heterogeneous capabilities, multi-depot
+operations, and dynamic LTL specifications creates a complex
+scheduling scenario where fundamental task parallelizability
+conflicts with externally imposed sequential dependencies.
+This raises a critical question:how can we achieve real-time
+scheduling for large-scale heterogeneous multi-robot sys-
+tems while satisfying dynamic temporal logic constraints?
+An illustrative heterogeneous logistics scenario with
+temporal-logic constraints is shown in Fig. 1. Addressing
+this scheduling problem requires balancing computational
+tractability with solution quality, leading to the following
+research directions. Traditional mathematical programming
+and metaheuristic approaches provide optimality guarantees
+and handle fine-grained capacity and inventory constraints
+
+
+--- PAGE 2 ---
+effectively [19]. However, when LTL constraints are intro-
+duced, these methods suffer from exponential state-space ex-
+plosion, making them unsuitable for real-time operations [33].
+Reinforcement Learning (RL) frameworks have emerged as
+a promising alternative, offering generalizable policies and
+millisecond-level inference times. Existing RL approaches
+fall into two main streams: destination assignment for het-
+erogeneous teams [10], and temporal-constraint-aware task
+scheduling [3]. These methods typically operate in simplified
+decision spaces or under static constraint structures, and do
+not explicitly address our dynamic LTL requirements. Ad-
+ditionally, existing LTL research in reinforcement learning
+predominantly focuses on single-robot scenarios [2] or small-
+scale multi-robot problems [11]. The fundamental challenge
+lies in the combinatorial explosion from coupling heteroge-
+neous capabilities, multi-commodity loading decisions, and
+dynamic logical constraints, creating complexity that has not
+yet been addressed by existing RL architectures in large-scale
+heterogeneous settings with LTL constraints.
+We address this challenge with an event-driven architecture
+that separates logical enforcement from large-scale heteroge-
+neous scheduling through a sleep–wake coordination layer. At
+each decision event, an LTL-based shield masks out actions
+that would violate any active safety or precedence clause and
+temporarily puts logically blocked robots to sleep, so that
+only idle and constraint-compliant robots remain available
+for scheduling. The learned scheduling policy then focuses
+solely on coordinating among these currently available robots
+in the physical logistics environment, while the sleep–wake
+layer dynamically adapts to changing mission specifications.
+This plug-and-play design allows a single policy to operate
+under many different temporal-logic specifications without
+retraining, while maintaining strict logical compliance and
+high scheduling efficiency. Our main contributions are:
+•We construct a unified event-driven platform that inte-
+grates heterogeneous robot capabilities, multi-commodity
+loading, multi-trip routing, and LTL temporal-logic con-
+straints into a single discrete-event simulator and a single
+shielded action interface, enabling metaheuristic, search-
+based, and reinforcement-learning methods to be evalu-
+ated consistently under the same protocol.
+•We introduce Asynchronous Logic-Induced Sleep-Wake
+Coordination (ALIS-WC), a modular event-driven archi-
+tecture that decouples logical enforcement from physical
+coordination via a hard LTL-based shield and a two-stage
+sleep–wake layer, so that the learned scheduling policy
+only coordinates among idle, constraint-compliant robots.
+•We implement ALIS-WC in a discrete-event, graph-
+based multi-robot logistics simulator and show that a
+single shielded policy consistently outperforms strong
+metaheuristic, search-based, and reinforcement-learning
+baselines in both unconstrained and LTL-constrained set-
+tings, while strictly satisfying all enforced temporal-logic
+constraints and supporting real-time deployment across a
+wide range of mission specifications without retraining.
+II. RELATEDWORK
+Heterogeneous multi-robot task allocation and schedul-
+ing.The heterogeneous MRTA problem has attracted sig-
+nificant research attention across optimization and learning
+paradigms. Traditional approaches leverage mixed-integer pro-
+gramming and metaheuristic methods [19], multi-objective
+formulations [7], branch-and-cut algorithms [33], and market-
+based mechanisms [20], but suffer from computational scal-
+ability limitations. Hybrid approaches bridge optimization
+with AI techniques through iterative clustering [25] and
+graph neural network enhanced ant colony optimization [24].
+Learning-based approaches demonstrate strong generalization
+and real-time performance, including attention-based actor-
+critic frameworks [10], deep reinforcement learning for dy-
+namic scheduling [35], heterogeneous graph transformers [3],
+attention mechanisms for vehicle routing [21], and specialized
+variants for long-endurance missions [8]. Our work builds
+on these foundations with an event-driven, attention-based
+scheduler that keeps logical enforcement external to the policy.
+Temporal logic specifications in multi-robot systems.
+Linear Temporal Logic has been extensively studied for spec-
+ifying high-level mission requirements in multi-robot coor-
+dination. Classical synthesis-based models generate feasible
+plans satisfying LTL specifications with hierarchical frame-
+works, enabling expressive temporal requirements [23] and
+providing real-time reactive capabilities [9]. Decomposition
+strategies manage computational complexity through parallel
+decomposition and concurrent satisfaction [37], while al-
+ternative approaches employ cross-entropy optimization [5].
+Recent theoretical advances explore shield synthesis [28] and
+LTL synthesis under multi-robot assumptions [4]. Shield-
+RL [11] enforces LTL through action-level masks on grid-
+level movement, while TARGETNET [3] addresses one-shot
+robot-to-task direct-service allocation under temporal prece-
+dence constraints without multi-trip routing. These methods
+provide strong theoretical foundations but face computational
+challenges when scaling to large heterogeneous teams or
+handling dynamic constraints. On the natural-language side,
+general-purpose NL-to-LTL translators [12, 22] have been de-
+veloped as standalone tools; we instead incorporate a domain-
+specialised compact translator as an optional front-end tightly
+coupled to our simulator’s atomic propositions.
+Graph neural networks and attention mechanisms for
+multi-robot coordination.Graph neural networks and at-
+tention mechanisms have emerged as powerful tools for
+handling complex relational structures in multi-robot coordi-
+nation. They encode robot relationships, task dependencies,
+and environmental constraints into learnable structures, with
+examples including resilient distributed coordination under
+partial observability [13], multi-UA V tracking with dynamic
+communication graphs [36], and distributed RL with reward
+machines [18]. Our work also relies on attention-based co-
+ordination, but couples it with sleep–wake masking and an
+LTL shield to handle large-scale heterogeneous multi-robot
+scheduling problems.
+
+
+--- PAGE 3 ---
+III. METHODOLOGY
+A. Problem Formulation
+We consider a large-scale heterogeneous robot system op-
+erating in a planar workspaceW ⊂R 2 with a robot set
+R={r 1, . . . , rn}, a task setT={τ 1, . . . , τm}, and a depot
+setD={d 1, . . . , dD}. LetΓdenote the set of cargo types.
+Each robotr i has a capability vectorc i ∈N |Γ| specifying its
+maximum capacity for each cargo type, so that different robots
+may specialize in different commodities or carry different
+loads. Each taskτ j is defined by(p j,r j), wherep j is its
+location andr j ∈N |Γ| is a multi-commodity demand vector.
+Robots may executemulti-tripoperation,i.e., they can
+shuttle between depots and tasks to load and unload cargo, and
+a task is completed once its remaining demand becomes zero,
+potentially after multiple visits by multiple robots. This yields
+a combinatorial scheduling problem that generalizes multi-
+depot vehicle routing with multiple commodities and capacity
+constraints. An illustrative heterogeneous logistics scenario for
+this problem, together with the overall ALIS-WC scheduling
+architecture, is shown in Fig. 2. Therefore, we aim to obtain
+a feasible scheduling policy that coordinates all robots as they
+shuttle between depots and task locations to load and unload
+cargo, so that all task demands are met within the time limit.
+Specifically, letd j(t)∈R |Γ|
+≥0 denote the remaining demand
+vector of taskτ j at timet. We define the completion time of
+taskτ j under policyπas
+Cj(π) := inf{t≥0|d j(t) =0}.(1)
+The mission completion time (makespan) is
+T(π) := max
+τj ∈T
+Cj(π),(2)
+and our objective is to minimize the expected makespan:
+min
+π
+Eπ[T(π)].(3)
+B. LTL Specifications and Natural-Language Interface
+In real-world deployments, minimizing makespan alone is
+insufficient, as missions must also satisfy high-level safety and
+precedence requirements. Human supervisors naturally state
+such rules in free-form language (e.g., “robots must never enter
+the maintenance zone” or “urgent orders must be completed
+before regular restocking”), which we formalize as Linear
+Temporal Logic (LTL) clauses. We focus on two common
+families:safety clausesof the form “robotrmust never visit
+nodev” andsequential clausesof the form “taskAmust be
+completed before taskB”.
+Inspired by recent work on translating natural language
+commands into LTL specifications [12, 22], we build a two-
+stage NL-to-LTL interface to avoid hand-writing LTL for-
+mulas for every mission. As illustrated in Fig. 3, we first
+automatically generate LTL clauses offline from a domain
+grammar and use a large general-purpose LLM (GPT-4.5 1)
+to produce diverse natural-language descriptions, retaining
+1https://openai.com/index/introducing-gpt-4-5/
+human-verified NL–LTL pairs as a training corpus. We then
+fully fine-tune a compact 8B instruction-tuned model [34]
+on this corpus to obtain our deployed NL-to-LTL translator.
+At deployment time, operators enter mission rules in natural
+language, the translator proposes candidate LTL clauses for
+human confirmation, and the resulting setΦ ={φ 1, . . . , φC}
+serves as hard temporal-logic constraints to be enforced on the
+action space at every decision epoch. This design keeps the
+human in the loop so that residual translation errors can be
+filtered before deployment.
+C. Event-Driven MDP Framework
+We model the constrained scheduling problem, correspond-
+ing to the event-driven coordination block in Fig. 2, as a
+Markov Decision Process (MDP)(S,A, P, R, γ)evolving
+over decision epochs indexed byk, whereSis the state space,
+Athe action space (MOVEto a node, LOADcargo at a depot,
+or UNLOADcargo at the current location),Pthe transition
+kernel (deterministic in our setting, induced by the discrete-
+event simulator),Rthe per-event reward function, andγthe
+discount factor; we work in the undiscounted settingγ= 1
+throughout, justified by the finite-horizon episode structure.
+Lett k denote the time of thek-th decision epoch,x k ∈ Sthe
+Markov state,a k ∈ A(x k)the action of the scheduled robot,
+xk+1 ∼P(· |x k, ak)the next state,r k =R(x k, ak, xk+1)the
+per-epoch reward, and∆ k =t k+1 −t k the time interval until
+the next decision. The objective is to find a policyπ θ(a|x)
+with parametersθthat maximizes the expected return [30]
+J(π) =E π
+h K−1X
+k=0
+rk
+i
+,(4)
+whereKdenotes the number of decision epochs in an episode
+(a random variable depending onπand the instance). We write
+ik ∈ {1, . . . ,|R|}for the index of the robot dispatched at
+epochk.
+Event-driven coordination.As illustrated in Fig. 4, the
+system advances through discrete decision events rather than
+fixed time steps. A decision epocht k is triggered whenever
+any robot completes its current operation (e.g., robots①and
+②completingMoveatt 1, or robot③completingLoadatt 2).
+When multiple robots reach decision points simultaneously,
+such as att 1, their decisions are processed in a random order
+(including the initial epocht 0 = 0) to avoid systematic bias
+during training and prevent the policy from hard-coding a
+fixed processing order. Since heterogeneous operations (Move,
+LoadandUnload) possess varying execution durations, the
+system clock advances asynchronously to the next earliest
+completion event, with each robotrcarrying a timestamp
+next decision(r)recording when it next becomes ready.
+State space.The Markov state at decision epochkis
+xk = (srobot
+k , stask
+k , sdepot
+k ),(5)
+wherex k collects the physical logistics variables for robots,
+tasks, and depots, all encoded ego-centrically with the cur-
+rently scheduled robotr ik as the spatial origin (i.e., every
+
+
+--- PAGE 4 ---
+...
+...
+Robot graph
+Task graph
+Robot encoder
+Task encoder
+... ...... ...
+... ...... ...
+Task-robot encoder
+Robot-task encoder
+Actor
+network
+Critic
+network
+Transformer decoder
+?0 ?1 ?2 ?3 ?
+Event-driven scheduling decision
+      must not enter Region1, 
+and Task A must be done 
+before Task B. 
+Environment
+G(Type1->¬Task(C))
+G(Type1->¬Task(D))
+G(Done(A)->Done(B))
+LTL monitor
+sleep
+wake
+wake
+sleep
+Fig. 2. Overall architecture of the ALIS-WC scheduler for LTL-constrained, event-driven multi-robot coordination. The top-left panel shows a heterogeneous
+logistics environment with robots, depots, and task locations. Natural-language mission descriptions are translated into formal LTL clauses and monitored
+by the LTL monitor, which enforces hard safety and sequencing constraints by masking out unsafe actions. Robot, task, and depot states are encoded as
+token sets processed by self- and cross-attention to produce structured features for a Transformer-based actor–critic policy. Along an asynchronous timeline
+of operation-completion events, this policy issues sleep–wake and dispatch decisions that coordinate robots while strictly satisfying the LTL specifications.
+Answer-to-Question Generation
+LTL Format
+Answer
+ GPT
+Five Style Questions
+Database
+Small LLM
+Large LLM
+high accuracy
+high time cost
+LTL Representation Inference from High-Level Instructions
+Verified
+Human-like multi 
+style problem
+high accuracy
+low time cost
+"Task 55 must be 
+done before...
+Robot 20 cannot visit 
+Task 33... 
+Robot 9 cannot visit 
+Task 47..."
+ 
+Fig. 3. Construction of the NL-to-LTL interface. A programmatic generator
+emits LTL clauses over the simulator’s atomic propositions; a frozen general-
+purpose paraphraser (GPT-4.5) produces five paraphrase styles per clause
+(formal / casual / urgent / explanatory / brief), and human-verified pairs form
+the training corpus. A compact 8B instruction-tuned model (Qwen3-8B [34])
+is fully fine-tuned on this corpus and deployed as the NL-to-LTL translator that
+converts operator commands into clauses for the ALIS-WC shield. Dataset,
+hyperparameters, and prompt templates are detailed in Suppl. Sec. I and IV .
+offset∆p ik→· below denotes a position relative top ik).
+srobot
+k =
+
+(∆pik→m,inv m,cap m,status m, τ rem
+m )
+	|R|
+m=1,(6)
+where∆p ik→m =p m −p ik ∈R 2 is the spatial offset from
+rik to robotr m,inv m ∈Z |Γ|
+≥0 is its current cargo inventory,
+capm ∈Z |Γ|
+≥0 is its capacity vector (static within an episode but
+resampled across episodes from Table I, hence retained in the
+state to encode heterogeneity for cross-episode generalization),
+statusm is a discrete operational mode (idle, traveling, inactive,
+Robot①
+?0 ?1
+Move Load Move
+Robot②
+Robot③ Load Move Unload
+MoveLoad
+?2 ?3 ?4
+Ready
+Robots
+①
+②
+③
+①
+③
+③①
+②
+?
+①
+②
+③
+Fig. 4. Illustration of the asynchronous event-driven coordination. Decision
+epochst k are triggered by the completion of robot operations (e.g.,Move,
+Load), resulting in variable temporal intervals between events.
+temporarily sleeping), andτ rem
+m ≥0is the remaining travel
+time ifr m is en route (zero otherwise). In addition, we append
+two scalar time features to every robot feature vector: the
+normalized current timet k/Tmax ∈[0,1]and theremaining
+time(T max −t k)/Tmax ∈[0,1], whereT max is the per-episode
+time budget. The task-state component aggregates destination
+features for all tasks:
+stask
+k =
+
+(∆pik→j,r remain
+j ,r j, τ travel
+ik→j, τ proc
+j ,status j)
+	|T |
+j=1,
+(7)
+where∆p ik→j is the offset fromr ik to taskτ j,r remain
+j ∈Z |Γ|
+≥0
+is the remaining demand vector,r j ∈Z |Γ|
+≥0 is the original
+total demand,τ travel
+ik→j is the travel time from the current robot
+location,τ proc
+j is a per-task feature shown to the policy (the
+simulator applies a fixed LOAD/UNLOADlatency at every
+visit), and status j ∈ {active,completed}indicates completion.
+
+
+--- PAGE 5 ---
+The depot-state component uses analogous relative features:
+sdepot
+k =
+
+(∆pik→d,stock d,ρ d,id norm
+d )
+	|D|
+d=1,(8)
+where∆p ik→d is the offset fromr ik to depotd,stock d
+denotes current stock levels normalized by the capacities of
+the scheduled robotr ik (“how many full loads” ofr ik remain
+per commodity),ρ d is the element-wise stock ratio between
+current and initial stock, and id norm
+d ∈[0,1]is a normalized
+depot identifier.
+Action space.The action spaceAis composite and discrete:
+at each decision epoch, the policy first samples an operation
+type from{MOVE,LOAD,UNLOAD}, then, depending on this
+choice, selects additional discrete arguments. If MOVEis
+selected, the policy further samples a destination node (task
+or depot) from a masked categorical distribution. If LOADor
+UNLOADis selected, the policy instead samples a cargo type.
+Policy optimization.We train the shared-parameter actor–
+critic with Proximal Policy Optimization (PPO) [29] on the
+factorized policy over operation type, destination, and cargo
+type for the scheduled robotr ik.
+Sleep–wake coordination for zero-shot LTL general-
+ization.LetEdenote the discrete-event simulator,Mthe
+LTL monitor (a finite-state automaton, FSA, overΦ) that
+tracks the satisfaction state of each clause, andr∈ Ra
+generic robot; an FSA transition refers to a state change of
+the automaton of some clause inΦ, typically triggered by the
+completion of a predecessor task. The masking pipeline of
+Algorithm 1 (lines 8–11) is built around two concerns. First,
+ALLOCATIONFILTERdeducts the in-flight cargo reservations
+of simultaneously-ready peers from the residual demand vis-
+ible to robotr, so that no two robots commit to the same
+cargo unit at one epoch. Second, FEASIBILITYMASKenforces
+allpermanentaction restrictions: physical feasibility (capacity,
+inventory, reachability) together with the state-independent
+LTL safety clauses inΦ. After this stage, a robot’s surviving
+action set is the set of actions through which it could in
+principle contribute to the global residual demand. The final
+stage, SEQUENTIALSHIELD, enforces thetemporaryrestric-
+tions imposed by sequential LTL clauses against the current
+FSA state ofM. The robot’s status at this epoch (lines 12–
+18) follows directly from where in the pipeline its action set
+was emptied: when the final set is non-empty,π θ samples its
+action (and clears any sleep status); when the post-feasibility
+action set is already empty, the robot has no contribution
+under the permanent restrictions and is markedinactivefor
+the rest of the episode; when only SEQUENTIALSHIELDwas
+responsible for the emptying, the robot is set totemporarily
+sleepingand re-admitted to the ready queue (lines 5–6) the
+next time an FSA transition might unblock it. Sinceπ θ only
+ever conditions on the post-mask action set, training (where
+Φ =∅makes the safety part of FEASIBILITYMASKtrivial and
+SEQUENTIALSHIELDa no-op) and evaluation under arbitrary
+Φpresent identical interfaces to the policy, and the sameθ
+generalizes zero-shot to any clause set.
+Sparse base reward.Each episode terminates either suc-
+cessfully when all tasks are completed within the time limit
+Algorithm 1Event-driven scheduling with sleep–wake under
+LTL shield
+Require:environmentE, policyπ θ, LTL monitorMover
+clausesΦ
+1:whileEis not terminateddo
+2:t←next decision time over all robots; advanceE
+3:F←tasks completed att; updateMon eachτ j ∈F
+4:Q← {r∈ R:rready att}
+5:ifanyτ j ∈Ftriggers an FSA transition inMthen
+6:Q←Q∪ {r∈ R:ris temporarily sleeping}
+7:end if
+8:forr∈shuffle(Q)do▷ ris the scheduled robot
+9:A←ALLOCATIONFILTER(r,E)
+10:A←FEASIBILITYMASK(A, r,E,M)▷physical
++ LTL safety (permanent)
+11:A cap ←A ▷post-feasibility action set
+12:A←SEQUENTIALSHIELD(A,M)▷LTL
+sequential (temporary)
+13:ifA̸=∅then
+14:ifrwas sleepingthen
+15:next decision(r)←t; clearr’s sleep sta-
+tus
+16:end if
+17:samplea∼π θ(· |x k, r)under maskA;
+E.execute(r, a)
+18:else ifA cap =∅then
+19:markrasinactive(permanent)
+20:else
+21:markrastemporarily sleeping
+22:end if
+23:end for
+24:end while
+Tmax, or with failure if the time limit is exceeded while some
+tasks remain unfinished. We use a sparse base reward
+repisode =
+(
+−Tcurrent if all tasks completed before time limit
+−Tmax if time limit exceeded (failure),
+(9)
+whereT current is the mission completion time of the episode.
+We assignr k = 0for allk < K−1andr K−1 =r episode at the
+terminal step, so thatJ(π) =E π[repisode]directly minimises
+the makespan on successful episodes.
+Potential-based shaping.The base reward is event-
+sparse—non-zero only at termination—so we add a potential-
+based shaping term [26] over normalized global mission
+progress. Letψ(x k)∈[0,1]denote the fraction of tasks
+completed by statex k relative to the total task count, with
+ψ(x0) = 0at the beginning of each episode andψ(x K) = 1
+whenever all tasks are completed. The shaped reward at each
+step is˜r k =r k +λ(ψ(x k+1)−ψ(x k))withλ= 10in all
+experiments, and the per-episode shaped return telescopes to
+XK−1
+k=0
+˜rk =
+XK−1
+k=0
+ 
+rk +λ(ψ(x k+1)−ψ(x k))
+
+=r episode +λψ(x K).
+(10)
+
+
+--- PAGE 6 ---
+For successful episodes, whereψ(x K) = 1, this evaluates to
+−Tcurrent+λ, which is strictly monotone in the makespan up to
+an additive constant; the shaped objective therefore agrees with
+the base objective on the set of successful policies. For failed
+episodes, whereψ(x K)∈[0,1), the residual termλψ(x K)
+provides a dense gradient that rewards trajectories completing
+more of the global demand before failure, accelerating policy
+learning in the early phase of training without altering the
+optimal policy [26].
+D. Neural Network Architecture
+We adopt a shared-parameter attention-based actor–critic
+network corresponding to the central policy module in Fig. 2.
+At each decision epochk, the network receives the global
+state defined in Sec. III-C and outputs a robot-conditioned
+policyπ θ(· |x k, ik)for the scheduled robotr ik together
+with a value estimateV θ(xk, ik). The policy is trained end-
+to-end with PPO on a diverse set of unconstrained training
+instances without LTL clauses or sleep–wake logic. At deploy-
+ment time, we activate the LTL shield and the masking-and-
+sleep–wake mechanism described in Sec. III-C while keeping
+the policy parameters fixed, enabling zero-shot transfer from
+unconstrained training to LTL-constrained operation.
+Task–robot attention backbone.The backbone encodes
+the physical state with set-based attention: we embed robot and
+destination features, apply self-attention within each set, and
+use cross-attention blocks to exchange information between
+destinations and robots. Concretely, the robot, task, and depot
+feature setss robot
+k , stask
+k , sdepot
+k are first mapped to embedding
+matricesH robot
+k , Htask
+k , Hdepot
+k and passed through several layers
+of multi-head self-attention [31] within each set to produce
+˜Hrobot
+k , ˜Htask
+k , ˜Hdepot
+k . We then apply cross-attention from robots
+to tasks,
+ˆHrobot
+k =Attn
+ 
+Q= ˜Hrobot
+k , K= ˜Htask
+k , V= ˜Htask
+k
+
+,(11)
+so that each robot representation aggregates information from
+relevant tasks and depots. A pointer-style conditioning mech-
+anism then uses the current robot indexi k to query the robot
+sequence and obtain an embeddingh ik summarizing what the
+scheduled robot “sees” in the global state.
+Policy and value heads.The actor head factorizes
+the action into (i) an operation-type distribution over
+{MOVE,LOAD,UNLOAD}, (ii) a destination pointer for MOVE,
+and (iii) cargo-type choices for LOAD/UNLOAD, with hard
+masking applied to invalidate infeasible options. Formally, let-
+tingo k, jk, ℓk denote the operation type, destination, and cargo
+type at epochk, the policy factorizes asπ θ(ak |x k, ik) =
+πop
+θ (ok |h ik)π dest
+θ (jk |o k, hik)π cargo
+θ (ℓk |o k, jk, hik), where
+each factor is implemented as a masked categorical distribu-
+tion. For LOAD/UNLOADoperations, the environment then de-
+terministically applies the maximum admissible quantity given
+the remaining demand, inventory and capacity constraints. The
+critic head outputs a scalar value estimateV θ(xk, ik)for the
+scheduled robot.
+IV. EXPERIMENTS
+In this section we empirically evaluate ALIS-WC and its
+components. Our experiments are designed to answer the
+following questions:
+•(Q1)How well does ALIS-WC perform compared to
+strong optimization and heuristic baselines in the uncon-
+strained (no-LTL) setting?
+•(Q2)Can a single policy trained without LTL constraints
+be deployed zero-shot under hard LTL specifications
+drawn from the safety and sequential families while
+maintaining performance and LTL satisfaction?
+•(Q3)How much does progress-based potential shaping
+improve sample efficiency and final performance over a
+purely sparse reward?
+•(Q4)Is the natural-language (NL)-to-LTL interface accu-
+rate and fast enough for interactive, real-time use?
+We first describe the common experimental setup, then eval-
+uate the NL-to-LTL front-end, and report the main scheduling
+results with and without LTL constraints. The effect study of
+reward shaping is finally presented.
+A. Experimental Setup
+We implement all methods in a custom discrete-event simu-
+lator for the heterogeneous multi-depot, multi-commodity set-
+ting. Each training scenario is generated by randomly sampling
+fleet composition, depot layout, task set, and cargo demands
+within the ranges in Table I, so that the policy is exposed
+to a broad spectrum of problem complexities. The simulator
+advances time according to the asynchronous event-driven
+dynamics and executes primitive MOVE, LOADand UNLOAD
+operations with deterministic effects on locations, inventories
+and task demands, and we always measure makespan as the
+time when all task demands become zero. No LTL clauses
+are attached during training; LTL constraints are introduced
+only at evaluation time when constructing the LTL-constrained
+benchmarks in Tables III and IV.
+Figure 5 illustrates a representative benchmark instance in
+our normalized 2D environment. Colored circles (e.g., R0–
+R8) denote heterogeneous robots with different load capacities,
+red triangles are depots, and squares are tasks. Dashed arrows
+show current robot routes, while solid arrows and “blocked”
+overlays indicate LTL precedence and safety constraints that
+temporarily disable some tasks.
+Baselines.We compare ALIS-WC against four baselines,
+grouping them by their planning regime:Offlinemethods (GA,
+A VNR) solve a batch optimization over the entire problem
+instance before execution begins;Onlinemethods (Greedy,
+ALIS-WC) instead receive the current environment state at
+every decision epoch and issue one decision per event.
+AVNR.An adaptive variable-neighborhood search (A VNR)
+inspired by adaptive large neighborhood search for dynamic
+VRPs [32]. It repeatedly applies destroy-and-repair operators
+with adaptive weight updates to improve a completion-time
+objective on multi-depot routing instances. We adapt its cost
+function and feasibility checks to match our makespan crite-
+rion and basic capacity constraints.
+
+
+--- PAGE 7 ---
+0.0 0.2 0.4 0.6 0.8 1.0
+Distance (n.u.)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Distance (n.u.)R6
+R0
+R1
+R4
+R4
+R0
+R1
+R2
+R3
+R4
+R5
+R6
+R7
+R8
+Depot
+Pending
+Blocked
+Done
+SEQ
+Safety
+Transit
+Fig. 5. Example benchmark instance in the 2D simulator. Circles (R0–R8)
+denote robots, triangles are depots, and squares are tasks; dashed paths show
+current robot routes, while solid arrows with “blocked” markers indicate tasks
+temporarily disabled by LTL safety and precedence constraints.
+TABLE I
+TRAINING SCENARIO PARAMETER RANGES. ALL TASKS SHARE A
+COMMON SERVICE TIMEτ PROC
+j =τ LOAD .
+Parameter Symbol Range / value
+robot speciesN sp 3–6
+robots per speciesN veh 3–6
+Total robots|R|9–36
+Depots|D|3–6
+Tasks|T |15–100
+Cargo types|Γ|5
+Max task demandd max 2
+Max robot capacityc max 5
+Load/unload durationτ load 0.2
+Episode time limitT max 500
+GA.A genetic algorithm (GA) [19]. GA encodes multi-trip
+routes for all robots in a single chromosome and improves
+them through selection, crossover, and mutation. We adapt its
+objective to our makespan criterion and enforce the same basic
+capacity and fleet-size limits as in our simulator.
+Greedy. (ours)Built on top of our discrete-event simula-
+tor, LTL shield, and sleep–wake masking interface. At each
+decision epoch, Greedy observes the masked feasible actions
+produced by the environment and shield and selects actions
+according to a hand-crafted scoring rule that prioritizes the
+shortest travel time among feasible actions.
+ALIS-WC (ours).Our ALIS-WC scheduler instantiates the
+event-driven PPO policy described in Sec. III on the full het-
+erogeneous multi-depot, multi-commodity problem. The pol-
+icy is trained only in the unconstrained environment and eval-
+uated without retraining in both no-LTL and LTL-constrained
+settings using the shield and sleep–wake mechanism.
+RL baseline (sparse).[10] As a strong RL baseline, we use
+the same event-driven PPO algorithm and network architecture
+as ALIS-WC but remove the progress-based shaping term,
+training this variant under a purely sparse task-completion
+reward. This mirrors recent attention-based RL schedulers for
+simplified routing and scheduling problems and allows us to
+isolate the effect of reward shaping in our more challenging
+heterogeneous setting.
+Evaluation metrics.We assess system performance using
+five key metrics that capture both efficiency and constraint sat-
+isfaction. (1)Success rate (SR)is the fraction of episodes that
+finish all tasks before the time limit while satisfying all LTL
+clauses (if any); in the no-LTL setting this reduces to requiring
+only timely task completion. (2)Task completion rate (Task
+Fini. Rate)is the average fraction of tasks completed across
+all evaluation episodes. (3)Makespanis the average mission
+completion time in successful episodes, directly matching our
+primary objective. (4)Travel distanceis the total Euclidean
+distance traveled by all robots, reflecting operational cost. (5)
+Solving timeis the average decision-making time per episode
+in seconds, characterizing real-time applicability. (6)overall
+LTL satisfaction rate, defined as the fraction of temporal-logic
+clauses satisfied across all evaluated episodes.
+Training configuration.All RL training runs are conducted
+on a workstation equipped with an NVIDIA RTX 4090 GPU,
+we train the PPO for 10M environment steps with mini-batch
+Adam and standard PPO hyperparameters. The NL-to-LTL
+translator is trained on 8 A100 GPUs, using Qwen3-8B with
+either full-parameter or LoRA adaptation and a batch size of
+1 with gradient-accumulation steps of 4 on the corpus.
+Adaptation and evaluation protocol of the baselines.We
+adapt each baseline to our setting and report all metrics in
+Table IV from a single discrete-event simulator with the same
+LTL shield.GAencodes the multi-trip route sequences of all
+robots as a chromosome; at every generation, each individual’s
+plan is rolled out in our discrete-event simulator, tasks blocked
+by the LTL shield are skipped during the rollout, and the
+resulting drop in completion rate is added to the fitness as a
+hard penalty.AVNRscores thousands of candidate neighbours
+per iteration, which is prohibitive if the simulator is invoked
+on every candidate; A VNR therefore uses an analytical multi-
+trip completion-time formula inside its search (accumulating
+depot-to-depot travel times and fixed load/unload times along
+each robot’s trip sequence and taking the maximum across
+robots as the makespan), and the final returned solution is
+then passed through thesameshielded simulator used by
+the other methods to produce the metrics reported in Ta-
+ble IV.GreedyandALIS-WCboth run inside the simula-
+tor, querying the three-mask pipeline (ALLOCATIONFILTER,
+FEASIBILITYMASK, SEQUENTIALSHIELD) at every decision
+epoch and sharing the same sleep–wake mechanism; the values
+reported in the tables are direct observations of this rollout.
+B. Natural-Language Specification Evaluation
+Task and dataset.We first construct an NL–LTL cor-
+pus and train the translator as a human-in-the-loop NL–
+LTL interface for mission specification. The NL–LTL corpus
+and data-generation pipeline follow Sec. III-B and Fig. 3:
+programmatically generated LTL clauses over the simulator’s
+atomic propositions are paired with diverse paraphrases from
+large language models, yielding about 40k candidate NL–LTL
+pairs. From this pool we sample 6k pairs for training and
+hold out 4k test pairs (2k simple, 2k hard). Thesimplesubset
+contains short, unambiguous descriptions, whereas thehard
+
+
+--- PAGE 8 ---
+TABLE II
+ACCURACY AND DECODING TIME FORNL-TO-LTLTRANSLATION ON THE
+SIMPLE AND HARD TEST SUBSETS. EACH REPORTS ACCURACY/TIME.
+Method Simple Hard
+Qwen3-8B (full FT) [34]99.5%/0.87s 92.4%/ 7.41s
+Qwen3-8B (LoRA) [34, 17] 59.2% / 1.94s 16.0% / 7.39s
+Qwen3-4B-Instruct [34] 39.1% / 0.96s 0.75% / 9.16s
+Qwen3-30B-A3B-Instruct [34] 53.8% / 5.26s 4.85% / 36.9s
+Llama3-8B [14] 9.75% / 6.40s 0.55% / 6.17s
+Internlm3-8B-instruct [6] 29.9% / 9.66s 0.75% / 9.51s
+Deepseek-R1-Dis8B [16] 40.3% / 0.92s 0.15% /5.41s
+Deepseek-R1-Dis14B [16] 41.3% / 27.9s 0.75% / 10.2s
+Mistral-Small-3.1-24B-Instruct2 46.2% / 1.08s 17.5% / 9.10s
+subset consists of longer multi-clause commands with task
+dependencies and human-like distractor phrases.
+Models.We compare a domain-adapted Qwen3-8B transla-
+tor [34] against several open-weight instruction-tuned models.
+For Qwen3-8B we use both full-parameter and lightweight
+LoRA adaptation [17]. Additional off-the-shelf models in-
+clude Qwen3-4B/30B [34], Mistral-Small-3.1-24B-Instruct,
+DeepSeek-R1-8B/14B [16], Llama3-8B [14], and InternLM3-
+8B [6], providing a representative sample of general-purpose
+instruction-tuned LLMs.
+Metrics.We report exact-match accuracy between predicted
+and ground-truth LTL formulas after normalizing for syntactic
+variations, separately on the simple and hard subsets. To
+characterize the computational footprint of the interface, we
+also log decoding time (seconds per command) as a proxy for
+latency and resource usage.
+Results.Table II summarizes the performance of these
+models. The fully fine-tuned Qwen3-8B translator, which
+we use in our deployed interface, attains 99.5% accuracy
+on the simple subset and remains above 90% on the hard
+subset, whereas all off-the-shelf models perform dramatically
+worse, often below 20% on hard commands. The LoRA-
+adapted Qwen3-8B improves over generic baselines but still
+trails full fine-tuning by a large margin. From a systems
+perspective, these results justify our choice of a fully fine-
+tuned 8B translator: it provides sufficiently high accuracy to
+avoid NL-to-LTL becoming the dominant error source, while
+maintaining acceptable decoding latency for interactive use.
+C. Benchmark Results
+We organise the evaluation into four difficultytiers, each
+corresponding to one row block of Tables III and IV and to
+one fleet-size / depot-count / task-count configuration from
+Table I; tier 1 is the smallest instance and tier 4 the largest,
+with the number of safety and sequential clauses(C s, Cseq)
+(whereC=C s +C seq) scaling accordingly under LTL. To
+answer Q1, Table III compares ALIS-WC with GA, A VNR and
+a Greedy heuristic on the unconstrained benchmarks. Greedy
+and ALIS-WC achieve 100% success and task completion
+across all tiers, whereas GA and A VNR already struggle on
+the larger instances. In terms of efficiency, ALIS-WC consis-
+tently attains the shortest makespan and travel distance with
+2https://mistral.ai/news/mistral-small-3-1
+0 10 20 30
+30
+40
+50
+Makespan
+0 10 20 30
+50
+40
+30
+Sparse Return
+Evaluation Step
+RL w/o shaping RL with shaping
+Fig. 6. Learning curves for RL with and without progress-based potential
+shaping on a fixed evaluation set. Left: average makespan; right: average
+episode return under the sparse task-completion reward. Curves show mean
+±standard deviation over three random seeds.
+modest online decision time, with Greedy ranking second and
+the offline methods trailing behind despite long per-instance
+budgets. As the problem scale grows from tier1 to tier4,
+the gaps in makespan and travel distance between ALIS-WC
+and the baselines widen, suggesting that ALIS-WC exploits
+parallelism and resource sharing opportunities that are difficult
+to capture with handcrafted heuristics or offline search.
+To answer Q2, Table IV evaluates the same ALIS-WC pol-
+icy when hard LTL constraints and the sleep–wake mechanism
+are activated. ALIS-WC maintains 100% success and LTL sat-
+isfaction across all tiers, with Greedy also satisfying all clauses
+but incurring systematically larger makespans and travel dis-
+tances. In contrast, GA and A VNR experience severe drops
+in both success rate and LTL satisfaction, highlighting the
+advantage of learning-based scheduling under strict temporal-
+logic constraints. Furthermore, GA and A VNR require much
+longer per-instance solving times, whereas ALIS-WC (and
+Greedy) maintain millisecond-level decision latency, making
+them far more suitable for real-time deployment.
+At the hardest tier we also run a stress test with 30 safety
+clauses and 30 sequential clauses to each instance from the
+families in Sec. III-B and reevaluating Greedy and ALIS-WC
+over three random seeds. As summarized in Table V, both
+methods degrade relative to Table IV, but Greedy’s makespan
+worsen much more than those of ALIS-WC, indicating that the
+shielded ALIS-WC policy is more robust to dense temporal-
+logic constraints than a hand-crafted heuristic.
+D. Ablation: Reward Shaping
+We ablate the progress-based potential shaping term by
+comparing our full variant to a sparse-reward baseline under
+identical architecture and training settings at the hardest bench-
+mark tier, in both no-LTL and LTL-constrained benchmarks.
+Both policies are periodically evaluated on a fixed hold-out
+set. Figure 6 shows that shaping accelerates convergence and
+stabilizes training, and Table VI confirms that, at convergence,
+it yields shorter makespans and travel distances in both set-
+tings without reducing success rate. This behavior matches
+potential-based shaping theory: the optimal policy under the
+original return is unchanged, while the shaped reward provides
+denser learning signals that improve sample efficiency in our
+sparse-reward setting.
+
+
+--- PAGE 9 ---
+TABLE III
+RESULTS IN THE NO-LTLSETTING ACROSS FOUR DIFFICULTY TIERS. EACH ENTRY REPORTS MEAN±STANDARD DEVIATION OVER MULTIPLE RUNS.
+No LTL constraints
+Difficulty Method Mode Succ. Rate. Task Fini. Rate Makespan Trav. Dist. Solv. Time
+|D|= 3N sp = 3
+Nveh = 3|T |= 15
+GA [19] Offline 95.56%±1.92% 99.48%±0.34% 33.67±1.19 37.26±0.43 30.08±0.01
+A VNR [32] 100.00%±0.00% 100.00%±0.00%25.67±0.19 31.67±0.23 30.11±0.02
+Greedy Online 100.00% 100.00%22.75 32.630.17
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 19.97±0.40 29.67±0.134.17±0.26
+|D|= 4N sp = 4
+Nveh = 4|T |= 40
+GA [19] Offline 85.56%±5.09% 99.36%±0.47% 56.83±2.10 95.64±0.54 60.31±0.02
+A VNR [32] 98.89%±1.92% 99.97%±0.05% 42.71±0.81 89.48±0.63 62.06±0.11
+Greedy Online 100.00% 100.00%29.64 74.42 0.77
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 25.57±0.22 63.97±0.8210.96±0.10
+|D|= 5N sp = 5
+Nveh = 5|T |= 65
+GA [19] Offline 84.44%±8.39% 99.68%±0.11% 55.31±1.28 137.63±0.43 120.67±0.09
+A VNR [32] 96.67%±3.33% 99.93%±0.08% 41.88±0.49 135.38±0.55 131.67±0.56
+Greedy Online 100.00% 100.00%25.58 98.53 1.83
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 21.45±0.19 83.08±1.0318.26±0.32
+|D|= 6N sp = 6
+Nveh = 6|T |= 100
+GA [19] Offline 78.89%±7.70% 99.63%±0.26% 57.11±0.55 197.67±3.94 241.39±0.09
+A VNR [32] 93.33%±3.33% 99.90%±0.07% 44.16±1.16 200.25±2.08 265.11±0.39
+Greedy Online 100.00% 100.00%24.78 156.57 3.78
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 20.03±0.26 114.01±1.3926.06±0.13
+TABLE IV
+RESULTS WITHLTLCONSTRAINTS ACROSS FOUR DIFFICULTY TIERS. EACH ENTRY REPORTS MEAN±STANDARD DEVIATION OVER MULTIPLE RUNS.
+With LTL constraints
+Difficulty Method Succ. Rate. Task Fini. Rate Makespan Trav. Dist. Solv. Time LTL Sat. Rate
+|D|= 3N sp = 3
+Nveh = 3|T |= 15
+Cs = 2C seq = 2
+GA [19] 44.44%±3.85% 93.41%±0.84% 38.17±0.63 34.48±1.15 30.07±0.01 78.06%±1.73%
+A VNR [32] 0.00%±0.00% 84.74%±1.12% – – 30.12±0.04 52.78%±1.27%
+Greedy 100.00% 100.00%23.15 36.740.18 100.00%
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 21.18±0.31 33.37±0.845.45±0.42 100.00%±0.00%
+|D|= 4N sp = 4
+Nveh = 4|T |= 40
+Cs = 3C seq = 3
+GA [19] 7.78%±1.92% 94.92%±0.29% 60.06±12.06 102.10±7.20 60.28±0.02 69.44%±1.11%
+A VNR [32] 0.00%±0.00% 92.14%±0.32% – – 62.08±0.46 52.78%±0.56%
+Greedy 100.00% 100.00%31.54 86.51 0.85 100.00%
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 27.04±0.41 74.51±1.6412.14±0.24 100.00%±0.00%
+|D|= 5N sp = 5
+Nveh = 5|T |= 65
+Cs = 4C seq = 4
+GA [19] 1.11%±1.92% 95.79%±0.64% 52.45±0.00 132.65±0.00 120.67±0.05 68.89%±4.46%
+A VNR [32] 0.00%±0.00% 93.81%±0.41% – – 133.58±0.85 53.61%±1.20%
+Greedy 100.00% 100.00%25.99 109.32 1.95 100.00%
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 22.27±0.32 92.72±0.7619.52±0.47 100.00%±0.00%
+|D|= 6N sp = 6
+Nveh = 6|T |= 100
+Cs = 5C seq = 5
+GA [19] 2.22%±1.92% 96.61%±0.32% 55.85±10.95 189.50±41.32 241.61±0.12 71.33%±1.76%
+A VNR [32] 0.00%±0.00% 95.07%±0.15% – – 265.14±1.00 54.00%±0.88%
+Greedy 100.00% 100.00%25.84 156.57 4.08 100.00%
+ALIS-WC 100.00%±0.00% 100.00%±0.00% 21.19±0.19 124.95±0.7729.88±0.69 100.00%±0.00%
+TABLE V
+STRESS-TEST RESULTS AT TIER4WITH60 LTLCONSTRAINTS
+(Cs, Cseq). ALIS-WCRESULTS ARE AVERAGED OVER THREE SEEDS;
+GREEDY IS DETERMINISTIC UNDER THE FIXED INSTANCE DISTRIBUTION.
+Method Succ. Rate Makespan Trav. Dist. LTL Sat. Rate
+Greedy 100%29.96 185.51100%
+ALIS-WC 100% 26.28±0.36160.33±1.02100%
+TABLE VI
+EFFECT OF POTENTIAL SHAPING ONALIS-WC (DENOTED“OURS”)AT
+THE HARDEST BENCHMARK TIER.
+Setting Variant SR Makespan Trav. Dist.
+No
+LTL
+Ours w/o shap. [10] 100%20.82±1.57 122.85±9.99
+Ours + shap. 100% 20.03±0.26 114.01±1.39
+With
+LTL
+Ours w/o shap. [10] 100%22.04±1.19 133.08±9.72
+Ours + shap. 100% 21.19±0.19 124.95±0.77
+V. CONCLUSION
+We presented ALIS-WC, an event-driven RL scheduler
+for heterogeneous multi-robot logistics missions with high-
+level temporal specifications. Trained only in unconstrained
+simulations, a single policy combined at deployment with the
+sleep–wake coordination mechanism generalizes zero-shot to
+LTL-constrained deployments, strictly respects all specified
+temporal-logic clauses, and outperforms a range of strong
+metaheuristic, search-based, and RL baselines.Across all
+evaluated tiers and clause densities, ALIS-WC scales to
+all instances without retraining.Our experiments evaluate
+ALIS-WC in a graph-based multi-robot logistics simulator
+with two representative families of LTL constraints, cover-
+ing safety and sequencing clauses. Extending the framework
+to richer classes of temporal constraints (such as liveness,
+periodic, or reactive specifications, which would require the
+policy to condition on the full automaton state rather than only
+on clause-completion events) and to additional operational
+objectives is an important direction for future work.
+REFERENCES
+[1] Athira A, Divya J, and Umashankar Subramaniam. A systematic
+literature review on multi-robot task allocation.ACM Comput-
+ing Surveys, 57, 10 2024.
+[2] Mohammed Alshiekh, Roderick Bloem, R ¨udiger Ehlers, Bettina
+K¨onighofer, Scott Niekum, and Ufuk Topcu. Safe reinforcement
+learning via shielding. InAAAI, pages 2669–2678, 2018.
+[3] Batuhan Altundas, Shengkang Chen, Shivika Singh, Shivangi
+Deo, Minwoo Cho, and Matthew Craig Gombolay. Heteroge-
+
+
+--- PAGE 10 ---
+neous graph transformers for simultaneous mobile multi-robot
+task allocation and scheduling under temporal constraints. In
+NeurIPS, 2025.
+[4] Benjamin Aminof, Giuseppe De Giacomo, Giuseppe Perelli,
+and Sasha Rubin. LTL Synthesis Under Multi-Agent Environ-
+ment Assumptions. InKR, pages 719–728, 10 2025.
+[5] Christopher Banks, Sean Wilson, Samuel Coogan, and Magnus
+Egerstedt. Multi-agent task allocation using cross-entropy
+temporal logic optimization. InICRA, pages 7712–7718, 2020.
+[6] Zheng Cai, Maosong Cao, Haojiong Chen, Kai Chen, Keyu
+Chen, Xin Chen, Xun Chen, Zehui Chen, Zhi Chen, Pei
+Chu, et al. Internlm2 technical report.arXiv preprint
+arXiv:2403.17297, 2024.
+[7] Tiziana Calamoneri, Federico Cor `o, and Simona Mancini. A
+matheuristic for multi-depot multi-trip vehicle routing problems.
+InMIC, volume 13838 ofLecture Notes in Computer Science,
+pages 464–469, 2022.
+[8] Alvaro Calvo and Jes ´us Capit´an. Heterogeneous multirobot task
+allocation for long-endurance missions in dynamic scenarios.
+IEEE Trans. Robotics, 41:6494–6513, 2025.
+[9] Ziyang Chen and Zhen Kan. Real-time reactive task allocation
+and planning of large heterogeneous multi-robot systems with
+temporal logic specifications.Int. J. Robotics Res., 44(4):640–
+664, 2025.
+[10] Weiheng Dai, Utkarsh Rai, Jimmy Chiun, Yuhong Cao, and
+Guillaume Sartoretti. Heterogeneous multi-robot task allocation
+and scheduling via reinforcement learning.IEEE Robotics
+Autom. Lett., 10(3):2654–2661, 2025.
+[11] Ingy Elsayed-Aly, Suda Bharadwaj, Christopher Amato,
+R¨udiger Ehlers, Ufuk Topcu, and Lu Feng. Safe multi-agent
+reinforcement learning via shielding. InAAMAS, pages 483–
+491, 2021.
+[12] Francesco Fuggitti and Tathagata Chakraborti. Nl2ltl–a python
+package for converting natural language (nl) instructions to
+linear temporal logic (ltl) formulas. InAAAI, volume 37, pages
+16428–16430, 2023.
+[13] Anthony Goeckner, Yueyuan Sui, Nicolas Martinet, Xinliang
+Li, and Qi Zhu. Graph neural network-based multi-agent
+reinforcement learning for resilient distributed coordination of
+multi-robot systems. InIROS, pages 5732–5739, 2024.
+[14] Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav
+Pandey, Abhishek Kadian, Ahmad Al-Dahle, Aiesha Letman,
+Akhil Mathur, Alan Schelten, Alex Vaughan, et al. The llama
+3 herd of models.arXiv preprint arXiv:2407.21783, 2024.
+[15] Wenjuan Gu, Claudia Archetti, Diego Cattaruzza, Maxime
+Ogier, Fr´ed´eric Semet, and M. Grazia Speranza. Vehicle routing
+problems with multiple commodities: A survey.Eur. J. Oper.
+Res., 317(1):1–15, 2024.
+[16] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Ruoyu
+Zhang, Runxin Xu, Qihao Zhu, Shirong Ma, Peiyi Wang, Xiao
+Bi, et al. Deepseek-r1: Incentivizing reasoning capability in llms
+via reinforcement learning.arXiv preprint arXiv:2501.12948,
+2025.
+[17] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu,
+Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. Lora:
+Low-rank adaptation of large language models. InICLR, 2022.
+[18] Jueming Hu, Zhe Xu, Weichang Wang, Guannan Qu, Yutian
+Pang, and Yongming Liu. Decentralized graph-based multi-
+agent reinforcement learning using reward machines.Neuro-
+computing, 564:126974, 2024.
+[19] Ozgur Kabadurmus and Mehmet S. Erdogan. A green vehicle
+routing problem with multi-depot, multi-tour, heterogeneous
+fleet and split deliveries: a mathematical model and heuristic
+approach.J. Comb. Optim., 45(3):89, 2023.
+[20] Qingwen Li, Tang Wai Fan, Lam Sui Kei, and Zhaobin Li.
+Scalable and energy-efficient task allocation in industry 4.0:
+Leveraging distributed auction and ibpso.PLOS ONE, 20(1):
+1–21, 01 2025.
+[21] Shunlong Li, Evangelos I Kaisar, Daehan Kwak, Bin Hu, and
+Dan Liu. Optimizing heterogeneous capacitated vehicle routing
+with linformer and multi-relationship decoding: A deep rein-
+forcement learning approach.Transportation Research Record,
+2679(10):39–60, 2025.
+[22] Jason Xinyu Liu, Ziyi Yang, Ifrah Idrees, Sam Liang, Benjamin
+Schornstein, Stefanie Tellex, and Ankit Shah. Grounding com-
+plex natural language commands for temporal tasks in unseen
+environments. InCoRL, pages 1084–1110. PMLR, 2023.
+[23] Xusheng Luo and Changliu Liu. Simultaneous task allocation
+and planning for multi-robots under hierarchical temporal logic
+specifications.CoRR, abs/2401.04003, 2024.
+[24] Ziyuan Ma, Huajun Gong, Jun Xiong, and Xinhua Wang.
+Heterogeneous multiagent task allocation based on graph-based
+convolutional assignment neural network.IEEE Internet of
+Things Journal, 12(11):17281–17299, 2025.
+[25] David R. Martin, Brooks A. Butler, Scott Nivison, Magnus
+Egerstedt, Mohammad Abdullah Al Faruque, and Pramod P.
+Khargonekar. Collaborative task allocation for heterogeneous
+multi-robot systems through iterative clustering.IEEE Robotics
+Autom. Lett., 11(1):33–40, 2026.
+[26] Andrew Y . Ng, Daishi Harada, and Stuart Russell. Policy
+invariance under reward reshaping. InICML, volume 99, pages
+278–287, 1999.
+[27] Amir Pnueli. The temporal logic of programs. In18th annual
+symposium on foundations of computer science (sfcs 1977),
+pages 46–57. ieee, 1977.
+[28] Andoni Rodr ´ıguez, Guy Amir, Davide Corsi, C ´esar S ´anchez,
+and Guy Katz. Shield synthesis for LTL modulo theories. In
+AAAI, pages 15134–15142, 2025.
+[29] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford,
+and Oleg Klimov. Proximal policy optimization algorithms.
+arXiv preprint arXiv:1707.06347, 2017.
+[30] Richard S. Sutton and Andrew G. Barto.Reinforcement Learn-
+ing: An Introduction. The MIT Press, Cambridge, MA, second
+edition, 2018.
+[31] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit,
+Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia Polo-
+sukhin. Attention is all you need.NeruIPS, 30, 2017.
+[32] Bruno Salezze Vieira, Glaydston Mattos Ribeiro, and Laura
+Bahiense. Metaheuristics with variable diversity control and
+neighborhood search for the heterogeneous site-dependent
+multi-depot multi-trip periodic vehicle routing problem.Com-
+put. Oper. Res., 153:106189, 2023.
+[33] Sihan Wang, Wei Sun, and Min Huang. An adaptive large neigh-
+borhood search for the multi-depot dynamic vehicle routing
+problem with time windows.Comput. Ind. Eng., 191:110122,
+2024.
+[34] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan
+Hui, Bo Zheng, Bowen Yu, Chang Gao, Chengen Huang,
+Chenxu Lv, et al. Qwen3 technical report.arXiv preprint
+arXiv:2505.09388, 2025.
+[35] Jiabing Zhang, Qingxuan Jia, Shiyu Zhang, and Gang Chen. Dy-
+namic and prioritized task scheduling of heterogeneous multi-
+robot systems using deep reinforcement learning.Neurocom-
+puting, 638:130184, 2025.
+[36] Bocheng ZHAO, Mingying HUO, Zheng LI, Wenyu FENG,
+Ze YU, Naiming QI, and Shaohai W ANG. Graph-based
+multi-agent reinforcement learning for collaborative search and
+tracking of multiple uavs.Chinese Journal of Aeronautics, 38
+(3), 2025.
+[37] Huanfei Zheng and Yue Wang. Parallel decomposition and
+concurrent satisfaction for heterogeneous multi-robot task and
+motion planning under temporal logic specifications.Discret.
+Event Dyn. Syst., 32(2):195–230, 2022.

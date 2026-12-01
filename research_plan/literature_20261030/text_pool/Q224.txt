@@ -1,0 +1,4707 @@
+
+--- PAGE 1 ---
+Data Fusion for Partial Identification of Causal Effects
+Quinn Lanners
+Duke University
+qml@duke.edu
+Cynthia Rudin
+Duke University
+cynthia@cs.duke.edu
+Alexander Volfovsky
+Duke University
+av136@duke.edu
+Harsh Parikh
+Yale University
+harsh.parikh@yale.edu
+Abstract
+Data fusion techniques integrate information from heterogeneous data sources to
+improve learning, generalization, and decision-making across data sciences. In
+causal inference, these methods leverage rich observational data to improve causal
+effect estimation, while maintaining the trustworthiness of randomized controlled
+trials. Existing approaches often relax the strong "no unobserved confounding"
+assumption by instead assuming exchangeability of counterfactual outcomes across
+data sources. However, when both assumptions simultaneously fail—a common
+scenario in practice—current methods cannot identify or estimate causal effects.
+We address this limitation by proposing a novel partial identification framework
+that enables researchers to answer key questions such as: Is the causal effect
+positive/negative? and How severe must assumption violations be to overturn
+this conclusion? Our approach introduces interpretable sensitivity parameters that
+quantify assumption violations and derives corresponding causal effect bounds. We
+develop doubly robust estimators for these bounds and operationalize breakdown
+frontier analysis to understand how causal conclusions change as assumption
+violations increase. We apply our framework to the Project STAR study, which
+investigates the effect of classroom size on students’ third-grade standardized test
+performance. Our analysis reveals that the Project STAR results are robust to
+simultaneous violations of key assumptions, both on average and across various
+subgroups of interest. This strengthens confidence in the study’s conclusions
+despite potential unmeasured biases in the data.
+1 Introduction
+Modern evidence-based decision-making increasingly relies on combining information from various
+sources – a practice known as data fusion. From integrating satellite imagery across multiple spatial
+resolutions (Tang et al., 2016; Yan et al., 2021) to merging genetic markers with electronic health
+records (Hall et al., 2016; Conroy et al., 2023; Zawistowski et al., 2023), data fusion enables more
+robust, generalizable, and efficient analysis (Meng et al., 2020). In causal inference, data fusion
+has emerged as a popular paradigm, recently recognized as one of the top ten research directions
+for advancing the field (Mitra et al., 2022; Bareinboim and Pearl, 2016). Data fusion approaches in
+causal inference have focused on generalizing or transporting evidence from experimental studies
+(Degtiar and Rose, 2023; Pearl, 2015; Dahabreh et al., 2019; Lu et al., 2019), precisely estimating
+heterogeneous causal effects (Brantner et al., 2023; Yang et al., 2023), improving efficiency (Rosen-
+man et al., 2023; Lin et al., 2025), and mitigating estimation bias (Kallus et al., 2018; Colnet et al.,
+2024b), among other things.
+39th Conference on Neural Information Processing Systems (NeurIPS 2025).
+
+
+--- PAGE 2 ---
+Consider the example of the Project STAR study, which investigated the impact of class size on
+students’ academic performance. The dataset comprises both a randomized controlled trial (RCT) –
+where students were randomly assigned to different classroom sizes – and an observational cohort
+where students self-selected into classrooms (Mosteller, 1995; Achilles et al., 2008). While the
+experimental data likely ensures internal validity, it may suffer from limited external validity or
+generalizability (von Hippel and Wagner, 2018; Justman, 2018). Conversely, the observational data
+better reflects real-world settings but may suffer from unobserved confounding (Athey et al., 2020;
+Parikh et al., 2023). Merging the two sources can yield more precise and externally valid treatment
+effect estimates under milder, partially testable assumptions (Parikh et al., 2023; Wu and Yang, 2022).
+Specifically, the average treatment effect (ATE) becomes identifiable ifeither the RCT generalizes
+well to the target population or the observational data satisfies no unmeasured confounding (NUC)
+(Lin et al., 2025; Yang et al., 2023).
+However, if both assumptions fail – i.e., the RCT lacks external validity and the observational data is
+confounded – then the treatment effect is no longer point-identifiable, even in the limit of infinite
+data. In such settings, classical estimators break down. Nevertheless, researchers may still answer
+important questions like: Is the treatment effect positive? or How severe must assumption violations
+be to overturn this conclusion? These are questions of partial identification, where the goal is
+to estimate a plausible range or bounds on the treatment effect rather than a single point estimate
+(Cornfield et al., 1959; Manski, 2003).
+While a rich literature on partial identification exists, many approaches rely on strong distributional
+or parametric assumptions and often ignore opportunities to tighten bounds by leveraging multiple
+datasets (Rosenbaum and Rubin, 1983; Blackwell, 2014; Ding and VanderWeele, 2016; Bonvini and
+Kennedy, 2022; Nguyen et al., 2017, 2018; Nie et al., 2021; Colnet et al., 2022; Dahabreh et al., 2023;
+Huang, 2024). This creates a critical gap in sensitivity analysis frameworks that are both flexible and
+informative when combining experimental and observational data.
+Contributions. We propose a general framework for partially identifying treatment effects by integrat-
+ing complementary strengths of experimental and observational studies. Our key contributions are:
+1. We introduce interpretable sensitivity parameters, γ and ρ, that quantify the extent of external
+validity violations and unmeasured confounding, respectively.
+2. We develop adouble machine learning estimator based on the efficient influence function (EIF) for
+estimating treatment effect bounds as a function of (γ, ρ), without relying on strong distributional
+or parametric assumptions.
+3. We operationalize an efficient breakdown frontier analysis, which characterizes regions in the
+(γ, ρ) space where the treatment effect remains conclusively positive (or negative) – allowing for
+assessment of the robustness of causal conclusions under simultaneous assumption violations.
+Our framework enables comprehensive sensitivity analyses in data fusion settings, helping researchers
+transparently explore the consequences of assumption violations. By leveraging the internal validity
+of RCTs and the representativeness of observational studies, our approach yields tighter, more
+interpretable bounds on treatment effects and offers a principled way to assess robustness.
+2 Preliminaries
+We consider the setting where we have a sample Dn = {1, . . . , n} of n units across an experimental
+cohort (De) and an observational study (Do) drawn identically and independently from P. For each
+unit i ∈ D n = De ∪ Do, Si = 1 [i ∈ D e] is a binary experimental cohort indicator, Ti ∈ { 0, 1}
+is the binary treatment indicator, Yi is the observed outcome, and Xi is the vector of pretreatment
+covariates. We assume the outcome space is bounded and positive, but note that, without loss of
+generality, our approach can be applied to all bounded outcome scenarios by simply shifting the
+outcome domain. Yi(0) and Yi(1) denote the two potential outcomes for unit i.
+Typically, one is interested in using these datasets to estimate the following two standard estimands,
+namely the average treatment effect (ATE): τ = EP[Y (1) − Y (0)], and the conditional average
+treatment effect (CATE): τ(x) = EP[Y (1) − Y (0) | X = x].
+We assume the following standard conditions hold:
+2
+
+
+--- PAGE 3 ---
+Assumption A1. [SUTVA and Consistency]. There is no interference between units, there is a single
+version of each treatment, and for all units, Yi = TiYi(1) + (1 − Ti)Yi(0).
+Assumption A2. [Treatment Positivity]. Fors ∈ {0, 1} and all x, ∃c > 0 such that
+c < P (T = 1 | X = x, S = s) < 1 − c.
+Assumption A3. [Study Positivity]. For all x, ∃c > 0 such that c < P (S = 1 | X = x) ≤ 1
+Assumption A4. [Internal Validity of the Experiment]. (Y (0), Y (1)) ⊥ ⊥T | X = x, S = 1
+However, we acknowledge the possibility of unobserved confounders that concurrently influenceS,
+T , and Y . Due to such unobserved confounding, the following exchangeability assumptions, which
+are standard in the literature, may fail to hold:
+Assumption A5. [No Unobserved Confounding (NUC) in the Observational Data].
+(Y (0), Y (1)) ⊥ ⊥T | X = x, S = 0
+Assumption A6. [Study Exchangeability]. (Y (0), Y (1)) ⊥ ⊥S | X = x
+In this paper, we explicitly consider scenarios in which A5 and A6 assumptions are simultaneously
+violated, thereby challenging the point identifiability of τ and τ(x).
+Discussion of Assumptions. A1 imposes the standard SUTV A and consistency conditions, ensuring
+that potential outcomes are well-defined for each treatment level and that the observed outcome
+corresponds to the treatment received. A2 is the standard treatment positivity assumption, ensuring
+overlap between treated and control groups. A4 and A5 are structurally equivalent, differing only
+in the sample subset (experimental vs. observational units). Internal validity in RCTs is generally
+accepted due to randomization, whereas NUC is stronger, as treatment may depend on unobserved
+confounders.
+Combining experimental and observational samples requires the additional A3 and A6 assumptions.
+A3 states that each unit must have a nonzero probability of being an experimental unit and is necessary
+to ensure overlap between the two study cohorts. A6 is the study exchangeability assumption, which
+states that, conditional on covariates, potential outcomes are exchangeable across studies. Like NUC,
+it can be a strong assumption, as study participation may depend on unobservables.
+2.1 Quantifying Assumption Violations
+We introduce two additional terms, ρ and γ, that separately quantify violations of A5 and A6,
+respectively. The value of ρ ≥ 0 quantifies the level of unobserved confounding in the observational
+data, corresponding to a violation of A5 when ρ > 0. The value of γ ≥ 0 quantifies the difference in
+potential outcomes between the RCT data and the observational data, corresponding to a violation
+of A6 when γ > 0. Both terms report the level of violation as relative measures of the observed
+outcomes. For example, ρ = 0 .2 corresponds to the setting that unobserved confounding in the
+observational dataset affects outcomes by 20%. In Section 4, we formally define ρ and γ, expand on
+their interpretation, and employ them as sensitivity parameters for partial identification of τ and τ(x).
+2.2 Breakdown Frontiers
+Masten and Poirier (2020) introduce an approach for visualizing how conclusions about a parameter
+of interest vary as a set of assumptions are relaxed. We leverage this framework to plot how treatment
+effect conclusions change as we relax A5 and A6 via our sensitivity parameters ρ and γ.
+3
+
+
+--- PAGE 4 ---
+Figure 1: Example breakdown frontier
+plot for ρ and γ.
+Figure 1 illustrates a breakdown frontier plot constructed
+by bounding the treatment effect for various (ρ, γ) pairs.
+The x-axis represents violations of A5, expressed as per-
+centages corresponding to (100 × ρ)%. Likewise, the y-
+axis represents violations of A6, expressed as (100 × γ)%.
+As a result, the bottom-left of the plot corresponds to
+stronger assumptions (small ρ, γ), and the top-right to
+weaker assumptions (large ρ, γ). For each (ρ, γ) pair, we
+estimate upper and lower bounds on the treatment effect.
+These estimates divide the plot into four regions: (i) Con-
+clusive: The point estimates of the upper and lower bounds
+are both positive (or both negative), and both confidence in-
+tervals exclude zero at the chosen confidence level (equiv-
+alent to the robust region of Masten and Poirier, 2020).
+(ii) Tentative: The point estimates of the upper and lower
+bounds are both positive (or both negative), but at least one
+of the corresponding confidence intervals includes zero. (iii) Inconclusive: The point estimates of the
+upper and lower bounds are not the same sign. (iv) Incompatible: The sensitivity parameter values
+lie outside the admissible range for this dataset; they imply assumptions that contradict observed
+discrepancies between the study groups (see Section 4). We note that Figure 1 is an example for
+illustration, and that the size and shape of the regions vary by dataset.
+3 Relevant Literature
+Data Fusion for Causal Inference. Data fusion methods leverage randomized trials to mitigate
+unmeasured confounding in observational data and have become central to causal inference. Broadly,
+approaches differ based on whether treatments and outcomes are observed only in the trial (Degtiar
+and Rose, 2023) or in both datasets (Brantner et al., 2023; Lin et al., 2024). Our setting aligns with
+the latter. A more detailed review is provided in Appendix A.
+Partial Identification. Partial identification (ID) and sensitivity analysis frameworks are widely
+used to assess robustness to assumption violations in observational studies (Cornfield et al., 1959;
+Rosenbaum and Rubin, 1983; Liu et al., 2013; Ding and VanderWeele, 2016; Bonvini and Kennedy,
+2022). In data fusion, most sensitivity approaches focus on violations of study exchangeability when
+observational treatments or outcomes are missing (Nguyen et al., 2017, 2018; Nie et al., 2021; Colnet
+et al., 2022; Dahabreh et al., 2023; Huang, 2024).
+In settings where treatments and outcomes are available from the observational cohort (like ours), both
+non-unmeasured confounding (NUC) and study exchangeability must be addressed. Most existing
+work assumes exchangeability and focuses on NUC violations (Lin et al., 2024, 2025; Triantafillou
+et al., 2023; Chen et al., 2021; Oberst et al., 2022; Kallus et al., 2018; Yang et al., 2024; Rosenman
+et al., 2023; Yang et al., 2023). Yang et al. (2023) and Parikh et al. (2023) propose tests for assumption
+violations: the former attributing test failures to NUC, the latter recognizing that failures may stem
+from either assumption, though requiring knowledge of which one fails—a difficult task in practice.
+Partial Id w/ Data Fusion. While partial ID and sensitivity methods are well-developed for fusion
+without observational treatments/outcomes, they remain sparse when these are available. Related
+work includes partial ID approaches in contextual bandits (Joshi et al., 2024a) and structural causal
+modeling with qualitative knowledge (Zhang et al., 2022). Most closely related, Yu et al. (2024a)
+develop a two-parameter sensitivity analysis for fusion settings, addressing NUC and study positivity,
+but assuming study exchangeability.
+4 Partial Identification
+In this section, we present a general framework for partial identification of treatment effects under si-
+multaneous violations of the no unmeasured confounding assumption (A5) and study exchangeability
+(A6). When either assumption fails, point identification of the average treatment effect (ATE) and
+conditional average treatment effect (CATE) becomes impossible.
+4
+
+
+--- PAGE 5 ---
+To quantify the degree of these violations, we introduce two interpretable parameters: ρ, capturing
+the extent of unmeasured confounding in the observational cohort, and γ, capturing the extent of
+study exchangeability violation between the experimental and observational populations. We define:
+ρ := sup
+x,t
+
+1 −
+EP [Y (t) | X = x, S = 0, T = 1 − t]
+EP [Y (t) | X = x, S = 0, T = t]
+
+, γ := sup
+x,t
+
+1 −
+EP [Y (t) | X = x, S = 0]
+EP [Y (t) | X = x, S = 1]
+
+.
+The blue denominator terms represent quantities point-identifiable without assumptions A5 or A6,
+whereas the orange numerator terms involve counterfactual quantities that are not directly observed.
+If A5 or A6 holds, then ρ = 0 or γ = 0, respectively, and treatment effects are point-identifiable.
+Conversely, dissimilarity between EP[Y (t) | X = x, S = 0, T = 1 − t] and EP[Y (t) | X = x, S =
+0, T = t] reflects unobserved confounding (i.e., a violation of A5) and leads to nonzero values of ρ.
+Similarly, dissimilarity between EP[Y (t) | X = x, S = 0] and EP[Y (t) | X = x, S = 1] reflects
+study selection bias (i.e. a violation of A6) and corresponds to nonzero values of γ. Both ρ and γ
+are relative measures of dissimilarity; for example, ρ = 1 implies a 100% difference between the
+observed outcome expectation and the counterfactual counterpart. Note that while ρ and γ could be
+extended to functions of x and t, we conservatively treat ρ and γ as scalars, taking the supremum
+over all covariate-treatment profiles(x, t). This enables tractable, worst-case sensitivity analyses.
+We chose a ratio-based sensitivity model in part for its scale-invariance, which allows it to generalize
+across different outcome scales and covariate profiles. While alternative approaches, such as a
+difference-in-means model, could also be used, we see this as a modeling choice rather than a struc-
+tural limitation, and our framework could accommodate such a formulation with mild adjustments.
+We now focus on using ρ and γ to bound τ and τ(x) when A5 and A6 are simultaneously violated.
+For parsimony, we define the following estimable quantities: (i) study selection score: gs(x) =
+PP(S = s | X = x), (ii) treatment propensity score: et(x, s) = PP(T = t | X = x, S = s),
+and (iii) expected outcome: µ(x, s, t) = EP[Y | X = x, S = s, T = t]. Using the law of iterated
+expectation over study selection, we express:
+EP[Y (t) | X = x] = g1(x)EP[Y (t) | X = x, S = 1] + g0(x)EP[Y (t) | X = x, S = 0]
+= g1(x)µ(x, 1, t) + g0(x)EP[Y (t) | X = x, S = 0], (1)
+where we invoke A4 to replace the potential outcome expectation EP[Y (t) | X = x, S = 1] with the
+observed outcome expectation µ(x, 1, t), since treatment is randomized in the experimental study
+(S = 1). In contrast, without A5 or A6, the term EP[Y (t) | X = x, S = 0] remains unidentifiable.
+However, we can leverage ρ and γ to construct sharp, identifiable bounds on EP[Y (t) | X = x, S =
+0], and thereby obtain bounds on the overall potential outcome EP[Y (t) | X = x]. Towards this, we
+define two estimable functions that upper bound EP[Y (t) | X = x, S = 0]:
+v(x, t, γ) := (1 + γ)µ(x, 1, t), w (x, t, ρ) := et(x, 0)µ(x, 0, t) + e1−t(x, 0)(1 + ρ)µ(x, 0, t).
+The function v(x, t, γ) is derived from experimental study data. It is based on the relative deviation
+of EP[Y (t) | X = x, S = 0] from the identifiable quantity EP[Y (t) | X = x, S = 1] = µ(x, 1, t),
+as governed by the parameter γ. Conversely, the function w(x, t, ρ) is derived from observational
+study data. It combines the identifiable component EP[Y (t) | X = x, S = 0, T = t] = µ(x, 0, t),
+weighted by the treatment propensity, et(x, 0), with a term that inflates the counterfactual component
+EP[Y (t) | X = x, S = 0, T = 1 − t] according to the parameter ρ.
+In Lemma 1, we combine the upper bounds v(x, t, γ) and w(x, t, ρ), along with their lower bound
+counterparts v(x, t, −γ) and w(x, t, −ρ), to construct identifiable bounds on EP[Y (t) | X = x].
+Specifically, we replace the unidentifiable term EP[Y (t) | X = x, S = 0] in Equation 1 with the
+min of the two upper bounds and the max of the two lower bounds.
+Lemma 1 (Conditional Potential Outcome Bounds). Suppose A1-A4 hold. Then for any t ∈ {0, 1}
+and given x, if v(x, t, −γ) ≤ w(x, t, ρ) and w(x, t, −ρ) ≤ v(x, t, γ), the conditional potential
+outcome satisfies
+EP[Y (t) | X = x] ∈ [l(x, t, ρ, γ), u(x, t, ρ, γ)], where
+l(x, t, ρ, γ) = g1(x)µ(x, 1, t) + g0(x) max{w(x, t, −ρ), v(x, t, −γ)} ,
+u(x, t, ρ, γ) = g1(x)µ(x, 1, t) + g0(x) min{w(x, t, ρ), v(x, t, γ)} .
+5
+
+
+--- PAGE 6 ---
+A full derivation of the results leading to Lemma 1 is provided in Appendix B.1. Building on this
+results, we next derive bounds on the conditional and average treatment effects.
+Theorem 1 (Treatment Effect Bounds). Suppose A1-A4 hold and that for each x and t ∈ { 0, 1},
+v(x, t, −γ) ≤ w(x, t, ρ) and w(x, t, −ρ) ≤ v(x, t, γ). Then, the conditional average treatment
+effect satisfies: l(x, 1, ρ, γ) − u(x, 0, ρ, γ) ≤ τ(x) ≤ u(x, 1, ρ, γ) − l(x, 0, ρ, γ).
+Further, if this holds for all x such that PP(X = x) > 0, then the average treatment effect satisfies:
+EP[l(X, 1, ρ, γ) − u(X, 0, ρ, γ)] ≤ τ ≤ EP[u(X, 1, ρ, γ) − l(X, 0, ρ, γ)].
+We derive doubly robust estimators for the treatment effect bounds established in Theorem 1 in the
+next section. Before proceeding, we discuss infeasibility conditions in Remark 1.
+Remark 1 ((In)compatible ρ and γ.). Every (ρ, γ) pair corresponds to a data-generating pro-
+cess that could, in principle, have produced the observed data. However, some values of (ρ, γ)
+imply assumptions that conflict with what we observe. To illustrate this, consider a scenario
+where ∃(x, t) such that the conditional expectations of the outcome differ across study groups,
+i.e. |EP[Y | X = x, S = 1, T = t] − EP[Y | X = x, S = 0, T = t]| = ∆( t) > 0. Parikh et al.
+(2023) shows that ∆(t) > 0 implies that A5 and/or A6 is violated. Therefore, setting(ρ, γ) = (0, 0)—
+which implies both assumptions hold—contradicts the observed difference ∆(t) > 0.
+More broadly, the bounds in Lemma 1 and Theorem 1 are valid only when both v(x, t, −γ) ≤
+w(x, t, ρ) and w(x, t, −ρ) ≤ v(x, t, γ); a violation makes the parameters incompatible. Because
+checking the inequalities at every (x, t) is infeasible in most settings, we test them in expectation
+over X for each treatment arm. The null distribution is estimated with a resampling test that keeps
+the fitted propensity and outcome models fixed, as generating resamples that satisfy the null and
+re-estimate these models is non-trivial. This may label some pairs incompatible that a full bootstrap
+would not. Intuition behind and estimation of (in)compatibility are discussed further in Appendix D.
+5 Semiparametrically Efficient Estimation
+We now turn to the problem of estimating the bounds identified in Section 4. Our goal is to construct
+doubly robust estimators that offer both statistical efficiency and robustness to model misspecification
+(Chernozhukov et al., 2018). However, a key challenge arises: the presence of non-differentiable
+max and min operators in our estimands makes it intractable to directly derive the efficient influence
+functions (EIFs) needed for such estimators.
+Recent work has shown that statistical functionals of this form arise in a range of modern causal
+inference problems. Some papers establish necessary and sufficient conditions under which such
+non-smooth functionals are pathwise differentiable and thus admit direct efficient estimation without
+smoothing (Luedtke and Van Der Laan, 2016; Bonvini and Kennedy, 2022; Kennedy et al., 2019).
+Other work studies smooth approximation-based strategies that replace non-differentiable operators
+with smooth counterparts that converge to the target functional (Levis et al., 2025; Ben-Michael,
+2025). We follow the latter approach and introduce a smooth approximation based on the Boltzmann
+operator (Section 5.1), which provides a unified and computationally tractable way to approximate
+the bounds while enabling efficient estimation. This smoothing step allows us to derive the EIFs and
+construct bias-corrected estimators in Section 5.2. While we focus on bounds for τ, the same strategy
+applies to bounds on τ(x).
+5.1 Smooth Bounds
+For any x1, x2 ∈ R , the Boltzmann operator is of the form λ1x1 + λ2x2 where
+λ1 := exp(αx1)
+exp(αx1) + exp(αx2) , λ2 := exp(αx2)
+exp(αx1) + exp(αx2) .
+This operator is similar to the popular softmax function in that λ1 + λ2 = 1 and their relative
+magnitudes are linked to x1 and x2. However, it differs in its incorporation of the hyperparameter α
+which causes λ1x1 + λ2x2 to approach max(x1, x2) as α → ∞ and min(x1, x2) as α → −∞.
+In Lemma 2, we show that the Boltzmann operator can be used to construct smooth approximations of
+our partial identification bounds. Specifically, we replace the functions l(X, t, ρ, γ) and u(X, t, ρ, γ)
+6
+
+
+--- PAGE 7 ---
+from Lemma 1 with b(X, t, ρ, γ, α), which uses the Boltzmann operator in place of the max and min
+functions. We then establish treatment effect bounds using these smooth approximations—analogous
+to Theorem 1—and show that, as α increases, these estimates converge to the max and min bounds.
+Lemma 2 (Smooth Bounds). Consider a setting where A1-A4 hold but A5 and A6 may not. Define
+b(X, t, ρ, γ, α) := g1(X)µ(X, 1, t) + g0(X) {λ1(X, t, ρ, γ, α)v + λ2(X, t, ρ, γ, α)w} , where
+λ1(X, t, ρ, γ, α) = exp(αv)
+exp(αv) + exp(αw) , λ 2(X, t, ρ, γ, α) = exp(αw)
+exp(αv) + exp(αw) ,
+and v = v(X, t, γ), w = w(X, t, ρ). Then for any α > 0, ρ, and γ such that ∀t ∈ {0, 1} and ∀x for
+which PP(X = x) > 0, b(x, t, −ρ, −γ, α) ≤ b(x, t, ρ, γ, −α), it follows that
+EP[b(X, 1, −ρ, −γ, α) − b(X, 0, ρ, γ, −α)] ≤ τ ≤ EP[b(X, 1, ρ, γ, −α) − b(X, 0, −ρ, −γ, α)],
+and
+lim
+α→∞
+EP[b(X, 1, −ρ, −γ, α) − b(X, 0, ρ, γ, −α)] = EP[l(X, 1, ρ, γ) − u(X, 0, ρ, γ)],
+lim
+α→∞
+EP[b(X, 1, ρ, γ, −α) − b(X, 0, −ρ, −γ, α)] = EP[u(X, 1, ρ, γ) − l(X, 0, ρ, γ)].
+5.2 Efficient Estimators
+Having established smooth, differentiable approximations of our bounds, we now derive their
+corresponding EIFs, which form the basis for the bias-corrected estimators. We begin by defining
+θ(t, ρ, γ, α) := EP[b(X, t, ρ, γ, α)]. Using this, we can express the bounds on τ as
+θ(1, −ρ, −γ, α) − θ(0, ρ, γ, −α) ≤ τ ≤ θ(1, ρ, γ, −α) − θ(0, −ρ, −γ, α),
+where each bound is written as a difference between two instances of θ with different parameter
+settings. Therefore, once we establish an EIF for the general form θ(t, ρ, γ, α), we can obtain EIFs
+for both the upper and lower bounds by leveraging the linearity of EIFs.
+Following the approach of Schuler and van der Laan (2024), we derive the EIF for θ(t, ρ, γ, α),
+denoted by ϕ(Z; t, ρ, γ, α) with Z = (X, S, T, Y ). The full, centered EIF is given below with each
+term tagged by a superscript (·) for reference. For brevity, we omit the explicit arguments of v, w, λ1,
+and λ2, which match those of ϕ.
+ϕ(Z; t, ρ, γ, α) =
+"
+Sµ(X, 1, t) + (1 − S){λ1v + λ2w}
+#(i)
++
+"
+SI(T = t)
+et(X, 1) {Y − µ(X, 1, t)}
+#(ii)
++
+"
+S(1 + γ){λ1 + αλ1λ2(v − w)} It(T )g0
+et(X, 1)g1
+{Y − µ(X, 1, t)}
+#(iii)
++
+"
+(1 − S){λ2 + αλ1λ2(w − v)}
+ It(T )
+et(X, 0) {Y − µ(X, 0, t)}(1 + ρe1−t(X, 0))
++ ρ µ(X, 0, t)(I1−t(T ) − e1−t(X, 0))
+#(iv)
+− θ(t, ρ, γ, α)(v).
+The five superscripted terms correspond to: (i) A plug-in term from the experimental and observational
+samples. (ii) A correction term for g1(X)µ(X, 1, t), using experimental samples. (iii) A correction
+term for g0(X)λ1v, using experimental samples. (iv) A correction term for g0(X)λ2w, using
+observational samples. (v) A centering term, −θ(t, ρ, γ, α), to ensure EP[ϕ(Z; t, ρ, γ, α)] = 0.
+We will use the EIF for the generic θ(t, ρ, γ, α) to obtain EIFs for the lower and upper bounds.
+Denoting the lower bound estimand as θLB(ρ, γ, α) = θ(1, −ρ, −γ, α) − θ(0, ρ, γ, −α), and the
+upper bound as θU B(ρ, γ, α) = θ(1, ρ, γ, −α) − θ(0, −ρ, −γ, α), their EIFs are given by
+ϕLB(Z; ρ, γ, α) = ϕ(Z; 1, −ρ, −γ, α) − ϕ(Z; 0, ρ, γ, −α),
+ϕU B(Z; ρ, γ, α) = ϕ(Z; 1, ρ, γ, −α) − ϕ(Z; 0, −ρ, −γ, α).
+7
+
+
+--- PAGE 8 ---
+We use these EIFs to construct bias-corrected estimators for the lower and upper bounds. Let ˆgs, ˆet,
+and ˆµ denote the estimated study selection, treatment propensity, and outcome regression functions
+used to compute θLB and θU B. These are commonly referred to as nuisance functions, as they
+are not themselves of interest but are necessary for estimation. We collectively denote them by
+ˆη = (ˆgs, ˆet, ˆµ), where the hat symbol ˆ· indicates an estimated quantity. The bias-corrected estimator
+allows these components to be estimated with flexible machine learning models, which helps protect
+against model misspecification, while still enabling valid inference (Chernozhukov et al., 2018). The
+form of the lower bound estimator is
+ˆθbc
+LB(ρ, γ, α; ˆη) = ˆθplugin
+LB (ρ, γ, α; ˆη) + 1
+n
+nX
+i=1
+ˆϕLB(Zi; ρ, γ, α; ˆη),
+where ˆθplugin
+LB (ρ, γ, α; ˆη) is the plug-in estimate and ˆϕLB(Zi; ρ, γ, α; ˆη) is the corresponding centered
+EIF evaluated at each sample Zi = (Xi, Si, Ti, Yi). The estimator for the upper bound is defined
+analogously using the corresponding plug-in and EIF components.
+To ensure valid inference, we use K-fold cross-fitting and assume standard convergence rates on
+nuisance functions, leading to asymptotic normality of the bias-corrected estimators (Kennedy, 2024;
+Chernozhukov et al., 2018; Rudolph et al., 2025; Schuler and van der Laan, 2024). We also enforce
+that, in the observational arm, the estimated treatment propensities sum to one (ˆe0(X, 0)+ˆe1(X, 0) =
+1). We present full implementation details in Algorithm 1 (Appendix E) and formally state the
+asymptotic properties of our estimators in Theorem 2.
+Theorem 2 (Asymptotic Properties). Assume A1-A4 and bounded outcomes. Suppose we use
+cross-fitting, for all s, t ∈ {0, 1} the nuisance errors satisfy
+∥ˆµ(X, s, t) − µ(X, s, t)∥2, ∥ˆet(X, s) − et(X, s)∥2, ∥ˆgs(X) − gs(X)∥2 = op(n−1/4),
+where ∥ · ∥ is the L2 norm, and ˆe0(X, 0) + ˆe1(X, 0) = 1 . Let α > 0 be fixed,
+and take any ( ρ, γ) such that ∀t ∈ { 0, 1} and ∀x for which PP(X = x) > 0,
+b(x, t, −ρ, −γ, α) ≤ b(x, t, ρ, γ, −α). Then, √n
+
+ˆθbc
+LB(ρ, γ, α; ˆη) − θLB(ρ, γ, α)
+ d
+− → N(0, σ2
+LB)
+and √n
+
+ˆθbc
+U B(ρ, γ, α; ˆη) − θU B(ρ, γ, α)
+ d
+− → N(0, σ2
+U B), where σ2
+LB = V ar[ϕLB(Z; ρ, γ, α)]
+and σ2
+U B = V ar[ϕU B(Z; ρ, γ, α)].
+Theorem 2 leverages results on estimators derived from EIFs (Kennedy, 2024; Chernozhukov et al.,
+2018) and establishes that our estimators for the partial identification bounds are asymptotically
+unbiased under standard regularity conditions. Variance can be estimated using the sample variance
+of the estimated influence functions or via resampling methods such as the bootstrap, enabling valid
+confidence interval construction. We note that while larger values ofα yield closer approximations
+to the non-smooth bounds, they may also lead to estimator instability in small samples due to the
+increasingly steep gradients of the smoothed function near the max/min crossover point.
+6 Experimental Results
+In this section, we bring together the partial identification bounds developed in Section 4, the estima-
+tors derived in Section 5, and the breakdown frontier plots from Masten and Poirier (2020) introduced
+in Section 2.2 to demonstrate how our sensitivity parameters, ρ and γ, enable comprehensive sen-
+sitivity analysis. We begin with synthetic data to illustrate key properties of our framework under
+varying data generating processes. We then return to the Project STAR study from the Introduction,
+examining the robustness of treatment effect estimates in the presence of unobserved confounding.
+Relevant source code to implement our algorithm and replicate these results can be found in the
+accompanying GitHub repository.1
+6.1 Simulation Study
+We consider a data generating process with an unobserved confounder, U, which simultaneously
+affects study selection(S), treatment assignment among observational units(T |S = 0), and outcomes
+1https://github.com/harsh-parikh/Partial-Identification-Data-Fusion
+8
+
+
+--- PAGE 9 ---
+(Y ). We generate a baseline dataset with a positive treatment effect, as well as four variants where
+we (a) increase the treatment effect, (b) decrease the treatment effect, (c) increase the amount of
+unobserved confounding, and (d) decrease the amount of unobserved confounding. We plot the
+breakdown frontiers for each of these datasets in Figure 2.
+Figure 2: Breakdown frontier plots for various synthetic datasets. Figure titles indicate the relation
+between the data used to generate that plot to the data used to generate the Base plot. Conclusive
+and tentative regions are distinguished using 95% confidence intervals, computed from the sample
+variance of the efficient influence function.
+We observe that the conclusive region (dark green) expands as the magnitude of the treatment effect
+increases. Conversely, weaker effects lead to a smaller conclusive region. We also observe that as the
+amount of unobserved confounding shrinks, so does the incompatible region (black), while greater
+confounding enlarges it. This behavior demonstrates how the breakdown frontier plot effectively
+summarizes the strength of evidence for a conclusive treatment effect by incorporating both the effect
+size and the observed discrepancies between observational and experimental data.
+Specific details of the data generating process are provided in Appendix F, and the algorithm used to
+construct the breakdown frontier plot is presented in Appendix E.2. The procedure involves a handful
+of hyperparameters, including the minimum and maximum values of ρ and γ, the confidence level,
+and the α scale used in the Boltzmann operator. Guidance for selecting these hyperparameters is
+provided in Appendix E. Additional simulation results, examining different sample sizes, choices
+of the α parameter, and cases where model assumptions are moderately violated, are reported in
+Appendix G.
+6.2 Project STAR
+Project STAR was a large-scale study conducted in Tennessee to investigate the effect of class size on
+student learning outcomes (Mosteller, 1995; Achilles et al., 2008). The experimental cohort included
+11,601 students randomly assigned to one of two groups: small classes (13–17 students) ( T = 0)
+and regular classes (22–25 students) (T = 1). An observational cohort of 1,780 students—assigned
+to the same class size types but without randomization—was also available. Demographic data,
+including gender, race, birth year, birth month, and free lunch eligibility, were collected for both
+groups. Learning outcomes were measured using standardized test administered from kindergarten
+through third grade. Our analysis focuses on test scores from third grade.
+Figure 3(a) presents a breakdown frontier analysis of the Project STAR ATE, varying the sensitivity
+parameters ρ and γ. The incompatible region at small values of both parameters aligns with prior
+findings on unmeasured confounding in the dataset (von Hippel and Wagner, 2018; Justman, 2018;
+Athey et al., 2020; Parikh et al., 2023). In contrast to existing estimation approaches, which require
+assuming either A6 or A5 holds, our framework enables investigation of causal effects under simulta-
+neous violations of both. The analysis show that as long as study exchangeability violations remain
+below 5%, there is conclusive evidence of a positive ATE—even under substantial NUC violations.
+Given that scores range from 486–745 (mean 618), this suggests that study selection bias would need
+to shift outcomes by over 30 points on average to render the results inconclusive.
+Beyond the population ATE, our framework supports subgroup comparisons. Figure 3(b) shows
+breakdown frontier plots for students who enrolled in kindergarten before age six (left) and at six
+or older (right). Consistent with simulation insights, the positive treatment effect is more robust
+to assumption violations for the older subgroup, suggesting a larger benefit for older entrants.
+Developmental Psychology describes significant changes in cognitive development around the typical
+9
+
+
+--- PAGE 10 ---
+kindergarten entry age (Piaget, 1964), and education research has shown that students who begin
+kindergarten at an older age tend to experience early learning advantages (Datar, 2006). While
+neither directly addresses class size, these findings provide context for why older students may be
+better positioned to benefit from the learning environment of smaller classes—a hypothesis further
+supported by our analysis. The older subgroup also exhibits a larger incompatible region, potentially
+reflecting additional unmeasured confounding related to delayed school entry (ages six to eight) and
+its influence on study participation, class assignment, and outcomes.
+Figure 3: Breakdown frontier plots for Project STAR (a) population ATE and (b) subgroup-specific
+CATEs for students enrolled before age six (left) and at age six or older (right). Conclusive and
+tentative regions are based on 95% confidence intervals computed via bootstrap resampling.
+7 Conclusion
+Causal inference methods for data fusion typically assume either study exchangeability or NUC. Our
+work addresses settings where both assumptions may be violated, filling a gap in partial identification
+and sensitivity analysis. We introduce interpretable sensitivity parameters— γ for external validity
+violations and ρ for unmeasured confounding—that enable transparent robustness assessments.
+We derive treatment effect bounds under these parameters and develop double machine learning
+estimators. We use breakdown frontier plots to visualize regions where treatment effects remain
+conclusively positive or negative. Applications to synthetic data and Project STAR highlight our
+method’s utility. In the Project STAR analysis, we find that the positive effect of small class sizes is
+robust under substantial violation of both A6 and A5. Subgroup analysis further reveals heterogeneity
+in this robustness, with stronger conclusions for students who enrolled at older ages.
+Alternative Estimands. We focused on the CATE over the combined RCT and observational
+population. This perspective aligns with the generalizability framework outlined by Parikh et al.
+(2023), where the objective is to extend findings from an RCT to a larger cohort, rather than transport
+them to an external population. That said, in many settings the observational population (S = 0) may
+represent the target of interest. Our methodology is flexible with respect to the estimand, and can be
+adapted to this case. This involves adjusting the marginal covariate distribution in the estimand from
+P (X) to P (X | S = 0), with corresponding modifications to the breakdown frontier calculation.
+Limitations & Future Work.Our framework currently does not accommodate multiple experimental
+or observational datasets, continuous treatments, or dynamic treatment regimes. Extending our
+methodology to these settings is an important direction for future research. In addition, sharper
+bounds may be attainable by incorporating known outcome support and we view this as a promising
+direction for future research. While the Boltzmann smoothing approach provides valid and practical
+approximations to the sharp bounds, with Lemma 2 guaranteeing convergence as α → ∞, a formal
+characterization of the approximation error for finite α > 0, similar to analyses in Levis et al. (2025)
+and Ben-Michael (2025), would further strengthen theoretical results.
+Our procedure for detecting incompatible (ρ, γ) pairs relies on a resampling test that does not account
+for uncertainty in nuisance function estimation (Appendix D). Improving this test is a direction for
+future work. Finally, our framework supports sensitivity analysis across(ρ, γ) values but does not
+prescribe how to select them. Although our use of relative measures helps, domain expertise is needed
+to interpret plausible violation levels. Appendix E.2 discusses guidance and considerations here.
+10
+
+
+--- PAGE 11 ---
+Acknowledgments
+The authors would like to thank the funders, particularly the NSF and NIH, for supporting the effort
+on this work. Harsh Parikh was supported by NIH NIDA R01DA056407. Quinn Lanners, Alexander
+V olfovsky and Cynthia Rudin were supported by NSF and Amazon under grant NSF IIS-2147061.
+References
+Achilles, C., Bain, H. P., Bellott, F., Boyd-Zaharias, J., Finn, J., Folger, J., Johnston, J., and Word, E.
+(2008). Tennessee’s student teacher achievement ratio (star) project.
+Athey, S., Chetty, R., and Imbens, G. (2020). Combining experimental and observational data to
+estimate treatment effects on long term outcomes. arXiv preprint arXiv:2006.09676.
+Athey, S., Chetty, R., Imbens, G. W., and Kang, H. (2019). The surrogate index: Combining short-
+term proxies to estimate long-term treatment effects more rapidly and precisely. Working Paper
+26463, National Bureau of Economic Research.
+Bareinboim, E. and Pearl, J. (2016). Causal inference and the data-fusion problem. Proceedings of
+the National Academy of Sciences, 113(27):7345–7352.
+Ben-Michael, E. (2025). Partial identification via conditional linear programs: estimation and policy
+learning. arXiv preprint arXiv:2506.12215.
+Blackwell, M. (2014). A selection bias approach to sensitivity analysis for causal effects. Political
+Analysis, 22(2):169–182.
+Bonvini, M. and Kennedy, E. H. (2022). Sensitivity analysis via the proportion of unmeasured
+confounding. Journal of the American Statistical Association, 117(539):1540–1550.
+Brantner, C. L., Chang, T.-H., Nguyen, T. Q., Hong, H., Di Stefano, L., and Stuart, E. A. (2023).
+Methods for integrating trials and non-experimental data to examine treatment effect heterogeneity.
+Statistical Science: A Review Journal of the Institute of Mathematical Statistics, 38(4):640.
+Brantner, C. L., Nguyen, T. Q., Parikh, H., Zhao, C., Hong, H., and Stuart, E. A. (2025). Precision
+mental health: Predicting heterogeneous treatment effects for depression through data integration.
+arXiv preprint arXiv:2509.04604.
+Buchanan, A. L., Hudgens, M. G., Cole, S. R., Mollan, K. R., Sax, P. E., Daar, E. S., Adimora, A. A.,
+Eron, J. J., and Mugavero, M. J. (2018). Generalizing evidence from randomized trials using
+inverse probability of sampling weights. Journal of the Royal Statistical Society Series A: Statistics
+in Society, 181(4):1193–1209.
+Chen, S., Zhang, B., and Ye, T. (2021). Minimax rates and adaptivity in combining experimental and
+observational data. arXiv preprint arXiv:2109.10522.
+Chernozhukov, V ., Chetverikov, D., Demirer, M., Duflo, E., Hansen, C., Newey, W., and Robins,
+J. (2018). Double/debiased machine learning for treatment and structural parameters. The
+Econometrics Journal, 21(1):C1–C68.
+Cole, S. R. and Stuart, E. A. (2010). Generalizing evidence from randomized clinical trials to target
+populations: the actg 320 trial. American Journal of Epidemiology, 172(1):107–115.
+Colnet, B., Josse, J., Varoquaux, G., and Scornet, E. (2022). Causal effect on a target population: a
+sensitivity analysis to handle missing covariates. Journal of Causal Inference, 10(1):372–414.
+Colnet, B., Josse, J., Varoquaux, G., and Scornet, E. (2024a). Re-weighting the randomized controlled
+trial for generalization: finite-sample error and variable selection. Journal of the Royal Statistical
+Society Series A: Statistics in Society, 188(2):345–372.
+Colnet, B., Mayer, I., Chen, G., Dieng, A., Li, R., Varoquaux, G., Vert, J.-P., Josse, J., and Yang, S.
+(2024b). Causal inference methods for combining randomized trials and observational studies: a
+review. Statistical Science, 39(1):165–191.
+11
+
+
+--- PAGE 12 ---
+Conroy, M. C., Lacey, B., Beševi´c, J., Omiyale, W., Feng, Q., Effingham, M., Sellers, J., Sheard, S.,
+Pancholi, M., Gregory, G., et al. (2023). Uk biobank: a globally important resource for cancer
+research. British Journal of Cancer, 128(4):519–527.
+Cornfield, J., Haenszel, W., Hammond, E. C., Lilienfeld, A. M., Shimkin, M. B., and Wynder, E. L.
+(1959). Smoking and lung cancer: recent evidence and a discussion of some questions. Journal of
+the National Cancer institute, 22(1):173–203.
+Dahabreh, I. J., Robertson, S. E., Steingrimsson, J. A., Stuart, E. A., and Hernan, M. A. (2020).
+Extending inferences from a randomized trial to a new target population. Statistics in Medicine,
+39(14):1999–2014.
+Dahabreh, I. J., Robertson, S. E., Tchetgen, E. J., Stuart, E. A., and Hernán, M. A. (2019). Gen-
+eralizing causal inferences from individuals in randomized trials to all trial-eligible individuals.
+Biometrics, 75(2):685–694.
+Dahabreh, I. J., Robins, J. M., Haneuse, S. J.-P., Saeed, I., Robertson, S. E., Stuart, E. A., and Hernán,
+M. A. (2023). Sensitivity analysis using bias functions for studies extending inferences from a
+randomized trial to a target population. Statistics in Medicine, 42(13):2029–2043.
+Datar, A. (2006). Does delaying kindergarten entrance give children a head start? Economics of
+Education Review, 25(1):43–62.
+Degtiar, I. and Rose, S. (2023). A review of generalizability and transportability. Annual Review of
+Statistics and Its Application, 10:501–524.
+Ding, P. and VanderWeele, T. J. (2016). Sensitivity analysis without assumptions. Epidemiology,
+27(3):368–377.
+Ghassami, A., Yang, A., Richardson, D., Shpitser, I., and Tchetgen Tchetgen, E. J. (2022). Combining
+experimental and observational data for identification and estimation of long-term causal effects.
+Glynn, A. N. and Quinn, K. M. (2010). An introduction to the augmented inverse propensity weighted
+estimator. Political Analysis, 18(1):36–56.
+Hall, J. L., Ryan, J. J., Bray, B. E., Brown, C., Lanfear, D., Newby, L. K., Relling, M. V ., Risch, N. J.,
+Roden, D. M., Shaw, S. Y ., et al. (2016). Merging electronic health record data and genomics
+for cardiovascular research: a science advisory from the american heart association. Circulation:
+Cardiovascular Genetics, 9(2):193–202.
+Hatt, T., Berrevoets, J., Curth, A., Feuerriegel, S., and van der Schaar, M. (2022). Combining
+observational and randomized data for estimating heterogeneous treatment effects. arXiv preprint
+arXiv:2202.12891.
+Huang, M., Egami, N., Hartman, E., and Miratrix, L. (2024). Overlap violations in external validity.
+arXiv preprint arXiv:2403.19504.
+Huang, M. Y . (2024). Sensitivity analysis for the generalization of experimental results.Journal of
+the Royal Statistical Society Series A: Statistics in Society, 187(4):900–918.
+Joshi, S., Zhang, J., and Bareinboim, E. (2024a). Towards safe policy learning under partial
+identifiability: A causal approach. Proceedings of the AAAI Conference on Artificial Intelligence,
+38(12):13004–13012.
+Joshi, S., Zhang, J., and Bareinboim, E. (2024b). Towards safe policy learning under partial
+identifiability: A causal approach. In Proceedings of the AAAI Conference on Artificial Intelligence,
+volume 38, pages 13004–13012.
+Justman, M. (2018). Randomized controlled trials informing public policy: Lessons from project star
+and class size reduction. European Journal of Political Economy, 54:167–174.
+Kallus, N. and Mao, X. (2020). On the role of surrogates in the efficient estimation of treatment
+effects with limited outcome data. arXiv preprint arXiv:2003.12408.
+12
+
+
+--- PAGE 13 ---
+Kallus, N., Puli, A. M., and Shalit, U. (2018). Removing hidden confounding by experimental
+grounding. Advances in Neural Information Processing Systems, 31.
+Kennedy, E. H. (2024). Semiparametric doubly robust targeted double machine learning: a review.
+Handbook of Statistical Methods for Precision Medicine, pages 207–236.
+Kennedy, E. H., Harris, S., and Keele, L. J. (2019). Survivor-complier effects in the presence
+of selection on treatment, with application to a study of prompt icu admission. Journal of the
+American Statistical Association, 114(525):93–104.
+Kern, H. L., Stuart, E. A., Hill, J., and Green, D. P. (2016). Assessing methods for generalizing exper-
+imental impact estimates to target populations. Journal of Research on Educational Effectiveness,
+9(1):103–127.
+Lesko, C. R., Buchanan, A. L., Westreich, D., Edwards, J. K., Hudgens, M. G., and Cole, S. R. (2017).
+Generalizing study results: a potential outcomes perspective. Epidemiology, 28(4):553–561.
+Levis, A. W., Bonvini, M., Zeng, Z., Keele, L., and Kennedy, E. H. (2025). Covariate-assisted bounds
+on causal effects with instrumental variables. Journal of the Royal Statistical Society Series B:
+Statistical Methodology, page qkaf028.
+Lin, X., Tarp, J. M., and Evans, R. J. (2024). Data fusion for efficiency gain in ate estimation: A
+practical review with simulations. arXiv preprint arXiv:2407.01186.
+Lin, X., Tarp, J. M., and Evans, R. J. (2025). Combining experimental and observational data through
+a power likelihood. Biometrics, 81(1):ujaf008.
+Liu, W., Kuramoto, S. J., and Stuart, E. A. (2013). An introduction to sensitivity analysis for
+unobserved confounding in nonexperimental prevention research. Prevention Science, 14:570–580.
+Lu, Y ., Scharfstein, D. O., Brooks, M. M., Quach, K., and Kennedy, E. H. (2019). Causal inference
+for comprehensive cohort studies. arXiv preprint arXiv:1910.03531.
+Luedtke, A. R. and Van Der Laan, M. J. (2016). Statistical inference for the mean outcome under a
+possibly non-unique optimal treatment strategy. Annals of statistics, 44(2):713.
+Manski, C. F. (2003). Partial identification of probability distributions. Springer Science & Business
+Media.
+Masten, M. A. and Poirier, A. (2020). Inference on breakdown frontiers. Quantitative Economics,
+11(1):41–111.
+Meng, T., Jing, X., Yan, Z., and Pedrycz, W. (2020). A survey on machine learning for data fusion.
+Information Fusion, 57:115–129.
+Miao, W., Geng, Z., and Tchetgen Tchetgen, E. J. (2018). Identifying causal effects with proxy
+variables of an unmeasured confounder. Biometrika, 105(4):987–993.
+Mitra, N., Roy, J., and Small, D. (2022). The future of causal inference. American Journal of
+Epidemiology, 191(10):1671–1676.
+Mosteller, F. (1995). The tennessee study of class size in the early school grades. Future of Children,
+5:113–127.
+Nguyen, T. Q., Ackerman, B., Schmid, I., Cole, S. R., and Stuart, E. A. (2018). Sensitivity analyses
+for effect modifiers not observed in the target population when generalizing treatment effects
+from a randomized controlled trial: Assumptions, models, effect scales, data scenarios, and
+implementation details. PloS One, 13(12):e0208795.
+Nguyen, T. Q., Ebnesajjad, C., Cole, S. R., and Stuart, E. A. (2017). Sensitivity analysis for an
+unobserved moderator in rct-to-target-population generalization of treatment effects. The Annals
+of Applied Statistics, pages 225–247.
+Nie, X., Imbens, G., and Wager, S. (2021). Covariate balancing sensitivity analysis for extrapolating
+randomized trials across locations. arXiv preprint arXiv:2112.04723.
+13
+
+
+--- PAGE 14 ---
+Oberst, M., D’Amour, A., Chen, M., Wang, Y ., Sontag, D., and Yadlowsky, S. (2022). Understanding
+the risks and rewards of combining unbiased and possibly biased estimators, with applications to
+causal inference. arXiv preprint arXiv:2205.10467.
+Parikh, H., Morucci, M., Orlandi, V ., Roy, S., Rudin, C., and V olfovsky, A. (2023). A double
+machine learning approach to combining experimental and observational data. arXiv preprint
+arXiv:2307.01449.
+Parikh, H., Nguyen, T. Q., Stuart, E. A., Rudolph, K. E., and Miles, C. H. (2025). A cautionary tale
+on integrating studies with disparate outcome measures for causal inference.
+Pearl, J. (2015). Generalizing experimental findings. Journal of Causal Inference, 3(2):259–266.
+Pearl, J. and Bareinboim, E. (2014). External validity: From do-calculus to transportability across
+populations. Statistical Science, 29(4):579–595.
+Piaget, J. (1964). Cognitive development in children. Journal of Research in Science Teaching,
+2(2):176–186.
+Rosenbaum, P. R. and Rubin, D. B. (1983). Assessing sensitivity to an unobserved binary covariate
+in an observational study with binary outcome. Journal of the Royal Statistical Society: Series B
+(Methodological), 45(2):212–218.
+Rosenman, E. T., Basse, G., Owen, A. B., and Baiocchi, M. (2023). Combining observational and
+experimental datasets using shrinkage estimators. Biometrics, 79(4):2961–2973.
+Rudolph, K. E., Williams, N. T., Stuart, E. A., and Díaz, I. (2025). Improving efficiency in transporting
+average treatment effects.
+Schuler, A. and van der Laan, M. (2024). Introduction to modern causal inference. Accessed:
+2024-11-18.
+Schweisthal, J., Frauen, D., Van Der Schaar, M., and Feuerriegel, S. (2024). Meta-
+learners for partially-identified treatment effects across multiple environments. arXiv preprint
+arXiv:2406.02464.
+Stuart, E. A., Cole, S. R., Bradshaw, C. P., and Leaf, P. J. (2011). The use of propensity scores
+to assess the generalizability of results from randomized trials. Journal of the Royal Statistical
+Society Series A: Statistics in Society, 174(2):369–386.
+Tang, S., Wu, B., and Zhu, Q. (2016). Combined adjustment of multi-resolution satellite imagery
+for improved geo-positioning accuracy. ISPRS Journal of Photogrammetry and Remote Sensing,
+114:125–136.
+Tchetgen Tchetgen, E. J., Ying, A., Cui, Y ., Shi, X., and Miao, W. (2020). An introduction to
+proximal causal learning. arXiv preprint arXiv:2009.10982.
+Triantafillou, S., Jabbari, F., and Cooper, G. F. (2023). Learning treatment effects from observational
+and experimental data. In International Conference on Artificial Intelligence and Statistics, pages
+7126–7146. PMLR.
+van der Laan, M., Qiu, S., Tarp, J. M., and van der Laan, L. (2024). Adaptive-tmle for the average
+treatment effect based on randomized controlled trial augmented with real-world data. arXiv
+preprint arXiv:2405.07186.
+von Hippel, P. and Wagner, C. (2018). Does a successful randomized experiment lead to successful
+policy? project challenge and what happened in tennessee after project star. Available at SSRN:
+https://ssrn.com/abstract=3153503.
+Wu, L. and Yang, S. (2022). Integrative r-learner of heterogeneous treatment effects combining
+experimental and observational studies. In Conference on Causal Learning and Reasoning, pages
+904–926. PMLR.
+14
+
+
+--- PAGE 15 ---
+Yan, S., Yao, X., Zhu, D., Liu, D., Zhang, L., Yu, G., Gao, B., Yang, J., and Yun, W. (2021).
+Large-scale crop mapping from multi-source optical satellite imageries using machine learning
+with discrete grids. International Journal of Applied Earth Observation and Geoinformation ,
+103:102485.
+Yang, S., Gao, C., Zeng, D., and Wang, X. (2023). Elastic integrative analysis of randomised trial
+and real-world data for treatment heterogeneity estimation. Journal of the Royal Statistical Society
+Series B: Statistical Methodology, 85(3):575–596.
+Yang, S., Liu, S., Zeng, D., and Wang, X. (2024). Data fusion methods for the heterogeneity of
+treatment effect and confounding function. arXiv preprint arXiv:2007.12922.
+Yu, R., Karmakar, B., Vandeleest, J., and Schwarz, E. B. (2024a). Using a two-parameter sensitivity
+analysis framework to efficiently combine randomized and non-randomized studies. arXiv preprint
+arXiv:2412.03731.
+Yu, R., Karmakar, B., Vandeleest, J., and Schwarz, E. B. (2024b). Using a two-parameter sensitivity
+analysis framework to efficiently combine randomized and non-randomized studies.
+Zawistowski, M., Fritsche, L. G., Pandit, A., Vanderwerff, B., Patil, S., Schmidt, E. M., VandeHaar,
+P., Willer, C. J., Brummett, C. M., Kheterpal, S., et al. (2023). The michigan genomics initiative:
+a biobank linking genotypes and electronic clinical records in michigan medicine patients. Cell
+Genomics, 3(2).
+Zhang, J., Tian, J., and Bareinboim, E. (2022). Partial counterfactual identification from observational
+and experimental data. In International Conference on Machine Learning, pages 26548–26558.
+PMLR.
+15
+
+
+--- PAGE 16 ---
+NeurIPS Paper Checklist
+1. Claims
+Question: Do the main claims made in the abstract and introduction accurately reflect the
+paper’s contributions and scope?
+Answer: [Yes]
+Justification: Our contributions are clearly outlined at the end of our Introduction. We
+introduce interpretable sensitivity parameters to enable partial identification of treatment
+effects in Section 4. We proceed to develop a double machine learning estimator for the
+bounds in Section 5. We introduce breakdown frontier plots in Section 2.2 and operationalize
+them for our framework in Section 6.
+Guidelines:
+• The answer NA means that the abstract and introduction do not include the claims
+made in the paper.
+• The abstract and/or introduction should clearly state the claims made, including the
+contributions made in the paper and important assumptions and limitations. A No or
+NA answer to this question will not be perceived well by the reviewers.
+• The claims made should match theoretical and experimental results, and reflect how
+much the results can be expected to generalize to other settings.
+• It is fine to include aspirational goals as motivation as long as it is clear that these goals
+are not attained by the paper.
+2. Limitations
+Question: Does the paper discuss the limitations of the work performed by the authors?
+Answer: [Yes]
+Justification: We include a limitations and future work section in the Conclusion (Section 7).
+We reference the potential issue with small sample sizes and instability at the end of Section 5.
+We reference limitations with the test we use to determine incompatible sensitivity parameter
+values in Remark 1 and discuss this concept in detail in Appendix D. We also discuss
+considerations when it comes to selecting parameters for constructing breakdown frontier
+plots in Appendix E.2.
+Guidelines:
+• The answer NA means that the paper has no limitation while the answer No means that
+the paper has limitations, but those are not discussed in the paper.
+• The authors are encouraged to create a separate "Limitations" section in their paper.
+• The paper should point out any strong assumptions and how robust the results are to
+violations of these assumptions (e.g., independence assumptions, noiseless settings,
+model well-specification, asymptotic approximations only holding locally). The authors
+should reflect on how these assumptions might be violated in practice and what the
+implications would be.
+• The authors should reflect on the scope of the claims made, e.g., if the approach was
+only tested on a few datasets or with a few runs. In general, empirical results often
+depend on implicit assumptions, which should be articulated.
+• The authors should reflect on the factors that influence the performance of the approach.
+For example, a facial recognition algorithm may perform poorly when image resolution
+is low or images are taken in low lighting. Or a speech-to-text system might not be
+used reliably to provide closed captions for online lectures because it fails to handle
+technical jargon.
+• The authors should discuss the computational efficiency of the proposed algorithms
+and how they scale with dataset size.
+• If applicable, the authors should discuss possible limitations of their approach to
+address problems of privacy and fairness.
+• While the authors might fear that complete honesty about limitations might be used by
+reviewers as grounds for rejection, a worse outcome might be that reviewers discover
+limitations that aren’t acknowledged in the paper. The authors should use their best
+16
+
+
+--- PAGE 17 ---
+judgment and recognize that individual actions in favor of transparency play an impor-
+tant role in developing norms that preserve the integrity of the community. Reviewers
+will be specifically instructed to not penalize honesty concerning limitations.
+3. Theory assumptions and proofs
+Question: For each theoretical result, does the paper provide the full set of assumptions and
+a complete (and correct) proof?
+Answer: [Yes]
+Justification: Each lemma and theorem includes the necessary assumptions and the full
+proofs are all included in Appendix B. The derivation of the efficient influence function is
+in Appendix C
+Guidelines:
+• The answer NA means that the paper does not include theoretical results.
+• All the theorems, formulas, and proofs in the paper should be numbered and cross-
+referenced.
+• All assumptions should be clearly stated or referenced in the statement of any theorems.
+• The proofs can either appear in the main paper or the supplemental material, but if
+they appear in the supplemental material, the authors are encouraged to provide a short
+proof sketch to provide intuition.
+• Inversely, any informal proof provided in the core of the paper should be complemented
+by formal proofs provided in appendix or supplemental material.
+• Theorems and Lemmas that the proof relies upon should be properly referenced.
+4. Experimental result reproducibility
+Question: Does the paper fully disclose all the information needed to reproduce the main ex-
+perimental results of the paper to the extent that it affects the main claims and/or conclusions
+of the paper (regardless of whether the code and data are provided or not)?
+Answer: [Yes]
+Justification: All algorithms and experimental details are included in the Appendix. In
+particular, Appendix E has algorithms for our estimators and constructing breakdown frontier
+plots values. Appendix F has details on the data generation process for the simulated data.
+Appendix H has implementation details for Section 6.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• If the paper includes experiments, a No answer to this question will not be perceived
+well by the reviewers: Making the paper reproducible is important, regardless of
+whether the code and data are provided or not.
+• If the contribution is a dataset and/or model, the authors should describe the steps taken
+to make their results reproducible or verifiable.
+• Depending on the contribution, reproducibility can be accomplished in various ways.
+For example, if the contribution is a novel architecture, describing the architecture fully
+might suffice, or if the contribution is a specific model and empirical evaluation, it may
+be necessary to either make it possible for others to replicate the model with the same
+dataset, or provide access to the model. In general. releasing code and data is often
+one good way to accomplish this, but reproducibility can also be provided via detailed
+instructions for how to replicate the results, access to a hosted model (e.g., in the case
+of a large language model), releasing of a model checkpoint, or other means that are
+appropriate to the research performed.
+• While NeurIPS does not require releasing code, the conference does require all submis-
+sions to provide some reasonable avenue for reproducibility, which may depend on the
+nature of the contribution. For example
+(a) If the contribution is primarily a new algorithm, the paper should make it clear how
+to reproduce that algorithm.
+(b) If the contribution is primarily a new model architecture, the paper should describe
+the architecture clearly and fully.
+17
+
+
+--- PAGE 18 ---
+(c) If the contribution is a new model (e.g., a large language model), then there should
+either be a way to access this model for reproducing the results or a way to reproduce
+the model (e.g., with an open-source dataset or instructions for how to construct
+the dataset).
+(d) We recognize that reproducibility may be tricky in some cases, in which case
+authors are welcome to describe the particular way they provide for reproducibility.
+In the case of closed-source models, it may be that access to the model is limited in
+some way (e.g., to registered users), but it should be possible for other researchers
+to have some path to reproducing or verifying the results.
+5. Open access to data and code
+Question: Does the paper provide open access to the data and code, with sufficient instruc-
+tions to faithfully reproduce the main experimental results, as described in supplemental
+material?
+Answer: [Yes]
+Justification: Link to GitHub repo: https://github.com/harsh-parikh/
+Partial-Identification-Data-Fusion .
+Guidelines:
+• The answer NA means that paper does not include experiments requiring code.
+• Please see the NeurIPS code and data submission guidelines ( https://nips.cc/
+public/guides/CodeSubmissionPolicy) for more details.
+• While we encourage the release of code and data, we understand that this might not be
+possible, so “No” is an acceptable answer. Papers cannot be rejected simply for not
+including code, unless this is central to the contribution (e.g., for a new open-source
+benchmark).
+• The instructions should contain the exact command and environment needed to run to
+reproduce the results. See the NeurIPS code and data submission guidelines (https:
+//nips.cc/public/guides/CodeSubmissionPolicy) for more details.
+• The authors should provide instructions on data access and preparation, including how
+to access the raw data, preprocessed data, intermediate data, and generated data, etc.
+• The authors should provide scripts to reproduce all experimental results for the new
+proposed method and baselines. If only a subset of experiments are reproducible, they
+should state which ones are omitted from the script and why.
+• At submission time, to preserve anonymity, the authors should release anonymized
+versions (if applicable).
+• Providing as much information as possible in supplemental material (appended to the
+paper) is recommended, but including URLs to data and code is permitted.
+6. Experimental setting/details
+Question: Does the paper specify all the training and test details (e.g., data splits, hyper-
+parameters, how they were chosen, type of optimizer, etc.) necessary to understand the
+results?
+Answer: [Yes]
+Justification: Included in Appendix H.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The experimental setting should be presented in the core of the paper to a level of detail
+that is necessary to appreciate the results and make sense of them.
+• The full details can be provided either with the code, in appendix, or as supplemental
+material.
+7. Experiment statistical significance
+Question: Does the paper report error bars suitably and correctly defined or other appropriate
+information about the statistical significance of the experiments?
+Answer: [Yes]
+18
+
+
+--- PAGE 19 ---
+Justification: While we do not use traditional error bars, we quantify uncertainty through
+confidence regions in the breakdown frontier plots. We clearly explain how variance of
+our estimators can be estimated in Section 5 and Appendix H includes specific details on
+variance estimation for the breakdown frontier plots in Section 6.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The authors should answer "Yes" if the results are accompanied by error bars, confi-
+dence intervals, or statistical significance tests, at least for the experiments that support
+the main claims of the paper.
+• The factors of variability that the error bars are capturing should be clearly stated (for
+example, train/test split, initialization, random drawing of some parameter, or overall
+run with given experimental conditions).
+• The method for calculating the error bars should be explained (closed form formula,
+call to a library function, bootstrap, etc.)
+• The assumptions made should be given (e.g., Normally distributed errors).
+• It should be clear whether the error bar is the standard deviation or the standard error
+of the mean.
+• It is OK to report 1-sigma error bars, but one should state it. The authors should
+preferably report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis
+of Normality of errors is not verified.
+• For asymmetric distributions, the authors should be careful not to show in tables or
+figures symmetric error bars that would yield results that are out of range (e.g. negative
+error rates).
+• If error bars are reported in tables or plots, The authors should explain in the text how
+they were calculated and reference the corresponding figures or tables in the text.
+8. Experiments compute resources
+Question: For each experiment, does the paper provide sufficient information on the com-
+puter resources (type of compute workers, memory, time of execution) needed to reproduce
+the experiments?
+Answer: [Yes]
+Justification: Information on compute resources used is included in Appendix H.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The paper should indicate the type of compute workers CPU or GPU, internal cluster,
+or cloud provider, including relevant memory and storage.
+• The paper should provide the amount of compute required for each of the individual
+experimental runs as well as estimate the total compute.
+• The paper should disclose whether the full research project required more compute
+than the experiments reported in the paper (e.g., preliminary or failed experiments that
+didn’t make it into the paper).
+9. Code of ethics
+Question: Does the research conducted in the paper conform, in every respect, with the
+NeurIPS Code of Ethics https://neurips.cc/public/EthicsGuidelines?
+Answer: [Yes]
+Justification: This research does not involve human subjects or confidential data. As a
+sensitivity analysis framework, our method poses minimal risk of societal harm. We have
+taken care to ensure that our results are clear, reproducible and in full alignment with the
+NeurIPS Code of Ethics.
+Guidelines:
+• The answer NA means that the authors have not reviewed the NeurIPS Code of Ethics.
+• If the authors answer No, they should explain the special circumstances that require a
+deviation from the Code of Ethics.
+19
+
+
+--- PAGE 20 ---
+• The authors should make sure to preserve anonymity (e.g., if there is a special consid-
+eration due to laws or regulations in their jurisdiction).
+10. Broader impacts
+Question: Does the paper discuss both potential positive societal impacts and negative
+societal impacts of the work performed?
+Answer: [No]
+Justification: We discuss the potential positive societal impacts of encouraging greater
+exploration of the robustness of causal conclusions to standard assumptions. However,
+we do not explicitly discuss potential negative societal impacts. As a methodological
+contribution in partial identification and sensitivity analysis, we view the risk of harm to be
+minimal.
+Guidelines:
+• The answer NA means that there is no societal impact of the work performed.
+• If the authors answer NA or No, they should explain why their work has no societal
+impact or why the paper does not address societal impact.
+• Examples of negative societal impacts include potential malicious or unintended uses
+(e.g., disinformation, generating fake profiles, surveillance), fairness considerations
+(e.g., deployment of technologies that could make decisions that unfairly impact specific
+groups), privacy considerations, and security considerations.
+• The conference expects that many papers will be foundational research and not tied
+to particular applications, let alone deployments. However, if there is a direct path to
+any negative applications, the authors should point it out. For example, it is legitimate
+to point out that an improvement in the quality of generative models could be used to
+generate deepfakes for disinformation. On the other hand, it is not needed to point out
+that a generic algorithm for optimizing neural networks could enable people to train
+models that generate Deepfakes faster.
+• The authors should consider possible harms that could arise when the technology is
+being used as intended and functioning correctly, harms that could arise when the
+technology is being used as intended but gives incorrect results, and harms following
+from (intentional or unintentional) misuse of the technology.
+• If there are negative societal impacts, the authors could also discuss possible mitigation
+strategies (e.g., gated release of models, providing defenses in addition to attacks,
+mechanisms for monitoring misuse, mechanisms to monitor how a system learns from
+feedback over time, improving the efficiency and accessibility of ML).
+11. Safeguards
+Question: Does the paper describe safeguards that have been put in place for responsible
+release of data or models that have a high risk for misuse (e.g., pretrained language models,
+image generators, or scraped datasets)?
+Answer: [NA]
+Justification: As a methodological contribution in partial identification and sensitivity
+analysis, our paper does not pose such a risk.
+Guidelines:
+• The answer NA means that the paper poses no such risks.
+• Released models that have a high risk for misuse or dual-use should be released with
+necessary safeguards to allow for controlled use of the model, for example by requiring
+that users adhere to usage guidelines or restrictions to access the model or implementing
+safety filters.
+• Datasets that have been scraped from the Internet could pose safety risks. The authors
+should describe how they avoided releasing unsafe images.
+• We recognize that providing effective safeguards is challenging, and many papers do
+not require this, but we encourage authors to take this into account and make a best
+faith effort.
+12. Licenses for existing assets
+20
+
+
+--- PAGE 21 ---
+Question: Are the creators or original owners of assets (e.g., code, data, models), used in
+the paper, properly credited and are the license and terms of use explicitly mentioned and
+properly respected?
+Answer: [Yes]
+Justification: The Project STAR study and dataset are properly cited (Mosteller, 1995;
+Achilles et al., 2008) and no license is needed to use.
+Guidelines:
+• The answer NA means that the paper does not use existing assets.
+• The authors should cite the original paper that produced the code package or dataset.
+• The authors should state which version of the asset is used and, if possible, include a
+URL.
+• The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+• For scraped data from a particular source (e.g., website), the copyright and terms of
+service of that source should be provided.
+• If assets are released, the license, copyright information, and terms of use in the
+package should be provided. For popular datasets, paperswithcode.com/datasets
+has curated licenses for some datasets. Their licensing guide can help determine the
+license of a dataset.
+• For existing datasets that are re-packaged, both the original license and the license of
+the derived asset (if it has changed) should be provided.
+• If this information is not available online, the authors are encouraged to reach out to
+the asset’s creators.
+13. New assets
+Question: Are new assets introduced in the paper well documented and is the documentation
+provided alongside the assets?
+Answer: [Yes]
+Justification: We release code implementing our estimation procedure and experiments.
+We include experimentation details in Appendix H and provide documentation of the code
+repository.
+Guidelines:
+• The answer NA means that the paper does not release new assets.
+• Researchers should communicate the details of the dataset/code/model as part of their
+submissions via structured templates. This includes details about training, license,
+limitations, etc.
+• The paper should discuss whether and how consent was obtained from people whose
+asset is used.
+• At submission time, remember to anonymize your assets (if applicable). You can either
+create an anonymized URL or include an anonymized zip file.
+14. Crowdsourcing and research with human subjects
+Question: For crowdsourcing experiments and research with human subjects, does the paper
+include the full text of instructions given to participants and screenshots, if applicable, as
+well as details about compensation (if any)?
+Answer: [NA]
+Justification: The paper does not involve crowdsourcing nor research with human subjects.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research with
+human subjects.
+• Including this information in the supplemental material is fine, but if the main contribu-
+tion of the paper involves human subjects, then as much detail as possible should be
+included in the main paper.
+21
+
+
+--- PAGE 22 ---
+• According to the NeurIPS Code of Ethics, workers involved in data collection, curation,
+or other labor should be paid at least the minimum wage in the country of the data
+collector.
+15. Institutional review board (IRB) approvals or equivalent for research with human
+subjects
+Question: Does the paper describe potential risks incurred by study participants, whether
+such risks were disclosed to the subjects, and whether Institutional Review Board (IRB)
+approvals (or an equivalent approval/review based on the requirements of your country or
+institution) were obtained?
+Answer: [NA]
+Justification: The paper does not involve crowdsourcing nor research with human subjects.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research with
+human subjects.
+• Depending on the country in which research is conducted, IRB approval (or equivalent)
+may be required for any human subjects research. If you obtained IRB approval, you
+should clearly state this in the paper.
+• We recognize that the procedures for this may vary significantly between institutions
+and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the
+guidelines for their institution.
+• For initial submissions, do not include any information that would break anonymity (if
+applicable), such as the institution conducting the review.
+16. Declaration of LLM usage
+Question: Does the paper describe the usage of LLMs if it is an important, original, or
+non-standard component of the core methods in this research? Note that if the LLM is used
+only for writing, editing, or formatting purposes and does not impact the core methodology,
+scientific rigorousness, or originality of the research, declaration is not required.
+Answer: [NA]
+Justification: The core method development in this research does not involve LLMs as any
+important, original, or non-standard components
+Guidelines:
+• The answer NA means that the core method development in this research does not
+involve LLMs as any important, original, or non-standard components.
+• Please refer to our LLM policy ( https://neurips.cc/Conferences/2025/LLM)
+for what should or should not be described.
+22
+
+
+--- PAGE 23 ---
+Data Fusion for Partial Identification of
+Causal Effects: Appendix
+A Extended Literature Review on Data Fusion for Causal Inference
+In data fusion for causal inference, it is helpful to organize prior work by the information each source
+contributes, the assumptions that enable transport across sources, and the inferential target (point
+identification, partial identification, or decision-making under uncertainty). For broad syntheses on
+combining randomized and observational data, external validity, efficiency/heterogeneity gains, and
+practical guidance, see Degtiar and Rose (2023); Colnet et al. (2024b); Brantner et al. (2023); Lin
+et al. (2024).
+In certain scenarios randomized trial (RCT) data provide treatment T and outcome Y , while the
+real-world data (RWD) only has pre-treatment covariates X. Typically, the task, here, is to extend
+internally valid trial findings to a target population whose X-distribution may differ. Two closely
+related targets are generalization (trial sample drawn from the target) andtransportation (trial-eligible
+differs from the target) (Degtiar and Rose, 2023). Estimators typically fall into three families:
+reweighting/matching—most often via inverse probability of sampling weighting (IPSW) built from
+inclusion propensities (Cole and Stuart, 2010; Stuart et al., 2011; Buchanan et al., 2018; Colnet
+et al., 2024a); outcome-regression plug-in estimators fit in the trial and marginalized over the target
+X-distribution (Kern et al., 2016; Lesko et al., 2017); and doubly-robust hybrids (augmented IPSW)
+that achieve consistency if either the inclusion model or the outcome model is correct and are efficient
+when both are well-specified (Glynn and Quinn, 2010; Dahabreh et al., 2020; Colnet et al., 2024b).
+Identification can also be characterized graphically via selection diagrams and transport formulas
+(Pearl and Bareinboim, 2014; Bareinboim and Pearl, 2016). Practical diagnostics focus on limited
+support/overlap—when the target X-region is not covered by the trial (Huang et al., 2024)—and on
+sensitivity of transported estimates to unmeasured effect modifiers that differ across settings (Huang,
+2024; Nie et al., 2021).
+Additionally, data fusion literature considers the case where both the RCT and the RWD containT
+and Y . This unlocks efficiency gains and learning of heterogeneity, but raises the risk of unmeasured
+confounding in the observational cohort. One line of work combines separate estimators—e.g.,
+shrinkage or entropy approaches that blend high-variance unbiased trial estimators with low-variance
+but potentially biased observational estimators (Rosenman et al., 2023; Oberst et al., 2022; Chen
+et al., 2021). A complementary line bias-corrects observational learners using experimental in-
+formation—examples include variants that learn CATEs in RWD and estimate/adjust confounding
+bias using RCT data (Kallus et al., 2018; Yang et al., 2024; Hatt et al., 2022). A third line trains
+integrative estimators jointly on both sources, using experimental data for identification and observa-
+tional data for efficiency, e.g., the Adaptive-TMLE (van der Laan et al., 2024), integrativeR-learner
+(Wu and Yang, 2022) and power-likelihood methods that temper the observational contribution via a
+data-adaptive learning rate (Lin et al., 2025). Several of these approaches also contribute tests that
+decide when and how to borrow from RWD (Yang et al., 2023; Parikh et al., 2023).
+Beyond this setup, another line integrates mismatched outcomes or time horizons. When long-term
+outcomes are unavailable in the RCT but short-term surrogates exist (or vice versa), one can combine
+experimental and observational information to identify or estimate effects on the long-term endpoint
+under additional structural assumptions (Athey et al., 2020; Ghassami et al., 2022). Relatedly, the
+surrogate-index literature develops conditions and estimators that use multiple short-term proxies to
+stand in for a long-term causal target (Athey et al., 2019; Kallus and Mao, 2020). A recent cautionary
+note shows that integrating studies withdisparate outcome measures can help only under strong cross-
+study measurement assumptions and may otherwise incur bias; articulating and stress-testing these
+assumptions is crucial (Parikh et al., 2025). Finally, when the aim is to predict heterogeneous effects
+for a new target setting—rather than to point-identify them—multi-trial integration with uncertainty-
+conscious prediction intervals helps translate trial-learned heterogeneity to new populations (Brantner
+et al., 2025).
+A complementary thread tackles proximal/negative-control identification, in which measured proxies
+enable recovery of causal effects despite unmeasured confounding. Although conceptually distinct
+23
+
+
+--- PAGE 24 ---
+from transportability, proximal methods can be paired with data fusion when proxy variables are
+available in at least one source (Miao et al., 2018; Tchetgen Tchetgen et al., 2020). These ideas
+intersect with “validation-study” designs that combine a large main dataset lacking some confounders
+with a smaller validation set (Yang et al., 2024).
+Spanning all of these settings is a growing literature on sensitivity analysis and partial identification.
+Historically, sensitivity analysis has focused on evaluating the robustness of causal conclusions in
+purely observational studies, for example to unmeasured confounding, while more recent work extends
+these ideas to settings with multiple datasets or other complex observational designs (Cornfield et al.,
+1959; Rosenbaum and Rubin, 1983; Liu et al., 2013; Ding and VanderWeele, 2016; Bonvini and
+Kennedy, 2022; Schweisthal et al., 2024). In trial-to-target settings without T, Y in RWD, most
+sensitivity frameworks quantify departures from conditional exchangeability between study and
+target (Nguyen et al., 2017, 2018; Dahabreh et al., 2023; Colnet et al., 2022; Nie et al., 2021; Huang,
+2024). For fusion with T, Y observed in the RWD, sensitivity analysis must simultaneously confront
+no-unmeasured-confounding (NUC) violations in the observational sample and non-exchangeability
+across studies. Much of the efficiency-focused work implicitly assumes exchangeability and models
+violations of NUC (Lin et al., 2024, 2025; Triantafillou et al., 2023; Chen et al., 2021; Oberst et al.,
+2022; Kallus et al., 2018; Yang et al., 2024; Rosenman et al., 2023; Yang et al., 2023), with recent
+contributions proposing tests for whether borrowing from RWD is safe (Yang et al., 2023; Parikh et al.,
+2023). Two-parameter sensitivity frameworks that jointly benchmark internal and external validity
+are emerging (Yu et al., 2024b). In parallel, structural approaches provide partial counterfactual
+identification from arbitrary mixtures of observational and experimental data under qualitative model
+knowledge (Zhang et al., 2022). Finally, decision-making under partial identifiability—e.g., safe
+policy learning that maximizes guaranteed performance across feasible models—offers a principled
+way to act with bounds rather than point estimates (Joshi et al., 2024b).
+Our contribution sits here: when both NUC and study exchangeability may fail simultaneously,
+we introduce interpretable sensitivity parameters, sharp bounds, doubly-robust estimators for those
+bounds, and breakdown-frontier analyses that characterize how conclusions evolve as the two forms
+of violation increase.
+B Theoretical Results
+B.1 Section 4 Proofs: Lemma 1 & Theorem 1
+Lemma 1 (Conditional Potential Outcome Bounds). Suppose A1-A4 hold. Then for any t ∈ {0, 1}
+and given x, if v(x, t, −γ) ≤ w(x, t, ρ) and w(x, t, −ρ) ≤ v(x, t, γ), the conditional potential
+outcome satisfies
+EP[Y (t) | X = x] ∈ [l(x, t, ρ, γ), u(x, t, ρ, γ)], where
+l(x, t, ρ, γ) = g1(x)µ(x, 1, t) + g0(x) max{w(x, t, −ρ), v(x, t, −γ)} ,
+u(x, t, ρ, γ) = g1(x)µ(x, 1, t) + g0(x) min{w(x, t, ρ), v(x, t, γ)} .
+Proof. Start by rewriting
+EP[Y (t) | X = x] = EP[Y (t) | X = x, S = 1]PP(S = 1|X = x)
++ EP[Y (t) | X = x, S = 0](1 − PP(S = 1|X = x))
+using the law of iterated expectation over study selection. By the internal calidity of the RCT
+treatment randomization (Assumption A4), we have that
+EP[Y (t) | X = x, S = 1] = EP[Y (t) | X = x, S = 1, T = t] = EP[Y | X = x, S = 1, T = t].
+Plugging this in, we get
+EP[Y (t) | X = x] = E[Y | X = x, S = 1, T = t]PP(S = 1|X = x)
++ EP[Y (t) | X = x, S = 0](1 − PP(S = 1|X = x))
+= µ(x, 1, t)g1(x) + EP[Y (t) | X = x, S = 0](1 − g1(x)),
+where µ(x, 1, t) and g1(x) are the shorthand notation for these identifiable quantities. Our attention
+now turns to bounding EP[Y (t) | X = x, S = 0]. Recall that γ is defined as
+24
+
+
+--- PAGE 25 ---
+γ = sup
+x,t
+
+EP[Y (t)|X = x, S = 1] − EP[Y (t)|X = x, S = 0]
+EP[Y (t)|X = x, S = 1]
+ .
+We again use Assumption A4 to replace EP[Y (t)|X = x, S = 1] with its identifiable shorthand
+notation µ(x, 1, t). Then, for any x and t ∈ {0, 1} we have that
+γ ≥
+
+µ(x, 1, t) − EP[Y (t) | X = x, S = 0]
+µ(x, 1, t)
+
+γ · µ(x, 1, t) ≥ |µ(x, 1, t) − EP[Y (t) | X = x, S = 0]|
+where we use the fact that the outcome space is positive to multiply each side by µ(x, 1, t). We can
+bound the quantity inside the absolute value using the positive and negative versions of the left-hand
+side, and then rearrange terms to establish identifiable lower and upper bounds on EP[Y (t) | X =
+x, S = 0], as shown below:
+−γ · µ(x, 1, t) ≤ µ(x, 1, t) − EP[Y (t) | X = x, S = 0] ≤ γ · µ(x, 1, t)
+(1 − γ)µ(x, 1, t) ≤ EP[Y (t) | X = x, S = 0] ≤ (1 + γ)µ(x, 1, t)
+We then define v(x, t, γ) = (1 + γ)µ(x, 1, t) and have that
+EP[Y (t) | X = x, S = 0] ∈ [v(x, t, −γ), v(x, t, γ)].
+Now, we turn our objective to using ρ to bound EP[Y (t)|X = x, S = 0]. Recall that ρ is defined as
+ρ = sup
+x,t
+
+EP[Y (t)|X = x, S = 0, T = t] − EP[Y (t)|X = x, S = 0, T = 1 − t]
+EP[Y (t)|X = x, S = 0, T = t]
+
+= sup
+x,t
+
+µ(x, 0, t) − EP[Y (t)|X = x, S = 0, T = 1 − t]
+µ(x, 0, t)
+ ,
+where µ(x, 0, t) is the shorthand notation for the identifiable quantityEP[Y (t)|X = x, S = 0, T = t].
+Then, for any x and t ∈ {0, 1}, using the fact that the outcome space is positive, we have that
+ρ ≥
+
+µ(x, 0, t) − EP[Y (t)|X = x, S = 0, T = 1 − t]
+µ(x, 0, t)
+
+ρ · µ(x, 0, t) ≥ |µ(x, 0, t) − EP[Y (t)|X = x, S = 0, T = 1 − t]| .
+Just as before, we bound the quantity inside the absolute value using the positive and negative
+versions of the left-hand side and rearrange terms to establish identifiable lower and upper bounds on
+EP[Y (t)|X = x, S = 0, T = 1 − t].
+−ρ · µ(x, 0, t) ≤ µ(x, 0, t) − EP[Y (t)|X = x, S = 0, T = 1 − t] ≤ ρ · µ(x, 0, t)
+(1 − ρ)µ(x, 0, t) ≤ EP[Y (t)|X = x, S = 0, T = 1 − t] ≤ (1 + ρ)µ(x, 0, t).
+From here, we note that the bound established from ρ is for the incorrect quantity. Namely, we have
+thus-far used ρ to bound EP[Y (t)|X = x, S = 0, T = 1 − t], not EP[Y (t)|X = x, S = 0]. To
+reconcile this, first observe that we can use the iterated expectation over treatment selection in the
+RWD to decompose EP[Y (t)|X = x, S = 0] as
+EP[Y (t)|X = x, S = 0] = EP[Y (t) | X = x, S = 0, T = t]P (T = t | X = x, S = 0)
++ EP[Y (t) | X = x, S = 0, T = 1 − t]P (T = 1 − t | X = x, S = 0)
+= EP[Y | X = x, S = 0, T = t]P (T = t | X = x, S = 0)
++ EP[Y (t) | X = x, S = 0, T = 1 − t]P (T = 1 − t | X = x, S = 0)
+= µ(x, 0, t)et(x, 0) + EP[Y (t) | X = x, S = 0, T = 1 − t](1 − et(x, 0)),
+25
+
+
+--- PAGE 26 ---
+where et(x, 0) are the shorthand notation for the propensity score in the RWD. Then, we can simply
+plug in our above bound forEP[Y (t) | X = x, S = 0, T = 1 − t] to bound EP[Y (t)|X = x, S = 0]:
+µ(x, 0, t)et(x, 0) + (1 − ρ)µ(x, 0, t)(1 − et(x, 0))
+≤ EP[Y (t) | X = x, S = 0]
+≤ µ(x, 0, t)et(x, 0) + (1 +ρ)µ(x, 0, t)(1 − et(x, 0)).
+We then define w(x, t, ρ) = (1 + ρ)µ(x, 0, t)(1 − et(x, 0)) and have that
+EP[Y (t) | X = x, S = 0] ∈ [w(x, t, −ρ), w(x, t, ρ)].
+Now, we have used our sensitivity parametersγ and ρ to construct two intervals around EP[Y (t) |
+X = x, S = 0]. Namely,
+EP[Y (t) | X = x, S = 0] ∈ [v(x, t, −γ), v(x, t, γ)], and
+EP[Y (t) | X = x, S = 0] ∈ [w(x, t, −ρ), w(x, t, ρ)].
+We can use these two separate interval to construct a tightest interval by simply taking the maximum
+of the two lower bounds and the minimum of the two upper bounds. In particular, we have that
+EP[Y (t) | X = x, S = 0] ∈ [max{v(x, t, −γ), w(x, t, −ρ)}, min{v(x, t, γ), w(x, t, ρ)}].
+From here, we note that this interval is valid if and only if max{v(x, t, −γ), w(x, t, −ρ)} ≤
+min{v(x, t, γ), w(x, t, ρ)}. Since v(x, t, −γ) ≤ v(x, t, γ) and w(x, t, −ρ) ≤ w(x, t, ρ) (because
+the outcome space is strictly positive), max{v(x, t, −γ), w(x, t, −ρ)} ≤ min{v(x, t, γ), w(x, t, ρ)}
+is equivalent to the condition in the lemma thatv(x, t, −γ) ≤ w(x, t, ρ) and w(x, t, −ρ) ≤ v(x, t, γ).
+We can then use these bounds on EP[Y (t) | X = x, S = 0] to establish that EP[Y (t) | X = x] ∈
+[l(x, t, ρ, γ), u(x, t, ρ, γ)] where
+l(x, t, ρ, γ) = g1(x)µ(x, 1, t) + g0(x) max{w(x, t, −ρ), v(x, t, −γ)} ,
+u(x, t, ρ, γ) = g1(x)µ(x, 1, t) + g0(x) min{w(x, t, ρ), v(x, t, γ)} .
+Theorem 1 (Treatment Effect Bounds). Suppose A1-A4 hold and that for each x and t ∈ { 0, 1},
+v(x, t, −γ) ≤ w(x, t, ρ) and w(x, t, −ρ) ≤ v(x, t, γ). Then, the conditional average treatment
+effect satisfies: l(x, 1, ρ, γ) − u(x, 0, ρ, γ) ≤ τ(x) ≤ u(x, 1, ρ, γ) − l(x, 0, ρ, γ).
+Further, if this holds for all x such that PP(X = x) > 0, then the average treatment effect satisfies:
+EP[l(X, 1, ρ, γ) − u(X, 0, ρ, γ)] ≤ τ ≤ EP[u(X, 1, ρ, γ) − l(X, 0, ρ, γ)].
+Proof. We first provide a proof for the bound on the CATE. Start by noting that
+τ(x) = EP[Y (1) − Y (0) | X = x] = EP[Y (1) | X = x] − EP[Y (0) | X = x]
+by the linearity of expectation. Given that for both t = 0 and t = 1, v(x, t, −γ) ≤ w(x, t, ρ) and
+w(x, t, −ρ) ≤ v(x, t, γ), we have from Lemma 1 that
+EP[Y (1) | X = x] ∈ [l(x, 1, ρ, γ), u(x, 1, ρ, γ)], and
+EP[Y (0) | X = x] ∈ [l(x, 0, ρ, γ), u(x, 0, ρ, γ)].
+From here, we note that the maximum possible value of τ(x) is the difference between the maximum
+value of EP[Y (1) | X = x] (i.e. u(x, 1, ρ, γ)) and the minimum value of EP[Y (0) | X = x] (i.e.
+l(x, 0, ρ, γ)). And coversely, the minimum possible value of τ(x) is the difference between the
+minimum value of EP[Y (1) | X = x] (i.e. l(x, 1, ρ, γ)) and the maximum value of EP[Y (0) | X =
+x] (i.e. u(x, 0, ρ, γ)). Summarizing, we can bound the conditional average treatment effect at x as
+l(x, 1, ρ, γ) − u(x, 0, ρ, γ) ≤ τ(x) ≤ u(x, 1, ρ, γ) − l(x, 0, ρ, γ).
+26
+
+
+--- PAGE 27 ---
+We now turn to proving the bound on the ATE. We start by using the law of iterated expectation to
+write
+τ = EP[Y (1) − Y (0)]
+=
+Z
+EP[Y (1) − Y (0)|X = x]dPX(x)
+=
+Z
+τ(x)dPX(x)
+where PX is the probability measure induced by X over P.
+Then, for any x where PX(x) > 0, because for both t = 0 and t = 1, v(x, t, −γ) ≤ w(x, t, ρ) and
+w(x, t, −ρ) ≤ v(x, t, γ), we have from the above result that
+l(x, 1, ρ, γ) − u(x, 0, ρ, γ) ≤ τ(x) ≤ u(x, 1, ρ, γ) − l(x, 0, ρ, γ).
+Thus,
+Z
+(l(x, 1, ρ, γ) − u(x, 0, ρ, γ)) dPX(x) ≤ τ ≤
+Z
+(u(x, 1, ρ, γ) − l(x, 0, ρ, γ)) dPX(x).
+Since, for t ∈ { 0, 1}, l(x, t, ρ, γ) and u(x, t, ρ, γ) depend on x, we can express the bounds in
+expectation notation as
+EP[l(X, 1, ρ, γ) − u(X, 0, ρ, γ)] ≤ τ ≤ EP[u(X, 1, ρ, γ) − l(X, 0, ρ, γ)].
+B.2 Section 5 Proofs: Lemma 2 & Theorem 2
+Lemma 2 (Smooth Bounds). Consider a setting where A1-A4 hold but A5 and A6 may not. Define
+b(X, t, ρ, γ, α) := g1(X)µ(X, 1, t) + g0(X) {λ1(X, t, ρ, γ, α)v + λ2(X, t, ρ, γ, α)w} , where
+λ1(X, t, ρ, γ, α) = exp(αv)
+exp(αv) + exp(αw) , λ 2(X, t, ρ, γ, α) = exp(αw)
+exp(αv) + exp(αw) ,
+and v = v(X, t, γ), w = w(X, t, ρ). Then for any α > 0, ρ, and γ such that ∀t ∈ {0, 1} and ∀x for
+which PP(X = x) > 0, b(x, t, −ρ, −γ, α) ≤ b(x, t, ρ, γ, −α), it follows that
+EP[b(X, 1, −ρ, −γ, α) − b(X, 0, ρ, γ, −α)] ≤ τ ≤ EP[b(X, 1, ρ, γ, −α) − b(X, 0, −ρ, −γ, α)],
+and
+lim
+α→∞
+EP[b(X, 1, −ρ, −γ, α) − b(X, 0, ρ, γ, −α)] = EP[l(X, 1, ρ, γ) − u(X, 0, ρ, γ)],
+lim
+α→∞
+EP[b(X, 1, ρ, γ, −α) − b(X, 0, −ρ, −γ, α)] = EP[u(X, 1, ρ, γ) − l(X, 0, ρ, γ)].
+Proof. As we did using the hard max and min functions in Lemma 1, we can use the weighted
+Boltzmann operator quantities to bound
+EP[Y (t) | X = x, S = 0] ∈
+
+λ1(x, t, −ρ, −γ, α) v(x, t, ρ) + λ2(x, t, −ρ, −γ, α) w(x, t, γ),
+λ1(x, t, ρ, γ, −α) v(x, t, ρ) + λ2(x, t, ρ, γ, −α) w(x, t, γ)
+
+.
+so long as
+λ1(x, t, −ρ, −γ, α) v(x, t, ρ) + λ2(x, t, −ρ, −γ, α) w(x, t, γ) ≤ λ1(x, t, ρ, γ, −α) v(x, t, ρ)
++ λ2(x, t, ρ, γ, −α) w(x, t, γ).
+Because x and t are constant in this inequality, this is equivalent to the condition that
+b(x, t, −ρ, −γ, α) ≤ b(x, t, ρ, γ, −α).
+Then, under these conditions we have that
+EP[Y (t) | X = x] ∈ [b(x, t, −ρ, −γ, α), b(x, t, ρ, γ, −α)].
+27
+
+
+--- PAGE 28 ---
+Then, we can proceed as we did in the proof for Theorem 1 to bound τ(x), and subsequently,
+τ. Namely, we note that we can bound τ(x) between (i) the difference of the lower bound on
+EP[Y (1) | X = x] and the upper bound on EP[Y (0) | X = x] and (ii) the difference between the
+upper bound on EP[Y (1) | X = x] and the lower bound on EP[Y (0) | X = x]. Concretely, we have
+that
+b(x, 1, −ρ, −γ, α) − b(x, 0, ρ, γ, −α) ≤ τ(x) ≤ b(x, 1, ρ, γ, −α) − b(x, 0, −ρ, −γ, α).
+Then, since for any x where PX(x) > 0 and t ∈ {0, 1}, b(x, t, −ρ, −γ, α) ≤ b(x, t, ρ, γ, −α), we
+can take the expectation over the upper and lower τ(X) bounds as we did in the proof for Theorem 1
+to conclude that
+EP[b(X, 1, −ρ, −γ, α) − b(X, 0, ρ, γ, −α)] ≤ τ ≤ EP[b(X, 1, ρ, γ, −α) − b(X, 0, −ρ, −γ, α)].
+We now prove the convergence of these smooth bounds to their sharp counterparts asα → ∞. By
+the properties of the Boltzmann operator, we have that for any ρ, γ, x, and t ∈ {0, 1}
+λ1(x, t, ρ, γ, α)v(x, t, ρ) + λ2(x, t, ρ, γ, α)w(x, t, γ) → max{v(x, t, ρ), w(x, t, γ)} as α → ∞,
+λ1(x, t, ρ, γ, α)v(x, t, ρ) + λ2(x, t, ρ, γ, α)w(x, t, γ) → min{v(x, t, ρ), w(x, t, γ)} as α → −∞.
+Then, note that
+g0(X) min{v(x, t, ρ), w(x, t, γ)} ≤ g0(X)
+
+λ1(X, t, ρ, γ, α) v(X, t, ρ)
++ λ2(X, t, ρ, γ, α) w(X, t, γ)
+
+≤ g0(X) max{v(x, t, ρ), w(x, t, γ)}
+and
+−∞ < E[g0(X) min{v(x, t, ρ), w(x, t, γ)}] ≤ E[g0(X) max{v(x, t, ρ), w(x, t, γ)}] < ∞
+because the outcome space is bounded. We then have by linearity of expectation and the dominated
+convergence theorem that
+lim
+α→∞
+EP
+
+b(X, 1, −ρ, −γ, α) − b(X, 0, ρ, γ, −α)
+
+= lim
+α→∞
+EP
+
+g1(X)µ(X, 1, 1) + g0(X)
+
+λ1(X, 1, −ρ, −γ, α) v(X, 1, −ρ)
++ λ2(X, 1, −ρ, −γ, α) w(X, 1, −γ)
+	
+− g1(X)µ(X, 1, 0) − g0(X)
+
+λ1(X, 0, ρ, γ, −α) v(X, 0, ρ)
++ λ2(X, 0, ρ, γ, −α) w(X, 0, γ)
+	
+= EP[g1(X)µ(X, 1, 1)] + EP
+
+lim
+α→∞
+g0(X)
+
+λ1(X, 1, −ρ, −γ, α) v(X, 1, −ρ)
++ λ2(X, 1, −ρ, −γ, α) w(X, 1, −γ)
+	
+− EP[g1(X)µ(X, 1, 0)] − EP
+
+lim
+α→∞
+g0(X)
+
+λ1(X, 0, ρ, γ, −α) v(X, 0, ρ)
++ λ2(X, 0, ρ, γ, −α) w(X, 0, γ)
+	
+= EP[g1(X)µ(X, 1, 1)] + EP
+
+g0(X) max{v(x, 1, −ρ), w(x, 1, −γ)}
+
+− EP[g1(X)µ(X, 1, 0)] − EP
+
+g0(X) min{v(x, 0, ρ), w(x, 0, γ)}
+
+= EP
+
+l(X, 1, ρ, γ)
+
+− EP
+
+u(X, 0, ρ, γ)
+
+= EP
+
+l(X, 1, ρ, γ) − u(X, 0, ρ, γ)
+
+.
+The same steps can be done to show that
+lim
+α→∞
+EP[b(X, 1, ρ, γ, −α) − b(X, 0, −ρ, −γ, α)] = EP[u(X, 1, ρ, γ) − l(X, 0, ρ, γ)].
+Theorem 2 (Asymptotic Properties). Assume A1-A4 and bounded outcomes. Suppose we use
+cross-fitting, for all s, t ∈ {0, 1} the nuisance errors satisfy
+∥ˆµ(X, s, t) − µ(X, s, t)∥2, ∥ˆet(X, s) − et(X, s)∥2, ∥ˆgs(X) − gs(X)∥2 = op(n−1/4),
+28
+
+
+--- PAGE 29 ---
+where ∥ · ∥ is the L2 norm, and ˆe0(X, 0) + ˆe1(X, 0) = 1 . Let α > 0 be fixed,
+and take any ( ρ, γ) such that ∀t ∈ { 0, 1} and ∀x for which PP(X = x) > 0,
+b(x, t, −ρ, −γ, α) ≤ b(x, t, ρ, γ, −α). Then, √n
+
+ˆθbc
+LB(ρ, γ, α; ˆη) − θLB(ρ, γ, α)
+ d
+− → N(0, σ2
+LB)
+and √n
+
+ˆθbc
+U B(ρ, γ, α; ˆη) − θU B(ρ, γ, α)
+ d
+− → N(0, σ2
+U B), where σ2
+LB = V ar[ϕLB(Z; ρ, γ, α)]
+and σ2
+U B = V ar[ϕU B(Z; ρ, γ, α)].
+Proof. We prove the result for ˆθbc
+LB and note that the case of ˆθbc
+U B is analogous. We start by writing
+the standard decomposition ˆθbc
+LB − θLB = PnϕLB + (Pn − P)(ˆϕLB − ϕLB) +RLB where P is the
+true distribution and Pn is the empirical distribution (Schuler and van der Laan, 2024). By the central
+limit theorem, √n (PnϕLB)
+d
+− → N(0, σ2
+LB). Therefore, what is left to show is that the remaining
+two terms are op(n−1/2).
+The second term, (Pn − P)(ˆϕLB −ϕLB), is referred to as the empirical process term. Previous results
+have shown that this term is always op(n−1/2) when K-fold cross-fitting is used (Chernozhukov
+et al., 2018; Schuler and van der Laan, 2024).
+Lastly, RLB is referred to as the second-order remainder. This term can be decomposed asRLB(ˆη) =
+ˆθplugin
+LB − θLB + P
+h
+ˆϕLB
+i
+for nuisance estimates ˆη = (ˆgs, ˆet, ˆµ). In Appendix B.2.1, we decompose
+RLB(ˆη) and show that under bounded outcomes, study positivity (Assumption A3), treatment
+positivity (Assumption A2), and the condition ˆe0(X, 0) = 1 − ˆe1(X, 0), this term is a sum of
+products/squares of nuisance errors. Then using the assumption that for all s, t ∈ {0, 1} the nuisance
+errors satisfy
+∥ˆµ(X, s, t) − µ(X, s, t)∥2, ∥ˆet(X, s) − et(X, s)∥2, ∥ˆgs(X) − gs(X)∥2 = op(n−1/4),
+we obtain RLB(ˆη) = op(n−1/2)
+B.2.1 Decomposition of the second-order remainder term
+Similar to the proof for Theorem 2, we focus here on the decomposition of the second-order remainder
+term for ˆθplugin
+LB . The steps are analogous for ˆθplugin
+U B .
+Recall that the second-order remainder term is of the form
+ˆθplugin
+LB (ρ, γ, α; ˆη) − θLB(ρ, γ, α) + EP
+h
+ˆϕLB(Z; ρ, γ, α; ˆη)
+i
+.
+We can expand this as
+n
+ˆθplugin(1, −ρ, −γ, α) − ˆθplugin(0, ρ, γ, −α)
+o
+− {θ(1, −ρ, −γ, α) − θ(0, ρ, γ, −α)}
++EP
+n
+ˆϕ(Z; 1, −ρ, −γ, α; ˆη) − ˆϕ(Z; 0, ρ, γ, −α; ˆη)
+o
+and then group the treatment arm specify terms, with the t = 1 terms being
+ˆθplugin(1, −ρ, −γ, α) − θ(1, −ρ, −γ, α) + EP
+h
+ˆϕ(Z; 1, −ρ, −γ, α; ˆη)
+i
+and t = 0 terms being
+−ˆθplugin(0, ρ, γ, −α) + θ(0, ρ, γ, −α) − EP
+h
+ˆϕ(Z; 0, ρ, γ, −α; ˆη)
+i
+.
+Note that if we can show each group of terms are op(n−1/2), then the sum of them is also op(n−1/2).
+The derivation of the second-order remainder term for both treatment arms is similar, so we show the
+form for t = 1 and note that similar steps can be taken for t = 0. Towards this, we plug in the full
+29
+
+
+--- PAGE 30 ---
+form of ˆϕ(Z; 1, −ρ, −γ, α; ˆη),
+ˆθplugin(1, −ρ, −γ, α) − θ(1, −ρ, −γ, α)
++E
+("
+Sˆµ(X, 1, 1) + (1 − S){ˆλ1(X)ˆv(X) + ˆλ2(X) ˆw(X)}
+#
++
+"
+SI1(T )
+ˆe1(X, 1) {Y − ˆµ(X, 1, 1)}
+#
++
+"
+S(1 − γ){ˆλ1(X) + αˆλ1(X)ˆλ2(X)(ˆv(X) − ˆw(X))} I1(T )ˆg0(X)
+ˆe1(X, 1)ˆg1(X) {Y − ˆµ(X, 1, 1)}
+#
++
+"
+(1 − S){ˆλ2(X) + αˆλ1(X)ˆλ2(X)( ˆw(X) − ˆv(X))}
+ I1(T )
+ˆe1(X, 0) {Y − ˆµ(X, 0, 1)}(1 − ρˆe0(X, 0))
+−ρ ˆµ(X, 0, 1)(I0(T ) − ˆe0(X, 0))
+#
+− ˆθplugin(1, −ρ, −γ, α)
+)
+.
+We dropped theP subscript from the expectation notation and omit thet, ρ, γ, and α parameter values
+from v, w, λ1, λ2 (given they are constant throughout) for simplicity going forward. We cancel out
+ˆθplugin(1, −ρ, −γ, α) and write the full form of θ(1, −ρ, −γ, α):
+E
+("
+Sˆµ(X, 1, 1) + (1 − S){ˆλ1(X)ˆv(X) + ˆλ2(X) ˆw(X)}
+#
++
+"
+SI1(T )
+ˆe1(X, 1) {Y − ˆµ(X, 1, 1)}
+#
++
+"
+S(1 − γ){ˆλ1(X) + αˆλ1(X)ˆλ2(X)(ˆv(X) − ˆw(X))} I1(T )ˆg0(X)
+ˆe1(X, 1)ˆg1(X) {Y − ˆµ(X, 1, 1)}
+#
++
+"
+(1 − S){ˆλ2(X) + αˆλ1(X)ˆλ2(X)( ˆw(X) − ˆv(X))}
+ I1(T )
+ˆe1(X, 0) {Y − ˆµ(X, 0, 1)}(1 − ρˆe0(X, 0))
+−ρ ˆµ(X, 0, 1)(I0(T ) − ˆe0(X, 0))
+#)
+−
+E {g1(X)µ(X, 1, 1) + g0(X) [λ1(X)v(X) + λ2(X)w(X)]}
+Let’s group these terms into four groups for easier analysis.
+E
+
+
+
+"
+Sˆµ(X, 1, 1) + SI1(T )
+ˆe1(X, 1) {Y − ˆµ(X, 1, 1)} − g1(X)µ(X, 1, 1)
+#(i)
++
+"
+(1 − S){ˆλ1(X)ˆv(X) + ˆλ2(X) ˆw(X)} − g0(X) [λ1(X)v(X) + λ2(X)w(X)]
+#(ii)
++
+"
+S(1 − γ){ˆλ1(X) + αˆλ1(X)ˆλ2(X)(ˆv(X) − ˆw(X))} I1(T )ˆg0(X)
+ˆe1(X, 1)ˆg1(X) {Y − ˆµ(X, 1, 1)}
+#(iii)
++
+"
+(1 − S){ˆλ2(X) + αˆλ1(X)ˆλ2(X)( ˆw(X) − ˆv(X))}
+ I1(T )
+ˆe1(X, 0) {Y − ˆµ(X, 0, 1)}(1 − ρˆe0(X, 0))
+−ρ ˆµ(X, 0, 1)(I0(T ) − ˆe0(X, 0))
+#(iv)
+
+
+For readability, going forward we suppress explicit arguments from the nuisance functions when
+analyzing each block. In particular, we let gs = gs(X), e(s)
+t = et(X, s), µs = µ(X, s,1), v = v(X),
+w = w(X), and λa = λa(X) (and similarly for allˆ· equivalents). Starting with (i), note that by the
+law of iterated expectation we have that
+E {Sˆµ1} = E {E [S|X] ˆµ1} = E {g1ˆµ1}
+30
+
+
+--- PAGE 31 ---
+and
+E
+(
+SI1(T )
+ˆe(1)
+1
+{Y − ˆµ1}
+)
+=
+E
+(
+1
+ˆe(1)
+1
+E [S|X] E [I1(T ) | X, S = 1] (E [Y | X, S = 1, T = 1] − ˆµ1)
+)
+=
+E
+(
+g1e(1)
+1
+ˆe(1)
+1
+(µ1 − ˆµ1)
+)
+Therefore, we have that the second-order remainder of this portion can be expressed as
+E{(i)} = E
+(
+g1ˆµ1 + g1e(1)
+1
+ˆe(1)
+1
+{µ1 − ˆµ1} − g1µ1
+)
+= E
+(
+g1
+ˆe(1)
+1
+
+e(1)
+1 − ˆe(1)
+1
+
+(µ1 − ˆµ1)
+)
+Turning our attention term (ii), we continue to use the law of iterated expectation, but show less steps
+for brevity’s sake. We can rewrite (ii) as:
+E
+n
+g0(ˆh − h)
+o
+where h = λ1v + λ2w and ˆh = ˆλ1ˆv + ˆλ2 ˆw. From here, define δ = w − v, which allows us to
+write h = v + m(δ) where m(δ) = λ2δ = δ
+1+exp(−αδ). Further, define ∆v = ˆv − v, ∆w = ˆw − w,
+and ∆δ = ˆδ − δ = ∆ w − ∆v. Then, we can rewrite ˆh − h = (ˆv − v) + (m(ˆδ) − m(δ)) =
+∆v + m(δ + ∆δ) − m(δ).
+Using Taylor’s theorem with remainder, for someζ ∈ (δ, δ + ∆δ),
+m(δ + ∆δ) − m(δ) = m′(δ)∆δ + 1
+2 m′′(ζ)(∆δ)2
+where m′(δ) = λ2 + αλ1λ2δ and m′′(ζ) = 2αλ1λ2 + α2λ1λ2(1 − 2λ2)ζ. Therefore, we can write
+ˆh − h = ∆v + m′(δ)∆δ + 1
+2 m′′(ζ)(∆δ)2
+= [λ1 + αλ1λ2(v − w)] ∆v + [λ2 + αλ1λ2(w − v)] ∆w + 1
+2 m′′(ζ)(∆δ)2
+= B1∆v + B2∆w + 1
+2 m′′(ζ)(∆δ)2
+where B1 = λ1 + αλ1λ2(v − w) and B2 = λ2 + αλ1λ2(w − v). The expectation of (ii) is then
+E {(ii)} = E {g0 (B1∆v + B2∆w)} + 1
+2 E
+n
+g0m′′(ζ) (∆w − ∆v)2
+o
+The first expectation above contains two linear components, E {g0B1∆v} and E {g0B2∆w}, that
+we will subsequently show cancel out from components of terms (iii) and (iv), leaving us with
+E {(ii)} = 1
+2 E
+n
+g0m′′(ζ) (∆w − ∆v)2
+o
+Focusing now on (iii), we apply the law of iterated expectation to rewrite this portion as
+E
+(
+g1(1 − γ){ˆλ1 + αˆλ1ˆλ2(ˆv − ˆw)} ˆg0
+ˆg1
+e(1)
+1
+ˆe(1)
+1
+{µ1 − ˆµ1}
+)
+=
+E
+(
+g1(1 − γ) ˆB1
+ˆg0
+ˆg1
+e(1)
+1
+ˆe(1)
+1
+{µ1 − ˆµ1}
+)
+= E
+(
+− ˆB1∆vg1
+ˆg0
+ˆg1
+e(1)
+1
+ˆe(1)
+1
+)
+.
+31
+
+
+--- PAGE 32 ---
+where the last equality comes from the fact that (1 − γ)[µ1 − ˆµ1] = −∆v. We can rewrite the last
+three components of this term as
+g1
+ˆg0
+ˆg1
+e(1)
+1
+ˆe(1)
+1
+=
+
+g1
+ˆg0
+ˆg1
+− g0
+ e(1)
+1
+ˆe(1)
+1
++ g0
+e(1)
+1
+ˆe(1)
+1
+=
+ g1
+ˆg1
+− 1
+ e(1)
+1
+ˆe(1)
+1
++ g0
+e(1)
+1
+ˆe(1)
+1
+= g0 +
+ g1
+ˆg1
+− 1
+ e(1)
+1
+ˆe(1)
+1
++ g0
+ 
+e(1)
+1
+ˆe(1)
+1
+− 1
+!
+.
+Plugging this in, we get
+E
+(
+−g0 ˆB1∆v −
+ g1
+ˆg1
+− 1
+ e(1)
+1
+ˆe(1)
+1
+ˆB1∆v − g0
+ 
+e(1)
+1
+ˆe(1)
+1
+− 1
+!
+ˆB1∆v
+)
+=
+E
+(
+−g0B1∆v − g0
+
+ˆB1 − B1
+
+∆v −
+ g1
+ˆg1
+− 1
+ e(1)
+1
+ˆe(1)
+1
+ˆB1∆v − g0
+ 
+e(1)
+1
+ˆe(1)
+1
+− 1
+!
+ˆB1∆v
+)
+The first term then cancels with E
+n
+g0 ˆB1∆v
+o
+from term (ii), leaving us with
+E{(iii)} = −E
+(
+g0
+
+ˆB1 − B1
+
+∆v +
+ g1
+ˆg1
+− 1
+ e(1)
+1
+ˆe(1)
+1
+ˆB1∆v + g0
+ 
+e(1)
+1
+ˆe(1)
+1
+− 1
+!
+ˆB1∆v
+)
+Now, applying the law of iterated expectation to term (iv), we get
+E
+(
+g0
+n
+ˆλ2 + αˆλ1ˆλ2( ˆw − ˆv)
+o"
+e(0)
+1
+ˆe(0)
+1
+[µ0 − ˆµ0]
+h
+1 − ρˆe(0)
+0
+i
+− ρˆµ0
+h
+e(0)
+0 − ˆe(0)
+0
+i#)
+=
+E
+(
+g0 ˆB2
+h
+A [µ0 − ˆµ0] + ρˆµ0∆e(0)
+0
+i)
+where A =
+h
+1 − ρˆe(0)
+0
+i
+e(0)
+1
+ˆe(0)
+1
+and ∆e(s)
+t = ˆe(s)
+t − e(s)
+t .
+With the objective of canceling out E {g0B2∆w} from term (ii), define κ = e(0)
+1 + (1 − ρ)e(0)
+0
+and ˆκ = ˆe(0)
+1 + (1 − ρ)ˆe(0)
+0 and note that w = κµ0 and ˆw = ˆκˆµ0. Then, −∆w = κµ0 − ˆκˆµ0 =
+κ(µ0 − ˆµ0) − ˆµ0(ˆκ − κ) = κ(µ0 − ˆµ0) − ˆµ0(∆e(0)
+1 + (1 − ρ)∆e(0)
+0 ). From here, add and subtract
+κ(µ0 − ˆµ0) to get
+E{(iv)} = E
+n
+g0 ˆB2
+h
+κ(µ0 − ˆµ0) + (A − κ)(µ0 − ˆµ0) + ρˆµ0∆e(0)
+0
+io
+and then replace κ(µ0 − ˆµ0) with −∆w + ˆµ0(∆e(0)
+1 + (1 − ρ)∆e(0)
+0 ) to get
+E{(iv)} = E
+n
+g0 ˆB2
+h
+−∆w + ˆµ0(∆e(0)
+1 + (1 − ρ)∆e(0)
+0 ) + (A − κ)(µ0 − ˆµ0) + ρˆµ0∆e(0)
+0
+io
+= E
+n
+−g0 ˆB2∆w + g0 ˆB2
+h
+ˆµ0(∆e(0)
+1 + ∆e(0)
+0 ) + (A − κ)(µ0 − ˆµ0)
+io
+= E
+n
+−g0B2∆w − g0( ˆB2 − B2)∆w + g0 ˆB2
+h
+ˆµ0(∆e(0)
+1 + ∆e(0)
+0 ) + (A − κ)(µ0 − ˆµ0)
+io
+As before, the first term cancels with E {g0B2∆w} from term (ii), leaving us with
+E{(iv)} = E
+n
+−g0( ˆB2 − B2)∆w + g0 ˆB2
+h
+ˆµ0(∆e(0)
+1 + ∆e(0)
+0 ) + (A − κ)(µ0 − ˆµ0)
+io
+.
+Further observe that because e(0)
+0 = (1 − e(0)
+1 ) and ˆe(0)
+0 = (1 − ˆe(0)
+1 ), we have that ∆e(0)
+1 + ∆e(0)
+0 =
+0. Therefore,
+E{(iv)} = E
+n
+−g0( ˆB2 − B2)∆w + g0 ˆB2(A − κ)(µ0 − ˆµ0)
+o
+.
+32
+
+
+--- PAGE 33 ---
+Gathering all of these terms together, we have that the second-order remainder term can be expressed
+as
+E
+
+
+
+"
+g1
+ˆe(1)
+1
+
+e(1)
+1 − ˆe(1)
+1
+
+(µ1 − ˆµ1)
+#(i)
++
+"
+1
+2 g0m′′(ζ) (∆w − ∆v)2
+#(ii)
+−
+"
+g0
+
+ˆB1 − B1
+
+∆v +
+ g1
+ˆg1
+− 1
+ e(1)
+1
+ˆe(1)
+1
+ˆB1∆v + g0
+ 
+e(1)
+1
+ˆe(1)
+1
+− 1
+!
+ˆB1∆v
+#(iii)
++
+"
+− g0( ˆB2 − B2)∆w + g0 ˆB2(A − κ)(µ0 − ˆµ0)
+#(iv)
+
+
+We will show that each of these components is op(n−1/2) under our assumption that for s, t ∈ {0, 1}
+each nuisance function satisfies
+∥ˆµ(X, s, t) − µ(X, s, t)∥2, ∥ˆet(X, s) − et(X, s)∥2, ∥ˆgs(X) − gs(X)∥2 = op(n−1/4).
+We will repeatedly use the following consequences of boundedness/positivity:
+ gs
+ˆgs
+− 1
+
+2 ≤ C∥ˆgs − gs∥2 = op(n−1/4),
+ e(s)
+t
+ˆe(s)
+t
+− 1
+
+2 ≤ C∥ˆe(s)
+t − e(s)
+t ∥2 = op(n−1/4), (2)
+∥∆v∥2 ≤ C∥ˆµ1 − µ1∥2 = op(n−1/4), (3)
+∥∆w∥2 ≤ C
+ 
+∥ˆµ0 − µ0∥2 + ∥ˆe(0)
+1 − e(0)
+1 ∥2 + ∥ˆe(0)
+0 − e(0)
+0 ∥2
+
+= op(n−1/4). (4)
+for j ∈ {1, 2}, ∥ ˆBj − Bj ∥2 ≤ C
+ 
+∥∆v∥2 + ∥∆w∥2
+
+= op(n−1/4), (5)
+|m′′(ζ)| ≤ C, (6)
+∥A − κ∥2 ≤ C
+ 
+∥ˆe(0)
+1 − e(0)
+1 ∥2 + ∥ˆe(0)
+0 − e(0)
+0 ∥2
+
+= op(n−1/4). (7)
+For (i), by Cauchy–Schwarz and treatment positivity (Assumption A2),
+E
+ g1
+ˆe(1)
+1
+(e(1)
+1 − ˆe(1)
+1 )(µ1 − ˆµ1)
+ ≤ C∥ˆe(1)
+1 − e(1)
+1 ∥2 ∥ˆµ1 − µ1∥2 = op(n−1/2).
+For (ii), using (3), (4), and (6) along with the fact that (a − b)2 ≤ 2(a2 + b2), we get
+1
+2 E
+
+g0m′′(ζ)(∆w − ∆v)2 ≤ C
+ 
+∥∆w∥2
+2 + ∥∆v∥2
+2
+
+= op(n−1/2).
+For (iii), there are three pieces. By (3) and (5)
+E
+
+g0( ˆB1 − B1)∆v
+ ≤ ∥ ˆB1 − B1∥2 ∥∆v∥2 ≤ C
+ 
+∥∆v∥2 + ∥∆w∥2
+
+∥∆v∥2 = op(n−1/2).
+Then, by (2), (3), treatment positivity (Assumption A2), and study positivity (Assumption A3)
+E
+
+( g1
+ˆg1
+− 1) e(1)
+1
+ˆe(1)
+1
+ˆB1∆v
+ ≤
+ g1
+ˆg1
+− 1
+
+2
+·
+ e(1)
+1
+ˆe(1)
+1
+ˆB1∆v
+
+2 ≤ C ∥ˆg1 − g1∥2 ∥∆v∥2 = op(n−1/2),
+and E
+
+g0( e(1)
+1
+ˆe(1)
+1
+− 1) ˆB1∆v
+ ≤ C ∥ˆe(1)
+1 − e(1)
+1 ∥2 ∥∆v∥2 = op(n−1/2).
+Finally, for (iv), there are two pieces. By (4) and (5)
+E
+
+g0( ˆB2 − B2)∆w
+ ≤ ∥ ˆB2 − B2∥2∥∆w∥2 ≤ C
+ 
+∥∆v∥2 + ∥∆w∥2
+
+∥∆w∥2 = op(n−1/2),
+and, then using (7),
+E
+
+g0 ˆB2(A − κ)(µ0 − ˆµ0)
+ ≤ C∥ˆµ0 − µ0∥2
+ 
+∥ˆe(0)
+1 − e(0)
+1 ∥2 + ∥ˆe(0)
+0 − e(0)
+0 ∥2
+
+= op(n−1/2).
+33
+
+
+--- PAGE 34 ---
+Combining (i)–(iv) gives |R2nd| ≤ C R2
+n + op(n−1/2) with
+Rn := ∥ˆµ1 − µ1∥2 + ∥ˆµ0 − µ0∥2 + ∥ˆe1 − e1∥2 + ∥ˆe0 − e0∥2 + ∥ˆg1 − g1∥2 = op(n− 1
+4 ),
+hence R2nd = op(n−1/2).
+Assume: (a) bounded outcomes so |µ| ≤ M; (b) positivity, i.e., for some c ∈ (0, 1/2), c ≤
+et(X, s), gs(X) ≤ 1 − c a.s.; (c) cross-fitting; (d) propensity normalization in the observational arm:
+ˆe0(X, 0) = 1 − ˆe1(X, 0); (e) fixed α.
+C EIF Derivation
+C.1 Setup Recap
+We start by reiterating our setup and relevant notation. Recall that we have the following variables,
+• X: A vector of pretreatment covariates.
+• S ∈ {0, 1}: A binary variable indicating study assignment (RWD vs RCT data).
+• T ∈ {0, 1}: A binary treatment indicator.
+• Y ∈ R+: The outcome of interest.
+The distribution of the population is denoted by P over (X, S, T, Y ), which we assume admits a
+probability density function, denoted by p(X, S, T, Y ).
+We then defined the quantities (i) study selection score: gs(x) = PP(S = s | X = x), (ii)
+treatment propensity score: et(x, s) = PP(T = t | X = x, S = s), and (iii) expected outcome:
+µ(x, s, t) = EP[Y | X = x, S = s, T = t].
+And, using our sensitivity parameters γ and ρ we constructed the following terms:
+w(X, t, ρ) := et(X, 0)µ(X, 0, t) +
+ 
+1 − et(X, 0)
+
+(1 + ρ)µ(X, 0, t),
+v(X, t, γ) := (1 + γ)µ(X, 1, t),
+λ1(X, t, ρ, γ, α) := exp(αv(X, t, γ))
+exp(αv(X, t, γ)) + exp(αw(X, t, ρ)) ,
+λ2(X, t, ρ, γ, α) := exp(αw(X, t, ρ))
+exp(αv(X, t, γ)) + exp(αw(X, t, ρ)) .
+Our goal is to derive an efficient influence function forθ(t, ρ, γ, α), where
+θ(t, ρ, γ, α) =
+EP [g1(X)µ(X, t,1) + g0(X) {λ1(X, t, ρ, γ, α)v(X, t, γ) + λ2(X, t, ρ, γ, α)w(X, t, ρ)}] .
+Note that we can write
+θ(t, ρ, γ, α) = θ1(t) + θ2(t, ρ, γ, α),
+where:
+θ1(t) = E
+h
+g1(X)µ(X, 1, t)
+i
+, and
+θ2(t, ρ, γ, α) = E
+h
+g0(X)
+n
+λ1(X, t, ρ, γ, α)v(X, t, γ) + λ2(X, t, ρ, γ, α)w(X, t, ρ)
+oi
+.
+C.2 Efficient Influence Function
+We use point mass contamination to derive a candidate EIF, ϕ(Z; t, ρ, γ, α), for our estimand,
+θ(t, ρ, γ, α). We proceed to verify that the candidate is indeed a valid influence function, and
+34
+
+
+--- PAGE 35 ---
+subsequently the efficient influence function because we are in a fully-saturated model space, by
+confirming that for any generic score, h, we have
+∇hθ(t, ρ, γ, α) = EP[ϕ(Z; t, ρ, γ, α)h].
+We start by letting Φ be an EIF operator which "takes a parameter and returns its efficient influence
+function" (Schuler and van der Laan, 2024). In our case, Φ(θ(t, ρ, γ, α)) = ϕ(Z; t, ρ, γ, α).
+Using this notation, we can break our estimand of interest into separate components for easier
+derivation. We start by noting that thanks to the linearity property of the EIF
+Φ(θ(t, ρ, γ, α)) = Φ(θ1(t)) + Φ(θ2(t, ρ, γ, α)).
+Before proceeding to derive Φ(θ1(t)) and Φ(θ2(t, ρ, γ, α)), we first compute Φ(·) for various sub-
+components that make up our estimand.
+Φ(p(x)) = Ix(X) − p(x),
+Φ(gs(x)) = Ix(X)
+p(x) [Is(S) − gs(x)] ,
+Φ(et(x, s)) = Ix(X)Is(S)
+p(x, s) [It(T ) − et(x, s)] ,
+Φ(µ(x, s, t)) = Ix(X)Is(S)It(T )
+p(x, s, t) [Y − µ(x, s, t)] .
+In the equations above, and throughout the remainder of this section, Ia(A) denotes an indicator
+function that equals 1 when the random variable A takes the value a, and 0 otherwise.
+C.2.1 Candidate EIF for θ1
+Taking the point mass contamination approach, we first rewriteθ1(t) assuming all of our covariates
+are discrete. Namely,
+θ1(t) =
+X
+x
+g1(x)µ(x, 1, t)p(x).
+We apply the product rule and plug in values to calculate Φ(θ1(t)) below.
+Φ(θ1(t)) =
+X
+x
+Φ(g1(x))µ(x, 1, t)p(x) + g1(x)Φ(µ(x, 1, t))p(x) + g1(x)µ(x, 1, t)Φ(p(x))
+=
+X
+x
+Ix(X)
+p(x) [S − g1(x)] µ(x, 1, t)p(x)
++
+X
+x
+SIx(X)It(T )
+p(x, 1, t) [Y − µ(x, 1, t)] g1(x)p(x) + [Ix(X) − p(x)] g1(x)µ(x, 1, t)
+=
+X
+x
+SIx(X)It(T )
+et(x, 1) [Y − µ(x, 1, t)] + Ix(X)Sµ(x, 1, t) − g1(x)µ(x, 1, t)p(x)
+= SIt(T )
+et(X, 1) [Y − µ(X, 1, t)] + Sµ(X, 1, t) − θ1(t).
+In summary, the candidate EIF for θ1(t) is:
+ϕθ1 = SI(T = t)
+et(X, 1)
+h
+Y − µ(X, 1, t)
+i
++ Sµ(X, 1, t) − θ1(t).
+We drop the arguments for ϕ and simply denote the portion of EIF for θ1(t) as ϕθ1 for simplicity.
+35
+
+
+--- PAGE 36 ---
+C.2.2 Candidate EIF for θ2
+Since γ, ρ, and α are predefined hyperparameters, while deriving the candidate EIF for θ2 we omit
+them as arguments to w, v, λ1 and λ2 for brevity. Importantly, these hyperparameters will become
+relevant when deriving the EIF, so they are still present in each function - just omitted for notational
+brevity.
+We again start by rewriting θ2 assuming all of our covariates are discrete.
+θ2 =
+X
+x
+g0(x) {λ1(x)v(x) + λ2(x)w(x)} p(x) =
+X
+x
+g0(x) {v(x) + λ2(x) [w(x) − v(x)]} p(x).
+Then, we can apply the product rule to see that
+Φ(θ2) =
+X
+x
+Φ(g0(x))p(x) {v(x) + λ2(x) [w(x) − v(x)]}
++
+X
+x
+Φ(v(x))g0(x)p(x) {1 − λ2(x)}
++
+X
+x
+Φ(w(x))g0(x)p(x)λ2(x)
++
+X
+x
+Φ(λ2(x))g0(x)p(x) {w(x) − v(x)}
++
+X
+x
+Φ(p(x))g0(x) {v(x) + λ2(x) [w(x) − v(x)]} .
+We already knowΦ(g0(x)) and Φ(p(x)). But we need to calculateΦ(v(x)), Φ(w(x)), and Φ(λ2(x)).
+First, note that we can rewrite
+w(x) = w(x, t, ρ) = et(x, 0)µ(x, 0, t)+ e1−t(x, 0)(1+ ρ)µ(x, 0, t) = µ(x, 0, t) [1 +ρe1−t(x, 0)] .
+Then,
+Φ(v(x)) =Φ(v(x, t, γ))
+=Φ ((1 +γ)µ(x, 1, t))
+=(1 + γ)Φ (µ(x, 1, t))
+=(1 + γ) SIx(X)It(T )
+p(x, 1, t) [Y − µ(x, 1, t)] ,
+Φ(w(x)) =w(x, t, ρ)
+=Φ (µ(x, 0, t) [1 +ρe1−t(x, 0)])
+=Φ (µ(x, 0, t)) [1 +ρe1−t(x, 0)] + ρµ(x, 0, t)Φ(e1−t(x, 0))
+= [1 +ρe1−t(x, 0)]
+(1 − S)Ix(X)It(T )
+p(x, 0, t) [Y − µ(x, 0, t)]
+
++ ρµ(x, 0, t)
+(1 − S)Ix(X)
+p(x, 0) [I1−t(T ) − e1−t(x, 0)]
+
+,
+and
+36
+
+
+--- PAGE 37 ---
+Φ(λ2(x)) =Φ
+ exp(αw(x))
+exp(αv(x)) + exp(αw(x))
+
+=α exp(αw(x)) {exp(αv(x)) + exp(αw(x))}−2
+× {Φ(w(x)) [exp(αv(x)) + exp(αw(x))] −
+Φ(v(x)) exp(αv(x)) − Φ(w(x)) exp(αw(x))}
+=α exp(αw(x)) {exp(αv(x)) + exp(αw(x))}−2
+× {Φ(w(x)) exp(αv(x)) − Φ(v(x)) exp(αv(x))}
+=αλ2(x) (1 − λ2(x)) [Φ(w(x)) − Φ(v(x))]
+=αλ1(x)λ2(x) [Φ(w(x)) − Φ(v(x))] .
+Now, we plug Φ(λ2(x)) in to the full Φ(θ2) and, because Φ(λ2(x)) is composed of Φ(v(x)) and
+Φ(w(x)), combine like terms.
+Φ(θ2) =
+X
+x
+Φ(g0(x))p(x) {v(x) + λ2(x) [w(x) − v(x)]}
++
+X
+x
+Φ(v(x))g0(x)p(x) {1 − λ2(x)}
++
+X
+x
+Φ(w(x))g0(x)p(x)λ2(x)
++
+X
+x
+{αλ1(x)λ2(x) [Φ(w(x)) − Φ(v(x))]} g0(x)p(x) {w(x) − v(x)}
++
+X
+x
+Φ(p(x))g0(x) {v(x) + λ2(x) [w(x) − v(x)]}
+=
+X
+x
+Φ(g0(x))p(x) {v(x) + λ2(x) [w(x) − v(x)]}
++
+X
+x
+Φ(v(x))g0(x)p(x) {λ1(x) + αλ1(x)λ2(x) [v(x) − w(x)]}
++
+X
+x
+Φ(w(x))g0(x)p(x) {λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]}
++
+X
+x
+Φ(p(x))g0(x) {v(x) + λ2(x) [w(x) − v(x)]} .
+We now plug in the corresponding values for the remainingΦ(·)’s inΦ(θ2).
+Φ(θ2) =
+X
+x
+ Ix(X)
+p(x) [1 − S − g0(x)]
+
+p(x) {v(x) + λ2(x) [w(x) − v(x)]}
++
+X
+x
+
+(1 + γ) SIx(X)It(T )
+p(x, 1, t) [Y − µ(x, 1, t)]
+
+g0(x)p(x)
+× {λ1(x) + αλ1(x)λ2(x) [v(x) − w(x)]}
++
+X
+x
+
+[1 + ρe1−t(x, 0)]
+(1 − S)Ix(X)It(T )
+p(x, 0, t) [Y − µ(x, 0, t)]
+
++ρµ(x, 0, t)
+(1 − S)Ix(X)
+p(x, 0) [I1−t(T ) − e1−t(x, 0)]
+
+× g0(x)p(x) {λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]}
++
+X
+x
+{Ix(X) − p(x)} g0(x) {v(x) + λ2(x) [w(x) − v(x)]} .
+37
+
+
+--- PAGE 38 ---
+By applying the indicator function and simplifying, we get
+Φ(θ2) = [1 − S − g0(X)] {v(X) + λ2(X) [w(X) − v(X)]}
++ (1 + γ) SIt(T )
+et(X, 1)g1(X) [Y − µ(X, 1, t)] g0(X)
+× {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
++ (1 − S) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+×
+ It(T )
+et(X, 0) [Y − µ(X, 0, t)] [1 +ρe1−t(X, 0)]
++ρµ(X, 0, t) [I1−t(T ) − e1−t(X, 0)]}
++ g0(X) {v(X) + λ2(X) [w(X) − v(X)]}
+− θ2.
+Then, reorganizing the order of terms and canceling, we arrive at the final form of a candidate EIF for
+θ2:
+Φ(θ2) =S(1 + γ) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+×
+ It(T )
+et(X, 1)g1(X) [Y − µ(X, 1, t)] g0(X)
+
++ [1 − S] {λ1(X)v(X) + λ2(X)w(X)}
++ [1 − S] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+×
+(
+It(T )
+et(X, 0) [Y − µ(X, 0, t)] [1 +ρe1−t(X, 0)]
++ ρµ(X, 0, t) [I1−t(T ) − e1−t(X, 0)]
+)
+− θ2.
+As we did for ϕθ1, we drop the arguments and simply denote the EIF for θ2 as ϕθ2 for simplicity.
+C.2.3 Checking Candidate EIF for θ1
+We start by rewriting
+θ1 =
+Z
+x
+g1(x)µ(x, 1, t)p(x)dx
+=
+Z
+x
+Z
+y
+yp(y|x, 1, t)dy p(1|x)p(x)dx,
+by replacing µ(x, 1, t) with
+R
+y yp(y|x, 1, t)dy and g1(x) with p(1|x).
+Recall that we need to show that ∇hθ1 = EP[ϕθ1 h] for any generic score, h. To compute the
+directional derivative for θ1 and h, ∇hθ1, we introduce the notation ˜pϵ = (1 + ϵh)p. Then, for any
+generic h we have that
+∇hθ1 = ∂
+∂ϵ
+Z
+x
+Z
+y
+y˜pϵ(y|x, 1, t)dy ˜pϵ(1|x)˜pϵ(x)dx
+
+ϵ=0
+.
+For the expectation EP[ϕθ1 h] we forego denoting the P for the remainder of this section for brevity.
+Then, we take the following steps to rewrite this expectation.
+38
+
+
+--- PAGE 39 ---
+E[ϕθ1 h] =E[(ϕθ1 + θ1)h] − E[θ1h]
+=
+Z
+x
+X
+s
+X
+t′
+Z
+y
+ SI(t′ = t)
+et(x, 1)
+h
+y − µ(x, 1, t)
+i
++ Sµ(x, 1, t)
+
+× hp(y|x, s, t′)dy p(t′|x, s)p(s|x)p(x)dx
+=
+Z
+x
+Z
+y
+[y − µ(x, 1, t)] hp(y|x, 1, t)dy p(1|x)p(x)dx
++
+Z
+x
+µ(x, 1, t)
+X
+t′
+Z
+y
+hp(y|x, 1, t′)dy p(t′|x, 1)p(1|x)p(x)dx.
+In the above, we leveraged the fact that E[θ1h] = 0 for any valid score function h.
+It is easier to prove this equality by decomposing h = hY |X,S,T + hT |X,S + hS|X + hX and showing
+that
+∇hY |X,S,T θ1 + ∇hT |X,S θ1 + ∇hS|X θ1 + ∇hX θ1 =
+E[ϕθ1 hY |X,S,T ] + E[ϕθ1 hT |X,S] + E[ϕθ1 hS|X] + E[ϕθ1 hX].
+In particular, we will show that
+∇hX θ1 = E[ϕθ1 hX],
+∇hS|X θ1 = E[ϕθ1 hS|X],
+∇hT |X,S θ1 = E[ϕθ1 hT |X,S],
+∇hY |X,S,T θ1 = E[ϕθ1 hY |X,S,T ].
+We start with ∇hX θ1 = E[ϕθ1 hX]. For ∇hX θ1 we replace the corresponding term in the factorized
+distribution function, ˜pϵ(x) = (1 + ϵhX(x))p(x), and set the other conditional probability density
+functions to their normal p form.
+∇hX θ1 = ∂
+∂ϵ
+Z
+x
+Z
+y
+yp(y|x, 1, t)dy p(1|x)(1 + ϵhX(x))p(x)dx
+
+ϵ=0
+=
+Z
+x
+Z
+y
+yp(y|x, 1, t)dy p(1|x)hX(x)p(x)dx
+=
+Z
+x
+µ(x, 1, t) p(1|x)hX(x)p(x)dx
+=E[µ(X, 1, t)g1(X)hX(X)].
+Then we are left to show that E[ϕθ1 hX] = E[µ(X, 1, t)g1(X)hX(X)]:
+E[ϕθ1 hX] =
+Z
+x
+Z
+y
+[y − µ(x, 1, t)] hX(x)p(y|x, 1, t)dy p(1|x)p(x)dx
++
+Z
+x
+µ(x, 1, t)
+X
+t′
+Z
+y
+hX(x)p(y|x, 1, t′)dy p(t′|x, 1)p(1|x)p(x)dx
+=
+Z
+x
+hX(x)
+ Z
+y
+[y − µ(x, 1, t)] p(y|x, 1, t)dy
+!
+p(1|x)p(x)dx
++
+Z
+x
+hX(x)µ(x, 1, t)
+ X
+t′
+Z
+y
+p(y|x, 1, t′)dy p(t′|x, 1)
+!
+p(1|x)p(x)dx
+=0 +
+Z
+x
+hX(x)µ(x, 1, t)
+ 
+1
+
+p(1|x)p(x)dx
+=E[µ(X, 1, t)g1(X)hX(X)]
+39
+
+
+--- PAGE 40 ---
+Similarly, for ∇hS|X θ1 = E[ϕθ1 hS|X], we first simplify ∇hS|X θ1 by replacing the corresponding
+term in the factorized distribution function, ˜pϵ(1|x) = (1 + ϵhS|X(1|x))p(1|x), and set the other
+conditional probability density functions to their normal p form.
+∇hS|X θ1 = ∂
+∂ϵ
+Z
+x
+Z
+y
+yp(y|x, 1, t)dy (1 + ϵhS|X(1|x))p(1|x)p(x)dx
+
+ϵ=0
+=
+Z
+x
+Z
+y
+yp(y|x, 1, t)dy h S|X(1|x)p(1|x)p(x)dx
+=
+Z
+x
+µ(x, 1, t)hS|X(1|x)p(1|x)p(x)dx
+=E[µ(X, 1, t)g1(X)hS|X(1|X)].
+We then show that E[ϕθ1 hS|X] = E[µ(X, 1, t)g1(X)hS|X(1|X)]:
+E[ϕθ1 hS|X] =
+Z
+x
+Z
+y
+[y − µ(x, 1, t)] hS|X(s|x)p(y|x, 1, t)dy p(1|x)p(x)dx
++
+Z
+x
+µ(x, 1, t)
+X
+t′
+Z
+y
+hS|X(s|x)p(y|x, 1, t′)dy p(t′|x, 1)p(1|x)p(x)dx
+=
+Z
+x
+hS|X(s|x)
+ Z
+y
+[y − µ(x, 1, t)] p(y|x, 1, t)dy
+!
+p(1|x)p(x)dx
++
+Z
+x
+hS|X(s|x)µ(x, 1, t)
+ X
+t′
+Z
+y
+p(y|x, 1, t′)dy p(t′|x, 1)
+!
+p(1|x)p(x)dx
+=0 +
+Z
+x
+hS|X(s|x)µ(x, 1, t)
+ 
+1
+
+p(1|x)p(x)dx
+=
+Z
+x
+hS|X(1|x)µ(x, 1, t)p(1|x)p(x)dx
+=E[µ(X, 1, t)g1(X)hS|X(1|X)]
+Moving on to ∇hT |X,S θ1 = E[ϕθ1 hT |X,S], we start by simplifying ∇hT |X,S θ1 by replacing the
+corresponding term in the factorized distribution function and setting the other conditional probability
+density functions to their normal p form. We note here that there is no ˜pϵ(t|x, s) in the integral, so
+this term simplifies to zero.
+∇hT |X,S θ1 = ∂
+∂ϵ
+Z
+x
+Z
+y
+yp(y|x, 1, t)dy p(1|x)p(x)dx
+
+ϵ=0
+=0.
+We show too that E[ϕθ1 hT |X,S] is equal to zero.
+40
+
+
+--- PAGE 41 ---
+E[ϕθ1 hT |X,S] =
+Z
+x
+Z
+y
+[y − µ(x, 1, t)] hT |X,S(t|x, s)p(y|x, 1, t)dy p(1|x)p(x)dx
++
+Z
+x
+µ(x, 1, t)
+X
+t′
+Z
+y
+hT |X,S(t′|x, s)p(y|x, 1, t′)dy p(t′|x, 1)p(1|x)p(x)dx
+=
+Z
+x
+hT |X,S(t|x, s)
+ Z
+y
+[y − µ(x, 1, t)] p(y|x, 1, t)dy
+!
+p(1|x)p(x)dx
++
+Z
+x
+µ(x, 1, t)
+X
+t′
+hT |X,S(t′|x, s)
+ Z
+y
+p(y|x, 1, t′)dy
+!
+p(t′|x, 1)p(1|x)p(x)dx
+=0 +
+Z
+x
+µ(x, 1, t)
+ X
+t′
+hT |X,S(t′|x, s)p(t′|x, 1)
+!
+p(1|x)p(x)dx
+=0 +
+Z
+x
+µ(x, 1, t)
+ 
+0
+
+p(1|x)p(x)dx
+=0.
+Similarly, for ∇hY |X,S,T θ1 = E[ϕθ1 hY |X,S,T ], we simplify ∇hY |X,S,T θ1 by replacing the correspond-
+ing term in the factorized distribution function, ˜pϵ(y|x, 1, t) = (1 +ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t),
+and set the other conditional probability density functions to their normal p form.
+∇hY |X,S,T θ1 = ∂
+∂ϵ
+Z
+x
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t)dy p(1|x)p(x)dx
+
+ϵ=0
+=
+Z
+x
+Z
+y
+yhY |X,S,T (y|x, 1, t)p(y|x, 1, t)dy p(1|x)p(x)dx
+=E[g1(X)E[Y hY |X,S,T (Y |X, 1, t)|X, S = 1, T = t]]
+We finish validating the EIF forθ1 by showing that
+E[ϕθ1 hY |X,S,T ] = E[g1(X)E[Y hY |X,S,T (Y |X, 1, t)|X, S = 1, T = t]].
+E[ϕθ1 hY |X,S,T ] =
+Z
+x
+Z
+y
+[y − µ(x, 1, t)] hY |X,S,T (y|x, s, t)p(y|x, 1, t)dy p(1|x)p(x)dx
++
+Z
+x
+µ(x, 1, t)
+X
+t′
+Z
+y
+hY |X,S,T (y|x, s, t′)p(y|x, 1, t′)dyp(t′|x, 1)p(1|x)p(x)dx
+=E
+
+I(S = 1)E[(Y − µ(X, 1, t))hY |X,S,T (Y |X, 1, t)|X, S = 1, T = t]
+
++ E
+
+µ(X, 1, t)I(S = 1)E[hY |X,S,T (Y |X, 1, T)|X, S = 1]
+
+=E
+
+I(S = 1)E[Y hY |X,S,T (Y |X, 1, t)|X, S = 1, T = t]
+
+− E
+
+I(S = 1)µ(X, 1, t)E[hY |X,S,T (Y |X, 1, t)|X, S = 1, T = t]
+
++ E
+
+µ(X, 1, t)I(S = 1)E[hY |X,S,T (Y |X, 1, T)|X, S = 1]
+
+=E
+
+I(S = 1)E[Y hY |X,S,T (Y |X, 1, t)|X, S = 1, T = t]
+
+− E
+
+I(S = 1)µ(X, 1, t) × 0
+
++ E
+
+µ(X, 1, t)I(S = 1) × 0
+
+=E
+
+g1(X)E[Y hY |X,S,T (Y |X, 1, t)|X, S = 1, T = t]
+
+C.2.4 Checking Candidate EIF for θ2
+We perform the same steps to check the candidate EIF for θ2. We first write θ2 as shown below:
+41
+
+
+--- PAGE 42 ---
+θ2 =
+Z
+x
+g0(x) {λ1(x)v(x) + λ2(x)w(x)} p(x)dx
+=
+Z
+x
+" exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
+exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+× (1 + γ)
+Z
+y
+yp(y|x, 1, t)dy
+#
+p(0|x)p(x)dx
++
+Z
+x
+" exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+×
+Z
+y
+yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+#
+p(0|x)p(x)dx,
+where we replace g0(x) with p(0|x), µ(x, 1, t) with
+R
+y yp(y|x, 1, t)dy, µ(x, 0, t) withR
+y yp(y|x, 0, t)dy, et(x, 0) with p(t|x, 0) and e1−t(x, 0) with p(1 − t|x, 0).
+We then have that for any generic h that ∇hθ2 can be written as
+∇hθ2 =
+∂
+∂ϵ
+Z
+x
+" exp
+
+α(1 + γ)
+R
+y y˜pϵ(y|x, 1, t)dy
+
+exp
+
+α(1 + γ)
+R
+y y˜pϵ(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y y˜pϵ(y|x, 0, t)dy[1 + ρ˜pϵ(1 − t|x, 0)]
+
+×(1 + γ)
+Z
+y
+y˜pϵ(y|x, 1, t)dy
+#
+˜pϵ(0|x)˜pϵ(x)dx
+
+ϵ=0
++ ∂
+∂ϵ
+Z
+x
+" exp
+
+α
+R
+y y˜pϵ(y|x, 0, t)dy[1 + ρ˜pϵ(1 − t|x, 0)]
+
+exp
+
+α(1 + γ)
+R
+y y˜pϵ(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y y˜pϵ(y|x, 0, t)dy[1 + ρ˜pϵ(1 − t|x, 0)]
+
+×
+Z
+y
+y˜pϵ(y|x, 0, t)dy[1 + ρ˜pϵ(1 − t|x, 0)]
+#
+˜pϵ(0|x)˜pϵ(x)dx
+
+ϵ=0
+and E[ϕθ2 h] can be written as
+E[ϕθ2 h] =E[(ϕθ2 + θ2)h] − E[θ2h]
+=
+Z
+x
+X
+s
+X
+t′
+Z
+y
+(
+s(1 + γ) {λ1(x) + αλ1(x)λ2(x) [v(x) − w(x)]}
+×
+ It(t′)
+et(x, 1)g1(x) [y − µ(x, 1, t)] g0(x)
+
++ [1 − s] {λ1(x)v(x) + λ2(x)w(x)}
++ [1 − s] {λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]}
+×
+ It(t′)
+et(x, 0) [y − µ(x, 0, t)] [1 +ρe1−t(x, 0)] + ρµ(x, 0, t) [I1−t(t′) − e1−t(x, 0)]
+
+)
+× hp(y|x, s, t′)p(t′|x, s)p(s|x)p(x)dydx.
+42
+
+
+--- PAGE 43 ---
+We can distribute terms to write this as
+E[ϕθ2 h] =
+Z
+x
+Z
+y
+(1 + γ) {λ1(x) + αλ1(x)λ2(x) [v(x) − w(x)]}
+× [y − µ(x, 1, t)] hp(y|x, 1, t)p(0|x)p(x)dydx
++
+Z
+x
+X
+t′
+Z
+y
+{λ1(x)v(x) + λ2(x)w(x)} hp(y|x, 0, t′)p(t′|x, 0)p(0|x)p(x)dydx
++
+Z
+x
+Z
+y
+{λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]} [y − µ(x, 0, t)] [1 +ρe1−t(x, 0)]
+× hp(y|x, 0, t)p(0|x)p(x)dydx
++
+Z
+x
+X
+t′
+Z
+y
+{λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]} ρµ(x, 0, t) [I1−t(t′) − e1−t(x, 0)]
+× hp(y|x, 0, t′)p(t′|x, 0)p(0|x)p(x)dydx.
+And then write in expectation notation as
+E[ϕθ2 h] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[(Y − µ(X, 1, t))h|X, S = 1, T = t]
+i
++ E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} E[h|X, S = 0]
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[(Y − µ(X, 0, t))h|X, S = 0, T = t]
+i
++ E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[[I1−t(T ) − e1−t(X, 0)] h|X, S = 0]
+i
+.
+We now show equality of the separate decomposed components of the generic score. In particular,
+just like we did for θ1, we will show that
+∇hX θ2 = E[ϕθ2 hX],
+∇hS|X θ2 = E[ϕθ2 hS|X],
+∇hT |X,S θ2 = E[ϕθ2 hT |X,S],
+∇hY |X,S,T θ2 = E[ϕθ2 hY |X,S,T ].
+Starting with ∇hX θ2 = E[ϕθ2 hX], we first simplify ∇hX θ2 by replacing the corresponding term
+in the factorized distribution function, ˜pϵ(x) = (1 + ϵhX(x))p(x), and set the other conditional
+probability density functions to their normal p form.
+43
+
+
+--- PAGE 44 ---
+∇hX θ2 = ∂
+∂ϵ
+Z
+x
+" exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
+exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+×(1 + γ)
+Z
+y
+yp(y|x, 1, t)dy
+#
+p(0|x)(1 + ϵhX(x))p(x)dx
+
+ϵ=0
++ ∂
+∂ϵ
+Z
+x
+" exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+×
+Z
+y
+yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+#
+p(0|x)(1 + ϵhX(x))p(x)dx
+
+ϵ=0
+=
+Z
+x
+{λ1(X)v(X) + λ2(X)w(X)} p(0|x)hX(x)p(x)dx
+=E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hX(X)
+i
+.
+We now show that E[ϕθ2 hX] = E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hX(X)
+i
+:
+E[ϕθ2 hX] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[(Y − µ(X, 1, t))hX(X)|X, S = 1, T = t]
+i
++ E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} E[hX(X)|X, S = 0]
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[(Y − µ(X, 0, t))hX(X)|X, S = 0, T = t]
+i
++ E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[[I1−t(T ) − e1−t(X, 0)] hX(X)|X, S = 0]
+i
+.
+We can pull the hX outside of all of the inner expectations to write as
+E[ϕθ2 hX] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× hX(X)E[(Y − µ(X, 1, t))|X, S = 1, T = t]
+i
++ E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hX(X)
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hX(X)E[(Y − µ(X, 0, t))|X, S = 0, T = t]
+i
++ E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hX(X)E[[I1−t(T ) − e1−t(X, 0)] |X, S = 0]
+i
+.
+And then, applying the inner conditional expectations and cancelling like terms, we get
+44
+
+
+--- PAGE 45 ---
+E[ϕθ2 hX] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× hX(X)(µ(X, 1, t) − µ(X, 1, t))
+i
++ E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hX(X)
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hX(X)(µ(X, 0, t) − µ(X, 0, t))
+i
++ E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hX(X) [e1−t(X, 0) − e1−t(X, 0)]
+i
+=E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hX(X)
+i
+.
+Next, we show ∇hS|X θ2 = E[ϕθ2 hS|X]. We start this by simplifying ∇hS|X θ2 by replacing the
+corresponding term in the factorized distribution function, ˜pϵ(0|x) = (1 + ϵhS|X(0|x))p(0|x), and
+set the other conditional probability density functions to their normal p form.
+∇hS|X θ2 = ∂
+∂ϵ
+Z
+x
+" exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
+exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+×(1 + γ)
+Z
+y
+yp(y|x, 1, t)dy
+#
+(1 + ϵhS|X(0|x))p(0|x)p(x)dx
+
+ϵ=0
++ ∂
+∂ϵ
+Z
+x
+" exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
++ exp
+
+α
+R
+y yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+×
+Z
+y
+yp(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+#
+(1 + ϵhS|X(0|x))p(0|x)p(x)dx
+
+ϵ=0
+=
+Z
+x
+{λ1(X)v(X) + λ2(X)w(X)} hS|X(0|x)p(0|x)p(x)dx
+=E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hS|X(0|X)
+i
+.
+We proceed to show that E[ϕθ2 hS|X] = E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hS|X(0|X)
+i
+. First,
+plugging in hS|X,
+E[ϕθ2 hS|X] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[(Y − µ(X, 1, t))hS|X(S|X)|X, S = 1, T = t]
+i
++ E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} E[hS|X(S|X)|X, S = 0]
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[(Y − µ(X, 0, t))hS|X(S|X)|X, S = 0, T = t]
+i
++ E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[[I1−t(T ) − e1−t(X, 0)] hS|X(S|X)|X, S = 0]
+i
+.
+45
+
+
+--- PAGE 46 ---
+Then, pulling hS|X out of the inner expectation where possible
+E[ϕθ2 hS|X] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× hS|X(1|X)E[(Y − µ(X, 1, t))|X, S = 1, T = t]
+i
++ E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hS|X(0|X)
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hS|X(0|X)E[(Y − µ(X, 0, t))|X, S = 0, T = t]
+i
++ E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hS|X(0|X)E[[I1−t(T ) − e1−t(X, 0)] |X, S = 0]
+i
+.
+And then applying the inner expectations, cancelling terms, and simplifying,
+E[ϕθ2 hS|X] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× hS|X(1|X)(µ(X, 1, t) − µ(X, 1, t))
+i
++ E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hS|X(0|X)
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hS|X(0|X)(µ(X, 0, t) − µ(X, 0, t))
+i
++ E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hS|X(0|X) [e1−t(X, 0) − e1−t(X, 0)]
+i
+=E
+h
+g0(X) {λ1(X)v(X) + λ2(X)w(X)} hS|X(0|X)
+i
+.
+Nearly there, we now show ∇hT |X,S θ2 = E[ϕθ2 hT |X,S]. We simplify ∇hT |X,S θ2 by replacing the
+corresponding term in the factorized distribution function, ˜pϵ(1 − t|x, 0) = (1 + ϵhT |X,S(1 −
+t|x, 0))p(1 − t|x, 0), and set the other conditional probability density functions to their normal p
+form. We have to format ∇hT |X,S θ2 slightly differently to allow it to stay within the page margins.
+46
+
+
+--- PAGE 47 ---
+∇hT |X,S θ2 = ∂
+∂ϵ
+Z
+x
+exp
+
+α(1 + γ)
+Z
+y
+yp(y|x, 1, t)dy
+
+×
+(
+exp
+
+α
+Z
+y
+yp(y|x, 0, t)dy[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))p(1 − t|x, 0)]
+
++ exp
+
+α(1 + γ)
+Z
+y
+yp(y|x, 1, t)dy
+)−1
+×
+ 
+(1 + γ)
+Z
+y
+yp(y|x, 1, t)dy
+!
+p(0|x)p(x)dx
+
+ϵ=0
++ ∂
+∂ϵ
+Z
+x
+exp
+
+α
+Z
+y
+yp(y|x, 0, t)dy[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))p(1 − t|x, 0)]
+
+×
+(
+exp
+
+α
+Z
+y
+yp(y|x, 0, t)dy[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))p(1 − t|x, 0)]
+
++ exp
+
+α(1 + γ)
+Z
+y
+yp(y|x, 1, t)dy
+)−1
+×
+ Z
+y
+yp(y|x, 0, t)dy[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))p(1 − t|x, 0)]
+!
+× p(0|x)p(x)dx
+
+ϵ=0
+To simplify, we plug in exp (αv(x)) for exp
+
+α(1 + γ)
+R
+y yp(y|x, 1, t)dy
+
+and µ(x, 0, t) forR
+y yp(y|x, 0, t)dy. We also replace p(1 − t|x, 0) with e1−t(x, 0) simply for clarity in the following
+steps. Then, ∇hT |X,S θ2 is equal to
+∂
+∂ϵ
+Z
+x
+exp (αv(x))
+exp (αv(x)) + exp
+ 
+αµ(x, 0, t)[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))e1−t(x, 0)]
+
+×v(x)p(0|x)p(x)dx|ϵ=0
++ ∂
+∂ϵ
+Z
+x
+exp
+ 
+αµ(x, 0, t)[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))e1−t(x, 0)]
+
+exp (αv(x)) + exp
+ 
+αµ(x, 0, t)[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))e1−t(x, 0)]
+
+×µ(x, 0, t)[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))e1−t(x, 0)]p(0|x)p(x)dx
+
+ϵ=0 .
+This is a rather complex partial derivative. To proceed, we will let
+wϵT (x) = µ(x, 0, t)[1 + ρ(1 + ϵhT |X,S(1 − t|x, 0))e1−t(x, 0)]
+and rewrite the above as
+=
+Z
+x
+∂
+∂ϵ
+h v(x) exp (αv(x))
+exp (αv(x)) + exp (αwϵT (x)) + wϵT (x) exp (αwϵT (x))
+exp (αv(x)) + exp (αwϵT (x))
+i
+ϵ=0
+p(0|x)p(x)dx.
+Note that
+∂
+∂ϵ wϵT (x) = hT |X,S(1 − t|x, 0)ρµ(x, 0, t)e1−t(x, 0)
+47
+
+
+--- PAGE 48 ---
+and wϵT (x)|ϵ=0 = w(x). From here, we evaluate the partial derivative piece by piece. First the left
+fraction:
+∂
+∂ϵ
+v(x) exp (αv(x))
+exp (αv(x)) + exp (αwϵT (x))
+
+ϵ=0
+= −v(x) exp (αv(x)) exp (αwϵT (x)) × α ∂
+∂ϵ wϵT (x)
+h
+exp (αv(x)) + exp (αwϵT (x))
+i2
+
+ϵ=0
+= −αv(x) ∂
+∂ϵ wϵT (x) exp (αv(x)) exp (αw(x))
+h
+exp (αv(x)) + exp (αw(x))
+i2
+Second the right fraction:
+∂
+∂ϵ
+ wϵT (x) exp (αwϵT (x))
+exp (αv(x)) + exp (αwϵT (x))
+
+ϵ=0
+=
+(h
+exp (αv(x)) + exp (αwϵT (x))
+i
+×
+h ∂wϵT (x)
+∂ϵ exp (αwϵT (x)) + wϵT (x) exp (αwϵT (x)) × α ∂wϵT (x)
+∂ϵ
+i
+− wϵT (x) exp (2αwϵT (x)) × α ∂wϵT (x)
+∂ϵ
+)
+[exp (αv(x)) + exp (αwϵT (x))]−2
+
+ϵ=0
+=
+∂wϵT (x)
+∂ϵ ×
+h
+exp (αv(x)) exp (αw(x)) + αw(x) exp (αv(x)) exp (αw(x)) + exp (2αw(x))
+i
+[exp (αv(x)) + exp (αw(x))]2
+Putting these two terms together, we have
+∂wϵT (x)
+∂ϵ ×
+"
+exp (αv(x)) exp (αw(x)) + exp (2αw(x))
+[exp (αv(x)) + exp (αw(x))]2 +
+αw(x) exp (αv(x)) exp (αw(x)) − αv(x) exp (αv(x)) exp (αw(x))
+[exp (αv(x)) + exp (αw(x))]2
+#
+=
+∂wϵT (x)
+∂ϵ ×
+"
+λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]
+#
+=
+hT |X,S(1 − t|x, 0)ρµ(x, 0, t)e1−t(x, 0)
+"
+λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]
+#
+Now, we can plug this partial derivative evaluated atϵ = 0 back into our integral, to get that
+∇hT |X,S θ2 =
+Z
+x
+hT |X,S(1 − t|x, 0)ρµ(x, 0, t)e1−t(x, 0)
+×
+h
+λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]
+i
+p(0|x)p(x)dx
+=
+Z
+x
+p(0|x)ρµ(x, 0, t) {λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]}
+× e1−t(x, 0)hT |X,S(1 − t|x, 0)p(x)dx
+=E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× e1−t(X, 0)hT |X,S(1 − t|X, 0)
+i
+.
+48
+
+
+--- PAGE 49 ---
+We proceed to show that E[ϕθ2 hT |X,S] equals the above value. First, plugging in hT |X,S,
+E[ϕθ2 hT |X,S] =(1 + γ)E[g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[(Y − µ(X, 1, t))hT |X,S(T |X, S)|X, S = 1, T = t]]
++ E[g0(X) {λ1(X)v(X) + λ2(X)w(X)} E[hT |X,S(T |X, S)|X, S = 0]]
++ E[g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[(Y − µ(X, 0, t))hT |X,S(T |X, S)|X, S = 0, T = t]]
++ E[g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[[I1−t(T ) − e1−t(X, 0)] hT |X,S(T |X, S)|X, S = 0]].
+Then we pull hT |X,S out of the inner expectation where possible
+E[ϕθ2 hT |X,S] =(1 + γ)E[g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× hT |X,S(t|X, 1)E[(Y − µ(X, 1, t))|X, S = 1, T = t]]
++ E[g0(X) {λ1(X)v(X) + λ2(X)w(X)} E[hT |X,S(T |X, S)|X, S = 0]]
++ E[g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hT |X,S(t|X, 0)E[(Y − µ(X, 0, t))|X, S = 0, T = t]]
++ E
+
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+×
+
+E[I1−t(T )hT |X,S(T |X, S)|X, S = 0]
+− e1−t(X, 0)E[hT |X,S(T |X, S)|X, S = 0]
+
+,
+and use the mean zero property of the score function to set all terms multiplied by
+E[hT |X,S(T |X, S)|X, S = 0] equal to zero:
+E[ϕθ2 hT |X,S] =(1 + γ)E[g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× hT |X,S(t|X, 1)E[(Y − µ(X, 1, t))|X, S = 1, T = t]]
++ E[g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hT |X,S(t|X, 0)E[(Y − µ(X, 0, t))|X, S = 0, T = t]]
++ E[g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[I1−t(T )hT |X,S(T |X, S)|X, S = 0]].
+Then applying the inner expectations and canceling like terms we get
+E[ϕθ2 hT |X,S] =(1 + γ)E[g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× hT |X,S(t|X, 1)(µ(X, 1, t) − µ(X, 1, t))]
++ E[g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× hT |X,S(t|X, 0)(µ(X, 0, t) − µ(X, 0, t))]
++ E[g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[I1−t(T )hT |X,S(T |X, S)|X, S = 0]]
+=E[g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[I1−t(T )hT |X,S(T |X, S)|X, S = 0]].
+Now, notice that
+49
+
+
+--- PAGE 50 ---
+E[I1−t(T )hT |X,S(T |X, S)|X, S = 0] =E
+" X
+t′∈{t,1−t}
+I1−t(t′)hT |X,S(t′|X, 0)et′(X, 0)
+#
+=E
+
+e1−t(X, 0)hT |X,S(1 − t|X, 0)
+
+.
+Therefore,
+E[ϕθ2 hT |X,S] =E
+h
+g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× e1−t(X, 0)hT |X,S(1 − t|X, 0)
+i
+,
+and we have shown that ∇hT |X,S θ2 = E[ϕθ2 hT |X,S]
+Finally, we show that ∇hY |X,S,T θ2 = E[ϕθ2 hY |X,S,T ]. As always, we start by simplifying
+∇hY |X,S,T θ2 by replacing the corresponding terms in the factorized distribution function. This
+time we set ˜pϵ(y|x, 1, t) = (1 + ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t) and ˜pϵ(y|x, 0, t) = (1 +
+ϵhY |X,S,T (y|x, 0, t))p(y|x, 0, t). We set the other conditional probability density functions to their
+normal p form. We again have to format ∇hY |X,S,T θ2 slightly differently to allow it to stay within
+the page margins.
+∇hT |X,S θ2 = ∂
+∂ϵ
+Z
+x
+exp
+
+α(1 + γ)
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t)dy
+
+×
+(
+exp
+
+α
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 0, t))p(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
++ exp
+
+α(1 + γ)
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t)dy
+)−1
+×
+ 
+(1 + γ)
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t)dy
+!
+p(0|x)p(x)dx
+
+ϵ=0
++ ∂
+∂ϵ
+Z
+x
+exp
+
+α
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 0, t))p(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
+×
+(
+exp
+
+α
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 0, t))p(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+
++ exp
+
+α(1 + γ)
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t)dy
+)−1
+×
+ Z
+y
+y(1 + ϵhY |X,S,T (y|x, 0, t))p(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+!
+× p(0|x)p(x)dx
+
+ϵ=0
+.
+50
+
+
+--- PAGE 51 ---
+We define the following terms to substitute in above:
+vϵY (x) = (1 + γ)
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 1, t))p(y|x, 1, t)dy
+= v(x) + ϵ(1 + γ)
+Z
+y
+yhY |X,S,T (y|x, 1, t)p(y|x, 1, t)dy, and
+wϵY (x) =
+Z
+y
+y(1 + ϵhY |X,S,T (y|x, 0, t))p(y|x, 0, t)dy[1 + ρp(1 − t|x, 0)]
+= w(x) + ϵ[1 + ρe1−t(x, 0)]
+Z
+y
+yhY |X,S,T (y|x, 0, t)p(y|x, 0, t)dy.
+Note that
+∂vϵY (x)
+∂ϵ = (1 + γ)
+Z
+y
+yhY |X,S,T (y|x, 1, t)p(y|x, 1, t)dy,
+∂wϵY (x)
+∂ϵ = [1 + ρe1−t(x, 0)]
+Z
+y
+yhY |X,S,T (y|x, 0, t)p(y|x, 0, t)dy,
+and vϵY (x)|ϵ=0 = v(x), wϵY (x)|ϵ=0 = w(x). Then,
+∇hY |X,S,T θ2 =
+Z
+x
+∂
+∂ϵ
+"
+vϵY (x) exp (αvϵY (x)) + wϵY (x) exp (αwϵY (x))
+exp (αvϵY (x)) + exp (αwϵY (x))
+#
+ϵ=0
+p(0|x)p(x)dx.
+Like above, we evaluate the partial derivative piece by piece for clarity. First, the left term of the
+fraction:
+∂
+∂ϵ
+vϵY (x) exp (αvϵY (x))
+exp (αvϵY (x)) + exp (αwϵY (x))
+
+ϵ=0
+=
+(
+[exp (αvϵY (x)) + exp (αwϵY (x))]
+×
+ ∂vϵY (x)
+∂ϵ exp (αvϵY (x)) + vϵY (x) exp (αvϵY (x)) × α ∂vϵY (x)
+∂ϵ
+
+− vϵY (x) exp (αvϵY (x))
+
+exp (αvϵY (x)) × α ∂vϵY (x)
+∂ϵ + exp (αwϵY (x)) × α ∂wϵY (x)
+∂ϵ
+)
+× [exp (αvϵY (x)) + exp (αwϵY (x))]−2
+
+ϵ=0
+=
+∂vϵY (x)
+∂ϵ ×
+h
+exp (αv(x)) exp (αw(x)) + αv(x) exp (αv(x)) exp (αw(x)) + exp (2αv(x))
+i
+[exp (αv(x)) + exp (αw(x))]2
+−
+∂wϵY (x)
+∂ϵ × αv(x) exp (αv(x)) exp (αw(x))
+[exp (αv(x)) + exp (αw(x))]2
+51
+
+
+--- PAGE 52 ---
+The right fraction partial derivative looks similar:
+∂
+∂ϵ
+wϵY (x) exp (αwϵY (x))
+exp (αvϵY (x)) + exp (αwϵY (x))
+
+ϵ=0
+=
+(
+[exp (αvϵY (x)) + exp (αwϵY (x))]
+×
+ ∂wϵY (x)
+∂ϵ exp (αwϵY (x)) + wϵY (x) exp (αwϵY (x)) × α ∂wϵY (x)
+∂ϵ
+
+− wϵY (x) exp (αwϵY (x))
+
+exp (αvϵY (x)) × α ∂vϵY (x)
+∂ϵ + exp (αwϵY (x)) × α ∂wϵY (x)
+∂ϵ
+)
+× [exp (αvϵY (x)) + exp (αwϵY (x))]−2
+
+ϵ=0
+=
+∂wϵY (x)
+∂ϵ ×
+h
+exp (αv(x)) exp (αw(x)) + αw(x) exp (αv(x)) exp (αw(x)) + exp (2αw(x))
+i
+[exp (αv(x)) + exp (αw(x))]2
+−
+∂vϵY (x)
+∂ϵ × αw(x) exp (αv(x)) exp (αw(x))
+[exp (αv(x)) + exp (αw(x))]2
+Now, we combine terms and group by those multiplied to
+∂vϵY (x)
+∂ϵ and
+∂wϵY (x)
+∂ϵ . First,
+∂vϵY (x)
+∂ϵ :
+∂vϵY (x)
+∂ϵ ×
+"
+exp (αv(x)) exp (αw(x)) + exp (2αv(x))
+[exp (αv(x)) + exp (αw(x))]2 +
+αv(x) exp (αv(x)) exp (αw(x)) − αw(x) exp (αv(x)) exp (αw(x))
+[exp (αv(x)) + exp (αw(x))]2
+#
+=
+∂vϵY (x)
+∂ϵ ×
+"
+λ1(x) + αλ1(x)λ2(x) [v(x) − w(x)]
+#
+=
+(1 + γ)
+Z
+y
+yhY |X,S,T (y|x, 1, t)p(y|x, 1, t)dy ×
+"
+λ1(x) + αλ1(x)λ2(x) [v(x) − w(x)]
+#
+.
+Next,
+∂wϵY (x)
+∂ϵ :
+∂wϵY (x)
+∂ϵ ×
+"
+exp (αv(x)) exp (αw(x)) + exp (2αw(x))
+[exp (αv(x)) + exp (αw(x))]2 +
+αw(x) exp (αv(x)) exp (αw(x)) − αv(x) exp (αv(x)) exp (αw(x))
+[exp (αv(x)) + exp (αw(x))]2
+#
+=
+∂wϵY (x)
+∂ϵ ×
+"
+λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]
+#
+=
+[1 + ρe1−t(x, 0)]
+Z
+y
+yhY |X,S,T (y|x, 0, t)p(y|x, 0, t)dy
+"
+λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]
+#
+.
+We plug both of these components that make up the partial derivative evaluated atϵ = 0 back into
+our integral:
+52
+
+
+--- PAGE 53 ---
+∇hY |X,S,T θ2 =
+Z
+x
+(1 + γ)
+Z
+y
+yhY |X,S,T (y|x, 1, t)p(y|x, 1, t)dy
+×
+"
+λ1(x) + αλ1(x)λ2(x) [v(x) − w(x)]
+#
+p(0|x)p(x)dx
++
+Z
+x
+[1 + ρe1−t(x, 0)]
+Z
+y
+yhY |X,S,T (y|x, 0, t)p(y|x, 0, t)dy
+×
+"
+λ2(x) + αλ1(x)λ2(x) [w(x) − v(x)]
+#
+p(0|x)p(x)dx.
+Reorganizing terms and writing in expectation form, we get
+∇hY |X,S,T θ2 =(1 + γ)E
+
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[Y hY |X,S,T (Y |X, S, T)|X, S = 1, T = t]
+
++ E
+
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[Y hY |X,S,T (Y |X, S, T)|X, S = 0, T = t]
+
+.
+We finish by showing that this equalsE[ϕθ2 hY |X,S,T ]. First, setting it up,
+E[ϕθ2 hY |X,S,T ] =(1 + γ)E[g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[(Y − µ(X, 1, t))hY |X,S,T (Y |X, S, T)|X, S = 1, T = t]]
++ E[g0(X) {λ1(X)v(X) + λ2(X)w(X)} E[hY |X,S,T (Y |X, S, T)|X, S = 0]]
++ E[g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[(Y − µ(X, 0, t))hY |X,S,T (Y |X, S, T)|X, S = 0, T = t]]
++ E[g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[[1 − T − e1−t(X, 0)] hY |X,S,T (Y |X, S, T)|X, S = 0]].
+Then, we use linearity of expectation to separate terms,
+E[ϕθ2 hY |X,S,T ] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[Y hY |X,S,T (Y |X, S, T)|X, S = 1, T = t]
+− µ(X, 1, t)E[hY |X,S,T (Y |X, S, T)|X, S = 1, T = t]
+i
+]
++ E[g0(X) {λ1(X)v(X) + λ2(X)w(X)} E[hY |X,S,T (Y |X, S, T)|X, S = 0]]
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[Y hY |X,S,T (Y |X, S, T)|X, S = 0, T = t]
+− µ(X, 0, t)E[hY |X,S,T (Y |X, S, T)|X, S = 0, T = t]
+i
++ E[g0(X)ρµ(X, 0, t) {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[[1 − T − e1−t(X, 0)] hY |X,S,T (Y |X, S, T)|X, S = 0]].
+Now, we use the mean zero property of the score function to remove several of the terms,
+53
+
+
+--- PAGE 54 ---
+E[ϕθ2 hY |X,S,T ] =(1 + γ)E
+h
+g0(X) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+× E[Y hY |X,S,T (Y |X, S, T)|X, S = 1, T = t]
+i
++ E
+h
+g0(X) [1 +ρe1−t(X, 0)] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+× E[Y hY |X,S,T (Y |X, S, T)|X, S = 0, T = t]
+i
+.
+This confirms that ∇hY |X,S,T θ2 = E[ϕθ2 hY |X,S,T ]. The verification of the candidate EIF for θ2 is
+complete.
+C.3 EIF for θ(t, ρ, γ, α)
+Having derived and validated the candidate EIFs for θ1 and θ2, we simply use the linearity property
+of EIFs to write the full form the EIF for θ(t, ρ, γ, α) as:
+ϕ(Z; t, ρ, γ, α) = SI(T = t)
+et(X, 1)
+h
+Y − µ(X, 1, t)
+i
++ Sµ(X, 1, t)+
++ S(1 + γ) {λ1(X) + αλ1(X)λ2(X) [v(X) − w(X)]}
+×
+ It(T )
+et(X, 1)g1(X) [Y − µ(X, 1, t)] g0(X)
+
++ [1 − S] {λ1(X)v(X) + λ2(X)w(X)}
++ [1 − S] {λ2(X) + αλ1(X)λ2(X) [w(X) − v(X)]}
+×
+(
+It(T )
+et(X, 0) [Y − µ(X, 0, t)] [1 +ρe1−t(X, 0)]
++ ρµ(X, 0, t) [I1−t(T ) − e1−t(X, 0)]
+)
+− θ(t, ρ, γ, α).
+D (In)compatible ρ and γ
+In Remark 1, we briefly discussed the reasoning behind the Lemma 1 and Theorem 1 conditions
+that v(x, t, −γ) ≤ w(x, t, ρ) and w(x, t, −ρ) ≤ v(x, t, γ). We referred to (ρ, γ) pairs that lead to
+violations in these conditions as incompatible, which we visually represented as one of the four
+regions in our breakdown frontier plots. In this Appendix section, we aim to provide more context on
+this concept and discuss how we estimate the (in)compatibility of a given (ρ, γ) in practice.
+D.1 Further Discussion of Incompatibility
+We define a pair (ρ, γ) as incompatible if they do not sufficiently relax the assumptions to allow
+overlap between the bounds produced by γ and ρ. We elaborate on this idea in this subsection.
+Incompatibility stems from the fact that there must be some source of unmeasured confounding
+affecting either study selection or treatment assignment if the observed potential outcomes in the
+experimental and observational studies are different. In other words, as discussed in Remark 1,
+if ∃(x, t) such that |EP[Y | X = x, S = 1, T = t] − EP[Y | X = x, S = 0, T = t]| = ∆( t) > 0,
+then Assumption A6 and/or Assumption A5 must be violated.
+Recall that in our partial identification framework
+v(x, t, γ) := (1 + γ)µ(x, 1, t), w (x, t, ρ) := et(x, 0)µ(x, 0, t) + e1−t(x, 0)(1 + ρ)µ(x, 0, t),
+54
+
+
+--- PAGE 55 ---
+serve as two upper bounds on EP[Y (t) | X = x, S = 0]. Analogously, v(x, t, −γ) and w(x, t, −ρ)
+serve as two lower bounds. In particular, we showed in the proof of Lemma 1 in Appendix B.1 that
+EP[Y (t) | X = x, S = 0] ∈ [v(x, t, −γ), v(x, t, γ)], and
+EP[Y (t) | X = x, S = 0] ∈ [w(x, t, −ρ), w(x, t, ρ)].
+We then took the max over the two lower bounds and the min over the two upper bounds to get the
+tightest possible bounds on EP[Y (t) | X = x, S = 0] that we subsequently use to upper bound
+EP[Y (t) | X = x].
+Consider the case that ρ and γ are both set to zero and ∆(t) > 0. In this case, we have that the two
+intervals bounding EP[Y (t) | X = x, S = 0] are
+EP[Y (t) | X = x, S = 0] ∈ [v(x, t, −0), v(x, t,0)] = µ(x, 1, t), and
+EP[Y (t) | X = x, S = 0] ∈ [w(x, t, −0), w(x, t,0)] = µ(x, 0, t).
+But, as we established earlier, if ∆(t) > 0, then µ(x, 1, t) ̸= µ(x, 0, t). This leads to a contradiction
+as the bounds based on ρ = 0 and γ = 0 assume no differences in potential outcomes across studies
+or treatment groups. But if µ(x, 1, t) ̸= µ(x, 0, t) is observed, then some violation of assumptions
+must be present. Hence, (ρ, γ) = (0, 0) is incompatible with the data.
+Figure 4: Bounds on EP[Y (t) | X = x, S = 0] from [v(x, t, −0), v(x, t,0)] and
+[w(x, t, −0), w(x, t,0)] when µ(x, 1, t) ̸= µ(x, 0, t).
+Towards building up an understanding through a series of visuals, we depict this scenario in a
+toy example using Figure 4, where µ(x, 1, t) ̸= µ(x, 0, t). Here, it is clear that the bounds on
+EP[Y (t) | X = x, S = 0] do not intersect—leading us to call this an incompatible choice for ρ
+and γ. Conversely, consider the scenario where we keep ρ = 0 but we increase γ sufficiently so
+that v(x, t, −γ) = (1 − γ)µ(x, 1, t) < w(x, t,0) = µ(x, 0, t). This scenario is depicted in Figure 5.
+Here, we see that the bounds on EP[Y (t) | X = x, S = 0] do intersect—leading us to call this
+choice of ρ and γ a compatible pair of parameters.
+Connecting this back to the conditions in Lemma 1 and Theorem 1, in Figure 4 we violated the
+condition that v(x, t, −γ) ≤ w(x, t, ρ) whereas in Figure 5 both v(x, t, −γ) ≤ w(x, t, ρ) and
+w(x, t, −ρ) ≤ v(x, t, γ).
+When γ and ρ are both greater than zero, they can still be incompatible if either v(x, t, −γ) >
+w(x, t, ρ) or w(x, t, −ρ) > v(x, t, γ). Continuing with our example, consider the case depicted in
+Figure 6(a) where the lower bound on the γ bound is larger than the upper bound on the ρ bound,
+i.e. v(x, t, −γ) > w(x, t, ρ). This is an example where ∆(t) > 0 and the values of ρ and γ are not
+sufficiently large to explain this discrepency. Conversely, in Figure 6(b), the values ofρ and γ are
+increased, making v(x, t, −γ) ≤ w(x, t, ρ), and leading to compatible parameter values. In this plot,
+we also show how we take the max of the two lower bounds and the min of the two upper bounds to
+get the tightest bounds—corresponding to how we constructed the tightest bounds in Lemma 1 and
+Theorem 1.
+D.2 Estimating Incompatibility
+In practice, we do not observe the true values of v(x, t, γ)w(x, t, ρ) and w(x, t, ρ) and must estimate
+them from data. As a result, determining whether a given (ρ, γ) pair is incompatible must account for
+estimation uncertainty.
+55
+
+
+--- PAGE 56 ---
+Figure 5: Bounds on EP[Y (t) | X = x, S = 0] from [v(x, t, −γ), v(x, t, γ)] and
+[w(x, t, −0), w(x, t,0)] when µ(x, 1, t) ̸= µ(x, 0, t) and γ is large enough that v(x, t, −γ) <
+w(x, t,0).
+Figure 6: Bounds on EP[Y (t) | X = x, S = 0] from [v(x, t, −γ), v(x, t, γ)] and
+[w(x, t, −ρ), w(x, t, ρ)] when µ(x, 1, t) ̸= µ(x, 0, t). In (a), ρ and γ are not large enough for
+the bounds to intersect. Whereas, in (b), ρ and γ are made large enough for the bounds to intersect.
+Ideally, for any given (ρ, γ), we would test at each (x, t) whether the estimated bounds based on
+ρ and γ intersect, indicating compatibility. However, this is intractable with finite samples in high-
+dimensional covariate spaces. To address this challenge, we assess compatibility at the level of the
+target estimand, rather than at individual covariate profiles. Specifically, we evaluate whether the
+bounds intersect on average over X, separately for each treatment arm t ∈ {0, 1}. When focusing
+on the CATE, this expectation is taken over the subpopulation of interest, whereas for the ATE, this
+expectation is taken over the full population.
+As shown in the proof of Lemma 1 in Appendix B.1, the conditionmax{v(x, t, −γ), w(x, t, −ρ)} ≤
+min{v(x, t, γ), w(x, t, ρ)} is equivalent to checking that both v(x, t, −γ) ≤ w(x, t, ρ) and
+w(x, t, −ρ) ≤ v(x, t, γ). Both conditions ensure that the ρ and γ intervals overlap. To make
+this condition testable, we assess whether the average size of the overlap region is nonnega-
+tive. Specifically, we check whether the expected difference of min{v(x, t, γ), w(x, t, ρ)} −
+max{v(x, t, −γ), w(x, t, −ρ)} ≥ 0. We define G(t) = E [min{v(x, t, γ), w(x, t, ρ)} −
+max{v(x, t, −γ), w(x, t, −ρ)}]. This expectation is taken over the relevant covariate distribution
+and is evaluated separately for each treatment arm t ∈ {0, 1}.
+Because generating resamples that both satisfy the null and re-estimate the nuisance functions is
+non-trivial, we adopt a simplified resampling approach that treats these functions as fixed. We
+describe the full procedure below and return to its limitations at the end of this section.
+For each treatment arm t, we conduct a one-sided hypothesis test where the null hypothesis is that
+the average size of the overlap region is nonnegative, H0 : G(t) ≥ 0, and the alternative is that
+the average size is negative, HA : G(t) < 0. Rejecting the null corresponds to concluding that the
+56
+
+
+--- PAGE 57 ---
+specified parameter pair is incompatible. Given a dataset Dn, parameter values (ρ′,γ′) and treatment
+arm t′, we construct a resampling-based test as follows. We first compute the observed test statistic
+as the sample mean of overlap sizes:
+Tobs = 1
+n
+nX
+i=1
+min{v(xi, t′, γ′), w(xi, t′, ρ′)} − max{v(xi, t′, −γ′), w(xi, t′, −ρ′)}.
+To simulate the null distribution where G(t′) = 0, we subtract Tobs from each individual overlap
+value, producing a centered dataset that has mean zero. We denote these centered values as oi =
+min{v(xi, t′, γ′), w(xi, t′, ρ′)} − max{v(xi, t′, −γ′), w(xi, t′, −ρ′)} − Tobs. We then perform R
+resampling iterations. In each iteration, r, we randomly draw n values with replacement from
+the centered overlap size set {oi, ..., on}, and compute the mean of the resampled values Tr =
+1
+n
+P
+j∈Jr oj, where Jr is the set of indices sampled in iterationr. Finally, we compute the one-sided p-
+value as the proportion of Tr values that are greater than or equal to Tobs: p = 1
+R
+PR
+r=1 I [Tr ≥ Tobs].
+We write this testing procedure as an algorithm in Appendix E.3. We also note two primary limitations
+of this approach.
+First, as stated above, we do not test this condition at each (x, t) pair. This is primarily a practical
+limitation, as checking compatibility pointwise across the full covariate-treatment domain is infeasible
+in high dimensions or with continuous covariates. However, in settings with only discrete covariates
+and sufficiently large datasets, such a pointwise test could be applied to each covariate profile.
+Second, as briefly mentioned above, our resampling-based procedure operates on estimated overlap
+values rather than resampling at the dataset level. This differs from a formal bootstrap test, which
+would involve resampling full observations and re-estimating the functions et(x, 0) and µ(x, s, t)
+each time, propagating the uncertainty in estimating these quantities. In our setting it is extremely
+difficult to generate new datasets that satisfy the null G(t′) = 0 while preserving the original data
+generation process. We therefore center the empirical distribution of the overlap values to satisfy the
+null and perform hypothesis testing relative to that.
+While our approach captures part of the sampling uncertainty—namely, the variance in the derived
+overlap values—it treats the estimates of et(x, 0) and µ(x, s, t) for s ∈ { 0, 1} as fixed. Ignoring
+the uncertainty in these nuisance functions understates the true variability of G(t). Consequently,
+the reference distribution of G(t) under the null is too narrow, causing the test to reject the null,
+and classify (ρ, γ) pairs as incompatible, more often than a fully bootstrap-based procedure that
+re-estimates et(x, 0) and µ(x, s, t) in every resample. For our sensitivity analysis framework, this
+potential for an inflated incompatible region is an acceptable (albeit not desirable) behavior. We
+prefer to label (ρ, γ) pairs as incompatible that may, in fact, be compatible rather than risk retaining
+ones that do not sufficiently explain differences between the study types. Nevertheless, developing a
+testing scheme that fully accounts for nuisance-estimation uncertainty is an important direction for
+future work and would strengthen the overall framework.
+E Algorithms
+In this section, we include algorithms for the various components of our paper. We begin with the
+bias corrected estimator from Section 5, followed be procedures for constructing breakdown frontier
+plots, like those in Section 6, and for estimating the (in)compatibility of parameter pairs, described
+in Appendix D. For each algorithm, we also discuss hyperparameter choice considerations and note
+relevant computational considerations.
+E.1 Bias corrected Estimator
+Algorithm 1 outlines the cross-fitting procedure used to implement the bias-corrected estimators
+defined in Section 5. When estimating population-level ATE, the algorithm is applied to the full
+dataset. For CATE estimation, the dataset is first filtered to include only those samples whose
+covariate profiles Xi fall within the subgroup of interest.
+There are two hyperparameters beyond our sensitivity parameters ρ and γ, namely α and the number
+of folds k. Larger values of α will more closely approximate the hard minimum and maximum
+operators. However, especially in small sample sizes, large α values can lead to instability in the
+57
+
+
+--- PAGE 58 ---
+bias-correction term. This occurs in regions where the maximum or minimum function switches
+between its arguments, as the Boltzmann operator exhibits steep gradients at these transitions. For
+this paper, we use a moderate value of α = 10, which balances stability and approximation quality.
+This choice may be increased in larger datasets.
+The value of k controls the number of splits to use for the cross-fitting procedure. Larger k values
+provide more training data per fold but also increase computational demand. A suitable choice should
+consider the type of model used to estimate the nuisance functions, the dataset size, and the available
+computational resources.
+Lastly, the choice of model used to estimate the nuisance functions ˆη(j) is another implicit hyper-
+parameter. Flexible machine learning models are commonly used, though choices should consider
+sample size and computational constraints.
+In Algorithm 1, we omit the specifics of calculating the uncentered EIF value ˆϕi,t′,ρ′,γ′,α′ for a given
+sample i, treatment indicator t′ and parameter values ρ′, γ′ and α′ given the length and complexity
+of the term. We include that full form in Equation 8, where we dropped the arguments from ˆλ(j)
+1 ,
+ˆλ(j)
+2 , ˆv(j), and ˆw(j) for brevity, but note that they correspond to those functions evaluated atxi and
+parameter values (t′, ρ′, γ′, α′).
+ˆϕi,t′,ρ′,γ′,α′ = si · I(ti = t′)
+ˆe(j)
+t′ (xi, 1)
+h
+yi − ˆµ(j)(xi, 1, t′)
+i
++ si · ˆµ(j)(xi, 1, t′)
++ si(1 + γ′)
+n
+ˆλ(j)
+1 + α′ˆλ(j)
+1 ˆλ(j)
+2
+h
+ˆv(j) − ˆw(j)
+io
+×
+(
+I(ti = t′)
+ˆe(j)
+t′ (xi, 1)ˆg(j)
+1 (xi)
+h
+yi − ˆµ(j)(xi, 1, t′)
+i
+ˆg(j)
+0 (xi)
+)
++ (1 − si)
+n
+ˆλ(j)
+1 ˆv(j) + ˆλ(j)
+2 ˆw(j)
+o
++ (1 − si)
+n
+ˆλ(j)
+2 + α′ˆλ(j)
+1 ˆλ(j)
+2
+h
+ˆw(j) − ˆv(j)
+io
+×
+(
+I(ti = t′)
+ˆe(j)
+t′ (xi, 0)
+h
+yi − ˆµ(j)(xi, 0, t′)
+ih
+1 + ρ′ · ˆe(j)
+1−t′(xi, 0)
+i
++ ρ′ · ˆµ(j)(xi, 0, t′)
+h
+I(ti = 1 − t′) − ˆe(j)
+1−t′(xi, 0)
+i)
+(8)
+E.2 Breakdown Fontier Plot
+Algorithm 2 outlines the procedure for constructing a breakdown frontier plot like those in Section 6.
+As with the algorithm for the bias-corrected estimator, when estimating population-level ATE, the
+algorithm is applied to the full dataset. Whereas, for CATE estimation, the dataset is first filtered to
+include only those samples whose covariate profiles Xi fall within the subgroup of interest.
+The hyperparameters used are as follows: α and k are inputs to the bias-corrected estimator, R
+specifies the number of resampling iterations in the incompatibility test, and c denotes the confidence
+level used throughout the algorithm. The most critical design choice is the grid of (ρ, γ) values.
+Large grids that include many (ρ, γ) pairs yield more detailed breakdown frontiers, but increase
+computational cost. A reasonable approach is to select maximum values of ρ and γ based on
+what a domain expert deems plausible, and then construct a grid of evenly spaced pairs of (ρ, γ)
+between (0, 0) and those maximum values. In our experiments, we consistently cap ρ and γ at 0.2,
+corresponding to a 20% relative violation. While this choice reflects a substantial but interpretable
+level of assumption violation, selecting a plausible range involves subjective judgment based on the
+context and domain knowledge.
+58
+
+
+--- PAGE 59 ---
+Algorithm 2 Breakdown Frontier Plot Construction
+Require: Dataset Dn, grid of (ρ, γ) values, confidence level c ∈ (0, 1), Boltzmann smoothing
+parameter α ≥ 0, number of cross-fitting folds k, number of resampling iterations R
+Ensure: Heatmap assigning each (ρ, γ) pair to one of four regions
+1: Estimate nuisance functions once via cross-fitting (see Algorithm 1, Steps 1–7) to obtain
+ˆη = (ˆg, ˆet, ˆµ)
+2: for each (ρ, γ) in the grid do
+3: Compute bias-corrected bounds (ˆθbc
+LB, ˆθbc
+U B) and variances (ˆσ2
+LB, ˆσ2
+U B) using Algorithm 1
+4: Construct 100(1−c)% confidence intervals:
+CILB =
+
+ˆθbc
+LB − z1−c/2 · ˆσLB√n , ˆθbc
+LB + z1−c/2 · ˆσLB√n
+
+CIU B =
+
+ˆθbc
+U B − z1−c/2 · ˆσU B√n , ˆθbc
+U B + z1−c/2 · ˆσU B√n
+
+5: Run incompatibility test (Algorithm 3) for t = 0 and t = 1 using R resamples
+6: if p-value < c for either t then
+7: Assign region: Incompatible
+8: else if both bounds are strictly > 0 or strictly < 0, and both intervals exclude 0 then
+9: Assign region: Conclusive
+10: else if both point estimates have the same sign, but at least one CI includes 0 then
+11: Assign region: Tentative
+12: else if point estimates have opposite signs then
+13: Assign region: Inconclusive
+14: end if
+15: end for
+16: Render heatmap over the grid with regions color-coded
+E.3 (In)compatible ρ and γ Test
+Finally, we include include Algorithm 3 to outline the steps of the (in)compatibility test. We refer to
+Appendix D for a detailed explanation and discussion of this procedure.
+Algorithm 3 Resampling-based Test for Parameter Compatibility
+Require: Dataset Dn = {(Xi, Ti, Si, Yi)}n
+i=1, parameter values (ρ′, γ′), treatment arm t′, number
+of resamples R
+Ensure: p-value for testing H0 : G(t′) ≥ 0 vs. HA : G(t′) < 0
+1: Compute observed test statistic:
+Tobs = 1
+n
+nX
+i=1
+[min{v(Xi, t′, γ′), w(Xi, t′, ρ′)} − max{v(Xi, t′, −γ′), w(Xi, t′, −ρ′)}]
+2: Center overlap values to simulate null:
+oi = min{v(Xi, t′, γ′), w(Xi, t′, ρ′)}−max{v(Xi, t′, −γ′), w(Xi, t′, −ρ′)}−Tobs for i = 1, . . . , n
+3: for k = 1 to R do
+4: Sample n indices Jr = {j1, . . . , jn} with replacement from {1, . . . , n}
+5: Compute resampled statistic:
+Tr = 1
+n
+X
+j∈Jr
+oj
+6: end for
+7: Compute p-value:
+p = 1
+R
+RX
+r=1
+1 [Tr ≥ Tobs]
+8: return p
+59
+
+
+--- PAGE 60 ---
+F Simulation Setup
+Each synthetic dataset in Section 6.1 is composed of 2500 i.i.d. samples where for each sample i, we
+start by generating three observable covariates and one unobserved confounder,
+Xi,1, Xi,2, Xi,3 ∼ N (1, 1),
+Ui ∼ N (1, 1).
+We then define Ci = (1 − β)Xi,1 + βUi, where β is a hyperparameter passed to the data generating
+process (DGP). This parameter controls the level of unobserved confounding, with larger values of β
+corresponding to more unobserved confounding. Using this, we generate the study and treatment
+indicators as
+Si ∼ Bernoulli
+
+expit(−Ci)
+
+, and
+Ti ∼ Bernoulli
+
+Si × 0.5 + (1 − Si) × expit(Ci)
+
+,
+where expit is the logistic sigmoid:expit(x) = 1
+1+e−x . The potential outcomes and observed outcome
+are then generated as
+Yi(0) = 100 + Xi,2,
+Yi(1) = Yi(0) + 12Ci − 10Xi,3 + τ, and
+Yi = Ti × Yi(1) + (1 − Ti) × Yi(0) + ϵi,
+where ϵi ∼ N (0, 1) and τ is another hyperparameter passed to the DGP that controls the size of the
+constant treatment effect. Therefore, a larger τ corresponds to a larger treatment effect.
+There are five different breakdown frontier plots in Section 6.1. Each plot is generated from a different
+dataset that is created from the above DGP by varying the two hyperparameters,β and τ. In particular,
+• Base: β = 0.4 and τ = 5.
+• Larger τ: β = 0.4 and τ = 8.
+• Smaller τ: β = 0.4 and τ = 2.
+• Larger U: β = 0.6 and τ = 5.
+• Smaller U: β = 0.2 and τ = 5.
+Note that in the plots, "Larger U" and "Smaller U" refer to higher a lower levels of unobserved
+confounding induced by the hyperparameter β, not to the values of the unobserved confounder U
+itself. With full knowledge of the DGP, more accurate labels would be "Largerβ" and "Smaller β".
+But given that the full DGP was not introduced in the main text, we use "Larger U" and "Smaller U"
+for simplicity and accessibility.
+G Additional Simulation Results
+We extend the analysis in Section 6.1 by presenting breakdown frontier plots under a variety of data
+generating scenarios. Specifically, we highlight
+• Sample size performance at n = 250, 500, 1000, 5000, and 10000.
+• Sensitivity to the α parameter in the Boltzmann estimator, examining how its effects vary
+with sample size.
+• Robustness to moderate violations of model assumptions.
+Sample Size Figure 7 presents breakdown frontier plots across these sample sizes. The DGP
+corresponds to the Base case described in Section F, with β = 0.4 and τ = 5.
+The results show the instability of the estimator at smaller sample sizes, reflected in wider and
+inconsistent tentative regions. However, the general takeaways from the breakdown frontier plot
+remain consistent, and estimator performance stabilizes quickly as the sample size increases.
+60
+
+
+--- PAGE 61 ---
+Figure 7: Breakdown frontier plots across various sample sizes (n). Figure titles indicate the number
+of samples in the dataset. All plots are generated under the Base DGP settings. Conclusive and
+tentative regions are distinguished using 95% confidence intervals, computed from the sample
+variance of the efficient influence function.
+α values Figure 8 presents breakdown frontier plots across different sample sizes and choices of the
+α parameter in the Boltzmann estimator. Again, the DGP corresponds to the Base case described in
+Section F, with β = 0.4 and τ = 5.
+The results show that larger values of α tend to produce wider conclusive regions, which is consistent
+with the Boltzmann operator more closely approximating the max and min operators as α increases.
+The estimates stabilize for α > 10, suggesting this as a generally reliable default choice.
+Model misspecification To evaluate the robustness of our methodology when model assumptions are
+violated, we consider a nonlinear DGP but continue to estimate the nuisance functions using linear
+models. Specifically, we modify the data-generating process in Section ?? as follows:
+Xi,1, Xi,2, Xi,3 ∼ N (0.5, 1.5),
+Ui ∼ N (0.5, 1.5),
+Ci = (1 − β)Xi,1 ∗ ∗2 + βUi ∗ ∗2 − 1,
+Si ∼ Bernoulli
+
+expit(−Ci)
+
+, and
+Ti ∼ Bernoulli
+
+Si × 0.5 + (1 − Si) × expit(Ci)
+
+, Yi(0) = 100 + Xi,2 ∗ ∗2,
+Yi(1) = Yi(0) − Ci + Xi,3 ∗ ∗2 + τ, and
+Yi = Ti × Yi(1) + (1 − Ti) × Yi(0) + ϵi, ϵ i ∼ N (0, 1),
+and, as before, we vary β and τ to generate five variants of this DGP.
+Figure 9 displays breakdown frontier plots under this misspecified setting. As expected, the fron-
+tiers are less stable near the boundaries, indicating increased noise due to model misspecification.
+Nonetheless, the plots still recover informative structure as they delineate regions of compatible and
+incompatible confounding levels and preserve the qualitative shape of the conclusive and inconclu-
+sive regions. This demonstrates that the breakdown frontier can remain informative even when the
+nuisance models are misspecified.
+Figure 10 presents the same designs but with nuisance functions estimated using nonparametric
+machine learning models (specifically, random forests). In this case, the boundaries are noticeably
+more stable and the conclusive region expands, consistent with improved approximation of the
+nonlinear nuisance components. These results suggest that flexible models are advantageous when
+model assumptions are uncertain and sufficient sample size is available. However, when the analyst
+is willing to impose parametric structure and sample sizes are limited, parametric models may be
+preferred due to improved efficiency.
+In summary, our findings highlight that the breakdown frontier approach is robust to moderate
+misspecification and that the choice of nuisance estimator provides a practical trade-off between
+robustness and efficiency.
+61
+
+
+--- PAGE 62 ---
+(a) Sample size n = 500
+(b) n = 1000
+(c) n = 5, 000
+Figure 8: Breakdown frontier plots across various sample sizes (n) and α values. Subplot captions
+indicate the number of samples and individual figure titles indicate the value of α used to generate
+that plot. All plots are generated under the Base DGP settings. Conclusive and tentative regions are
+distinguished using 95% confidence intervals, computed from the sample variance of the efficient
+influence function.
+H Experimental Details
+This section provides implementation specifics for the results presented in Section 6. We outline the
+hyperparameters and other relevant experimental settings used to generate each of the breakdown
+frontier plots shown in Section 6. Appendix E includes the algorithm for constructing breakdown
+frontier plots (Algorithm 2), as well as algorithms for the double machine learning estimator (Al-
+gorithm 1) and the procedure for determining (in)compatible sensitivity parameters (Algorithm 3).
+These components together form the full procedure used to construct a breakdown frontier plot.
+All experiments were conducted in Python. We reference relevant packages and classes were neces-
+sary. The source code can be found in our GitHub repo: https://github.com/harsh-parikh/
+Partial-Identification-Data-Fusion .
+Datasets. For details on the data-generating process used to create the synthetic datasets in Sec-
+tion 6.1, see Appendix F. For the Project STAR dataset, the outcome of interest was defined as the
+average score across standardized tests on math, reading, language, and social science. The objective
+62
+
+
+--- PAGE 63 ---
+Figure 9: Breakdown frontier plots for various non-linear synthetic datasets generated using linear
+models to estimate the nuisance functions. Figure titles indicate the relation between the data used to
+generate that plot to the data used to generate the Base plot. Conclusive and tentative regions are
+distinguished using 95% confidence intervals, computed from the sample variance of the efficient
+influence function.
+Figure 10: Breakdown frontier plots for various non-linear synthetic datasets generated using
+nonparametric models to estimate the nuisance functions. Figure titles indicate the relation between
+the data used to generate that plot to the data used to generate the Base plot. Conclusive and tentative
+regions are distinguished using 95% confidence intervals, computed from the sample variance of the
+efficient influence function.
+was to assess the effect of small class sizes from kindergarten through third grade on this outcome.
+Measured covariates included gender, race, and age at the start of kindergarten.
+For the ATE plot in Figure 3(a), the analysis was conducted on the full dataset. For the CATE plots in
+Figure 3(b), we restricted the dataset to two subgroups: students who began kindergarten before age
+six, and students who were at least six years old at the start of kindergarten.
+Further details on the Project STAR dataset, including the raw dataset files and cleaning scripts, can
+be found in the accompanying code.
+Hyperparameter Settings. Several hyperparameters are held constant across all breakdown frontier
+plots. Specifically, the following settings are used throughout:
+• Grid of (ρ, γ): We construct a grid over the (ρ, γ) parameter space by taking all pairwise
+combinations of values sampled uniformly from the intervals [0, 0.2]. Specifically, we
+define:
+γ ∈ linspace(0, 0.2, 50), ρ ∈ linspace(0, 0.2, 50)
+where linspace(a, b, n) denotes a sequence of n evenly spaced values from a to b, inclusive.
+The resulting grid contains 50 × 50 = 2500 (ρ, γ) pairs.
+• Confidence level c: 0.95
+• Boltzmann smoothing parameter α: 10
+• Models used to estimate the nuisance functions:
+– ˆg(j)
+s (x): sklearn.linear_model.LogisticRegressionCV(n_jobs=1)
+63
+
+
+--- PAGE 64 ---
+– ˆe(j)
+t (x, s): sklearn.linear_model.LogisticRegressionCV(n_jobs=1)
+– ˆµ(j)(x, s, t): sklearn.linear_model.RidgeCV()
+The remaining hyperparameters—namely the number of cross-fitting folds to use for the double
+machine learning estimators, k, and the number of resampling iterations to use for the (in)compatible
+test, R—are set according to the data type. For all breakdown frontier plots based on simulated
+(Section 6.1), we use k = 2 and R = 100. For plots based on the Project STAR data (Section 6.2),
+we use k = 5 and R = 1000. The larger values for the Project STAR dataset were chosen to generate
+more precise results.
+Uncertainty Estimation. As discussed at the end of Section 5 and in the double machine learning
+estimator Algorithm 1, the variance of the bounds can be estimated either using the sample variance
+of the estimated efficient influence functions (EIF) or through resampling methods. For the simulated
+datasets, we used the sample variance of the EIFs. For the Project STAR dataset, however, we used a
+bootstrap resampling procedure with 1000 iterations.
+The bootstrap approach was chosen for Project STAR due to the relatively small dataset size,
+specifically in the observational study arm, and the extreme nuisance function estimates it produced—
+which led to large and unstable variance estimates when relying solely on the EIFs. In contrast, the
+bootstrap procedure produced more consistent and stable variance estimates.
+Computational Setting and Details. All experiments were run on a Slurm-managed cluster using
+VMware virtual machines, each equipped with an Intel(R) Xeon(R) CPU E5-2699 v4 @ 2.20GHz.
+No GPU or specialized hardware was used.
+For the simulated datasets, we constructed breakdown frontier results by submitting a single Slurm
+job with 1 CPU core and 32 GB of RAM. Each breakdown frontier plot dataset was generated in a
+just a few minutes, and compatible region tests (Algorithm 3) were run within the same job.
+For the Project STAR dataset, where we estimated uncertainty using 1000 bootstrap resamples, we
+distributed the work across 20 Slurm jobs, each allocated the same compute resources as the simulated
+dataset setup. Each job ran 50 iterations with distinct random seeds. The compatible region tests for
+Project STAR were run in a separate Slurm job using the same resources.
+Each job completed in approximately 1-2 minutes, and the overall compute cost was low. The primary
+limiting factor was the number of bootstrap iterations. All scripts can be run on a local machine with
+sufficient memory to store the breakdown frontier grids.
+64
+
+
+--- PAGE 65 ---
+Algorithm 1 Bias-corrected estimators for lower and upper bounds
+Require: Dataset Dn with n samples, sensitivity parameters ρ, γ ≥ 0, Boltzmann operator hyperpa-
+rameter α ≥ 0, number of folds k ∈ N , with (2 ≤ k ≤ n).
+1: Split data into k folds {Ej}k
+j=1, where Ej is the set of indices for the samples in the hold-out set
+for fold j, and Tj = {1, . . . , n} \ Ej is the corresponding training set indices.
+2: for j = 1, . . . , kdo
+3: Estimate the set of nuisance function, ˆη(j) = (ˆg(j), ˆe(j)
+t , ˆµ(j)), using training data Tj:
+4: ˆg(j)
+s (x): study propensity function
+5: ˆe(j)
+t (x, s): treatment propensity functions for s ∈ {0, 1}
+6: ˆµ(j)(x, s, t): expected outcome functions for (s, t) ∈ {0, 1}2
+7: for i ∈ E j do
+8: for (t′, ρ′, γ′, α′) ∈ {(1, −ρ, −γ, α), (0, ρ, γ, −α), (1, ρ, γ, −α), (0, −ρ, −γ, α)} do
+9: Calculate the following values at xi:
+ˆv(j)(xi, t′, γ′) = (1 + γ′)ˆµ(j)(xi, 1, t′),
+ˆw(j)(xi, t′, ρ′) = ˆe(j)
+t′ (x, 0)ˆµ(j)(x, 0, t′) + (1 − ˆe(j)
+t′ (x, 0))(1 + ρ′)ˆµ(j)(x, 0, t′),
+ˆλ(j)
+1 (xi, t′, ρ′, γ′, α′) = exp(α′ˆv(j)(xi, t′, γ′))
+exp(α′ˆv(j)(xi, t′, γ′)) + exp(α′ ˆw(j)(xi, t′, ρ′)) ,
+ˆλ(j)
+2 (xi, t′, ρ′, γ′, α′) = exp(α′ ˆw(j)(xi, t′, ρ′))
+exp(α′ˆv(j)(xi, t′, γ′)) + exp(α′ ˆw(j)(xi, t′, ρ′)) .
+10: Compute and store the plug-in term value, ˆbi,t′,ρ′,γ′,α′ = ˆg(j)
+1 (xi)ˆµ(j)(xi, 1, t) +
+ˆg(j)
+0 (xi)
+n
+ˆλ(j)
+1 (xi, t′, ρ′, γ′, α′)ˆv(j)(xi, t′, γ′) + ˆλ(j)
+2 (xi, t′, ρ′, γ′, α′) ˆw(j)(xi, t′, ρ′)
+o
+.
+11: Compute and store the (uncentered) EIF value ˆϕi,t′,ρ′,γ′,α′ (see Equation 8).
+12: end for
+13: end for
+14: end for
+15: Compute the lower and upper bound plug-in estimates:
+ˆθplugin
+LB (ρ, γ, α; ˆη) = 1
+n
+X
+i
+ˆbi,1,−ρ,−γ,α − ˆbi,0,ρ,γ,−α, ˆθplugin
+U B (ρ, γ, α; ˆη) = ˆbi,1,ρ,γ,−α − ˆbi,0,−ρ,−γ,α.
+16: Compute and store the lower and upper bound (centered) EIF values for each unit i:
+ˆϕi,LB,ρ,γ,α =
+ ˆϕi,1,−ρ,−γ,α − ˆϕi,0,ρ,γ,−α
+
+− ˆθplugin
+LB (ρ, γ, α; ˆη),
+ˆϕi,U B,ρ,γ,α =
+ ˆϕi,1,ρ,γ,−α − ˆϕi,0,−ρ,−γ,α
+
+− ˆθplugin
+U B (ρ, γ, α; ˆη).
+17: Compute the lower and upper bound bias corrected estimates:
+ˆθbc
+LB(ρ, γ, α; ˆη) =ˆθplugin
+LB (ρ, γ, α; ˆη) + 1
+n
+nX
+i
+ˆϕi,LB,ρ,γ,α ,
+ˆθbc
+U B(ρ, γ, α; ˆη) =ˆθplugin
+U B (ρ, γ, α; ˆη) + 1
+n
+nX
+i
+ˆϕi,U B,ρ,γ,α
+18: Compute bound variance estimates via the sample variance of the EIFs:
+ˆσ2
+LB = 1
+n
+nX
+i
+h
+ˆϕi,LB,ρ,γ,α − 1
+n
+nX
+j
+ˆϕj,LB,ρ,γ,α
+i2
+,
+ˆσ2
+U B = 1
+n
+nX
+i
+h
+ˆϕi,U B,ρ,γ,α − 1
+n
+nX
+j
+ˆϕj,U B,ρ,γ,α
+i2
+.
+19: return ˆθbc
+LB(ρ, γ, α; ˆη), ˆθbc
+U B(ρ, γ, α; ˆη), ˆσ2
+LB, ˆσ2
+U B.
+65

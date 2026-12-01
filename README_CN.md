@@ -28,16 +28,16 @@
 
 | PlatformIO 环境 | 节点 ID | 传感器组合 |
 |---|---:|---|
-| `node_distance_1` | 1 | WTVB01 + SGF |
-| `node_distance_2` | 2 | WTVB01 + SGF |
-| `node_distance_3` | 3 | WTVB01 + SGF |
-| `node_hwt901b_1` | 4 | WTVB01 + HWT901B-485 |
-| `node_hwt901b_2` | 5 | WTVB01 + HWT901B-485 |
-| `node_hwt901b_3` | 6 | WTVB01 + HWT901B-485 |
-| `node_environment_1` | 7 | WTVB01 + FST100-2001 + FST100-2113A |
-| `node_environment_2` | 8 | WTVB01 + FST100-2001 + FST100-2113A |
-| `node_environment_3` | 9 | WTVB01 + FST100-2001 + FST100-2113A |
-| `node_temphum_1` / `node_temphum_2` / `node_temphum_3` | 10–12 | WTVB01 + FST100-2001 |
+| `node_distance_1` | 1 | WTVB02 + SGF |
+| `node_distance_2` | 2 | WTVB02 + SGF |
+| `node_distance_3` | 3 | WTVB02 + SGF |
+| `node_hwt901b_1` | 4 | WTVB02 + HWT901B-485 |
+| `node_hwt901b_2` | 5 | WTVB02 + HWT901B-485 |
+| `node_hwt901b_3` | 6 | WTVB02 + HWT901B-485 |
+| `node_environment_1` | 7 | WTVB02 + FST100-2001 + FST100-2113A |
+| `node_environment_2` | 8 | WTVB02 + FST100-2001 + FST100-2113A |
+| `node_environment_3` | 9 | WTVB02 + FST100-2001 + FST100-2113A |
+| `node_temphum_1` / `node_temphum_2` / `node_temphum_3` | 10–12 | WTVB02 + FST100-2001 |
 | `node_water_1` / `node_water_2` / `node_water_3` | 13–15 | WTVB02 + SGF + FST100-2113A |
 | `node_sniffer` | 16 | LoRa 被动监听 + USB CSV（无 RS485） |
 | `gateway` | 240 | LoRa 接收端 + USB CSV |
@@ -123,7 +123,7 @@ V5 默认按已经验证可工作的**自动收发 RS485-TTL 模块**配置，`R
 
 每个传感器节点使用一条本地 RS485 总线，因此不同节点可以重复使用同一地址；只有同一节点内共享总线的传感器地址必须不同。
 
-### A 组：WTVB01 + SGF
+### A 组：WTVB02 + SGF
 
 - WTVB01：地址 `0x50`，9600，8N1。
 - SGF：地址 `0x01`，9600，8N1。
@@ -131,7 +131,7 @@ V5 默认按已经验证可工作的**自动收发 RS485-TTL 模块**配置，`R
 
 SGF 读取：功能码 `0x04`，起始寄存器 `0x0000`，数量 2。当前现场版本按已确认的比例修正，将 32 位原始值直接保存到 `distanceMm` 字段，墨水屏再除以 1000 显示为米。
 
-### B 组：WTVB01 + HWT901B-485
+### B 组：WTVB02 + HWT901B-485
 
 WTVB01 和 HWT901B-485 常见出厂地址都为 `0x50`，不能直接同时接在一条总线上。推荐配置：
 
@@ -154,7 +154,7 @@ tools/HWT901B485_change_address_example.ino
 HWT901B-485 读取保持寄存器 `0x0034~0x003F`；Roll、Pitch、Yaw 分别位于 `0x003D/0x003E/0x003F`，换算为 `raw / 32768 × 180°`。
 
 
-### C 组：WTVB01 + FST100-2001 + FST100-2113A
+### C 组：WTVB02 + FST100-2001 + FST100-2113A
 
 - WTVB01：地址 `0x50`，9600，8N1。
 - FST100-2001 温湿度：出厂默认地址 `0x01`，9600，8N1；功能码 `0x03`，`0x0000` 为有符号温度/10，`0x0001` 为相对湿度/10。
@@ -247,4 +247,4 @@ MB RX timeout raw: <none>
 
 ## V8 新增节点 7-9
 
-新增三套 `WTVB01 + FST100-2001 + FST100-2113A` 节点，环境分别为 `node_environment_1/2/3`，Node ID 7/8/9。网关预期节点数更新为 9。详细参数、地址和烧录命令见 `ENVIRONMENT_NODES_V8.md`。已保持协议 V2 的 `SensorPayload` 字节长度不变，因此现有节点 1-6 无需重刷即可继续与 V8 网关/新节点互通。
+新增三套 `WTVB02 + FST100-2001 + FST100-2113A` 节点，环境分别为 `node_environment_1/2/3`，Node ID 7/8/9。网关预期节点数更新为 9。详细参数、地址和烧录命令见 `ENVIRONMENT_NODES_V8.md`。已保持协议 V2 的 `SensorPayload` 字节长度不变，因此现有节点 1-6 无需重刷即可继续与 V8 网关/新节点互通。

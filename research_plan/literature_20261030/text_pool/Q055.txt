@@ -1,0 +1,1153 @@
+
+--- PAGE 1 ---
+Robotics: Science and Systems 2026
+Sydney, Australia, July 13–17, 2026
+1
+Optimal UGV–UA V Cooperative Partitioning and
+Inspection of Shortest Paths
+Ninh Nguyen and Srinivas Akella
+Department of Computer Science
+University of North Carolina at Charlotte, Charlotte, NC 28223, USA
+Email: {tnguy248, sakella }@charlotte.edu
+Abstract—We study cooperative shortest path planning for
+an unmanned ground vehicle (UGV) assisted by an unmanned
+aerial vehicle (UA V) scout in environments with unknown road
+blockages that are only discovered when a robot reaches the dam-
+aged point. This formulation generalizes the original Canadian
+Traveller Problem (CTP), which assumes a single ground vehicle
+and that the traversability status of all incident edges is revealed
+upon arrival at a vertex. We first analyze the case where the start
+and the goal are connected by k disjoint paths, and prove that
+the worst-case competitive ratio ρ for a single UGV is 2k − 1.
+With UA V assistance, and under the simplifying assumption of
+negligible initial transit and deadheading UA V costs, the ratio ρ
+improves to 2(k−1) vG
+vG+vA
++1, where vG and vA denote the UGV
+and UA V speed, respectively. To address general graphs and non-
+negligible UA V initial transit and deadheading costs, we present
+an optimal candidate-path partitioning algorithm that assigns
+path prefix inspection to the UGV and path suffix inspection to
+the UA V , and prove the optimality of the UA V inspection strategy
+on general graphs. We evaluate our algorithm by performing
+experiments on road networks from the world’s 50 most populous
+cities with randomized blockage locations, and show that the
+algorithm reduces UGV travel time, with larger improvements
+as the UA V speed increases.
+I. I NTRODUCTION
+Unmanned Ground Vehicles (UGVs) and Unmanned Aerial
+Vehicles (UA Vs) are becoming essential tools in emergency
+response, logistics, and disaster relief [1, 2, 3]. In assessment
+and response scenarios after disasters such as earthquakes,
+floods, or wildfires, ground vehicles are tasked with transport-
+ing critical supplies or rescuing victims, while aerial robots
+perform reconnaissance and provide situational awareness. A
+central challenge in these environments is path planning under
+uncertainty; road conditions may be unknown in advance, and
+obstacles are often revealed only when a vehicle arrives at
+their location. Guaranteeing safe and efficient navigation in
+such uncertain environments remains a pressing problem.
+This challenge is closely related to the Canadian Traveller
+Problem (CTP) [4], where an agent must travel from a
+start vertex to a goal vertex in a graph where some edges
+may be blocked, and blockages are discovered only upon
+arrival. The stochastic CTP, where each edge is assumed to
+have a known probability of being blocked, has been widely
+studied [5, 6, 7, 8]. In practice, however, prior knowledge of
+edge probabilities is rarely available or reliable in post-disaster
+environments. For the original CTP without probabilistic infor-
+mation, expected-value minimization is not applicable. Instead,
+researchers analyze competitive ratios [9, 10, 11] (the worst-
+case ratio between the cost of an online strategy and the
+shortest feasible path). Despite its practical importance, this
+problem has received comparatively less attention.
+In this paper, we study UGV–UA V cooperation for safe path
+planning in environments modeled similarly to the original
+CTP. However, the original CTP formulation makes two
+assumptions: edge status is revealed as soon as the traveller
+reaches a vertex incident to that edge, and the traveller is a
+single ground vehicle acting alone. In contrast, we consider a
+more realistic setting in which blockages are discovered only
+when a robot arrives at the damaged point of an edge, and
+path inspection can be shared between a UGV and a UA V .
+Since even the original CTP is computationally challenging,
+obtaining formal performance guarantees for UGV-UA V vari-
+ants requires simplifying assumptions that make the analysis
+tractable.
+Our theoretical analysis considers a simplified setting in
+which a start vertex and a goal vertex are connected by
+multiple disjoint paths. This isolates the difficulty caused
+by unknown blockages while enabling a competitive ratio
+analysis. In the single-agent case, an oblivious adversary may
+block all but the longest path near the goal, forcing the
+UGV to backtrack repeatedly. We prove that in this case the
+competitive ratio ρ is 2k −1, where k is the number of disjoint
+paths. We then introduce a cooperative strategy in which
+a UA V scout inspects potential paths as the UGV attempts
+traversal. Under the simplifying assumption that the initial
+transit cost for the UA V to reach a path before inspection,
+as well as the deadheading cost (the additional time for the
+UA V to travel between vertices of the path without performing
+inspection), are both small, we show that the competitive ratio
+ρ improves to 2(k − 1) vG
+vG+vA
++ 1, where vG and vA are the
+speeds of the UGV and UA V , respectively.
+Motivated by the above theoretical result, we address the
+following question on general graphs: given a candidate short-
+est path selected by the UGV in a general graph, how should
+inspection of this path be divided between the UGV and UA V?
+We present an optimal candidate-path partitioning algorithm
+that assigns path prefix inspection to the UGV and path suffix
+inspection to the UA V . In realistic scenarios, both the UA V’s
+initial transit cost and deadheading cost for the inspection plan
+must be considered. Hence, we present an efficient algorithm
+that guarantees a minimum travel time for UA V inspection,
+
+
+--- PAGE 2 ---
+including the initial transit and deadheading costs, on general
+graphs.
+The main contributions of this work are:
+1) Worst-case analysis of UGV-only and UGV–UA V
+path planning: We analyze a simplified setting in which
+the start and goal are connected by k disjoint paths. For
+the UGV-only strategy, we provide a tight competitive-
+ratio bound of 2k−1. We then show that UA V assistance
+improves the worst-case bound, with the improved ratio
+of 2(k − 1) vG
+vG+vA
++ 1 depending on the UGV and UA V
+speeds.
+2) Optimal UGV-UA V inspection strategy:Motivated by
+the theoretical result, we provide an optimal polynomial-
+time algorithm for the subproblem of partitioning path
+inspection between the UGV and UA V in general graphs.
+3) Simulation results: We validate the optimal partition
+strategy on road networks from the 50 most popu-
+lous cities with randomized blockage locations. As the
+UGV:UA V speed ratio varies from 20:20 to 20:40, the
+cooperative strategy reduces UGV travel time relative to
+the UGV-only baseline by 14.30% to 17.97% on average
+on large maps, with larger improvements as the UA V
+speed increases.
+The remainder of this paper is organized as follows:
+Section II reviews prior work on the Canadian Traveller
+Problem and cooperative multi-robot path planning under
+uncertainty. Section III presents our general UGV–UA V safe-
+path planning problem formulation, including the graph model,
+edge status uncertainty, and subproblems. Section IV intro-
+duces the simplified disjoint-paths model used for worst-
+case analysis and derives the UGV-only competitive ratio
+bound. Section V analyzes the cooperative UGV–UA V case
+under the same model. Section VI introduces our optimal
+partitioning algorithm for UA V-assisted inspection in general
+graphs. Section VII describes the algorithm implementation
+with a complexity analysis. Section VIII reports simulation
+results on OpenStreetMap road networks with randomized
+blockages, and Section IX concludes with a summary and
+directions for future work.
+II. R ELATED WORK
+A. Canadian Traveller Problem (CTP)
+The Canadian Traveller Problem (CTP), introduced by Pa-
+padimitriou and Yannakakis [4], models online path planning
+in graphs with unknown edge availability. In this problem, a
+traveler must move from a start vertex s to a goal vertex g,
+where some edges may be blocked, and the status of each
+edge is revealed only when the traveler attempts to use it. For
+general graphs, it is PSPACE-complete to achieve a bounded
+competitive ratio for this problem, and the stochastic version
+has been shown to be #P-hard.
+The CTP can be viewed as a stochastic shortest path prob-
+lem with recourse [12]; recourse refers to the ability to adjust
+or modify a decision when new information is revealed. Many
+CTP strategies repeatedly update the graph when blockages
+are discovered (e.g., by deleting blocked edges) and then
+recompute shortest paths from the traveler’s current location
+to the goal g. This connects practical CTP implementations to
+dynamic graph algorithms for shortest-path computation under
+edge updates [13, 14].
+Several important extensions of the original CTP have been
+studied [5, 8, 15, 10]. One of them is k-CTP [5], where no
+more than k edges in the graph may be blocked. Westphal [10]
+showed that no deterministic online strategy can achieve a
+competitive ratio smaller than 2k + 1, and the lower bound
+for any randomized online algorithm is k + 1. Later, Bender
+and Westphal [16] proved that even if all s-g paths are node-
+disjoint paths, the lower bound is still the same. Fried et
+al. [15] provided a detailed analysis of the computational
+complexity of various CTP variants, consolidating hardness
+results across multiple formulations. All the above studies of
+CTP restrict attention to a single ground vehicle. In contrast,
+our work explores extensions of the CTP involving a heteroge-
+neous cooperating team of a UGV and a UA V , and introduces
+a more realistic sensor observation model where blockages are
+discovered only when a robot reaches the damaged point of
+an edge.
+B. UGV-UAV Cooperation
+UGV-UA V cooperation [1, 2, 3] has been explored in
+robotics for tasks such as target tracking, exploration, and
+search and rescue, but not in the context of the original
+CTP. Bhadoriya et al. [17] studied assisted UGV-UA V path
+planning in stochastic networks, where the UA V inspects the
+most critical edges with candidates from the UGV’s k-shortest
+paths. Their model assumes travel costs are random variables,
+but that all edges remain passable. This may not reflect real-
+world scenarios where some edges are completely impassable.
+CTP with remote sensing considers the use of a remote sensor
+to minimize the expected travel cost of the vehicle [8] but
+similarly relies on prior knowledge of edge-damage probabili-
+ties, which is often unavailable in post-disaster activities. Our
+recent work [18] studied the Dynamic UGV-UA V Cooperative
+Path Planning problem, in which one UGV is assisted by one
+or more UA Vs in an uncertain road network with potentially
+impassible edges. It proposed and evaluated several UA V
+inspection strategies, including a bidirectional strategy, and
+showed that UA V inspection can reduce the UGV’s travel
+time. However, it was primarily an empirical study and did
+not provide worst-case competitive ratio guarantees.
+C. Line Coverage and Inspection Problems
+When the UGV identifies a candidate shortest path to the
+goal, the UA V can assist by inspecting edges along that path.
+We need to plan how to traverse all required edges of a path
+efficiently. Such problems are related to arc routing and line
+coverage problems [19, 20], which studies how to cover all
+required edges in a graph with minimum cost.
+While these formulations address efficient edge coverage,
+they do not consider heterogeneous cooperation or the parti-
+tioning of inspection tasks between multiple agents. Since our
+
+
+--- PAGE 3 ---
+subproblems are specialized to the case where the required
+edges form a simple path, we show that inspection can be
+divided optimally between the UGV and UA V in polynomial
+time.
+III. P ROBLEM FORMULATION
+The task is for the UGV to travel from start vertex s
+to goal vertex g in a graph G with UA V assistance to
+minimize the UGV’s total travel time under unknown edge
+traversability conditions. For a candidate shortest path Pi =
+⟨u0, . . . , um = g⟩ at planning step i, we reduce the problem
+into two subproblems:
+1) UGV-UA V Path Partitioning (Subproblem 1): Choose a
+vertex uj that partitions Pi into a UGV prefix P UGV
+i =
+⟨u0, . . . , uj⟩ and a UA V suffix P UA V
+i = ⟨uj, . . . , um⟩,
+with the UGV traversing the prefix while the UA V
+inspects the suffix.
+2) UA V Inspection of a Subpath (Subproblem 2): Given uj
+and the suffix, compute an optimal UA V plan (including
+initial transit and necessary deadheading) that inspects
+all suffix edges in minimum time.
+A. Graph Model
+We represent the road network as a weighted undirected
+graph G = (V, E, w), where V is the set of vertices, E ⊆ V ×
+V is the set of edges (i.e., road segments), and w : E → R+
+assigns each edge a positive length. A start vertex s ∈ V and
+a goal vertex g ∈ V are designated. The length of the shortest
+feasible path from s to g in G is denoted by L∗.
+B. UGV and UAV Motion
+The UGV is restricted to move along edges of the graph G
+at constant speed vG > 0. The UA V , on the other hand, flies
+in continuous 2D space at a constant altitude with a constant
+speed vA > 0, and can deadhead (i.e., fly directly) between
+any pair of vertices, and inspect edges by flying over them.
+C. Edge Status and Inspection
+Each edge e ∈ E may be either open or blocked. The status
+of an edge is unknown until it is inspected by either the UGV
+or the UA V . An edge can be blocked at any point along its
+length.
+a) UGV traversal: If the UGV is at vertex u and attempts
+to traverse an edge e = ( u, v) that is blocked, it can only
+discover the blockage after reaching the obstruction. In this
+case, the UGV must return to u before finding a new route. If
+d is the distance from u to the obstruction along e, the travel
+cost of this failed attempt is 2d.
+b) UAV inspection: The UA V inspects an edge by flying
+over its full length, and detects any blockage during the flight.
+Whether the edge is blocked or open, we assume the UA V
+completes traversal of the edge. Upon reaching the opposite
+vertex, the UA V communicates the edge status to the UGV ,
+enabling the UGV to reroute without physically attempting
+traversal of a blocked edge.
+The cooperative path planning problem for a UGV-UA V
+team in general graphs with blockages is challenging because
+the set of damaged edges and the positions of the damaged
+points are unknown in advance, and every inspection decision
+changes the subsequent positions of both robots. Our online
+algorithm therefore repeatedly computes a candidate shortest
+path to the goal using the currently known graph. For each
+candidate path, the UGV and UA V cooperate to inspect the
+path: the UGV is assigned a prefix of the path, while the
+UA V is assigned a suffix. This motivates the following two
+subproblems.
+D. Subproblem 1: UGV-UAV Path Partitioning
+Suppose that at planning step i, a blockage has been
+discovered on the current UGV candidate path, either by the
+UGV or by the UA V . The discovered blocked edge is removed
+from the currently known graph, and the UGV replans from its
+current vertex. Let xi
+G denote the UGV’s current vertex at this
+replanning step, and let Pi = ⟨u0 = xi
+G, u1, u2, . . . , um = g⟩
+be the new candidate shortest path from xi
+G to the goal g, with
+edge sequence EPi = {er}m
+r=1 with er = ( ur−1, ur). In the
+disjoint-path worst-case analysis, the UGV returns to the start
+before attempting the next path and xi
+G = s. In the general
+graph algorithm, however, xi
+G may be any vertex reached by
+the UGV during execution.
+We partition the path Pi between the UGV and UA V by
+selecting a split index j ∈ {0, . . . , m} and assigning the path
+prefix P UGV
+i = ⟨u0, . . . , uj⟩ to the UGV , and the path suffix
+P UA V
+i = ⟨uj, . . . , um⟩ to the UA V .
+The UGV traverses and inspects the prefix of Pi, while
+the UA V inspects its suffix. Define the prefix length S(j) =Pj
+r=1 w(er), with S(0) = 0 . Let τ i
+G denote the time before
+the UGV can begin traversing the newly selected path Pi,
+such as the time needed to return from a discovered damage
+point to the most recently visited vertex or to wait for the
+UA V to finish its current edge traversal and communicate
+inspection results. Then the total UGV time to inspect its
+assigned prefix is TUGV(j) = τ i
+G + S(j)
+vG
+. Let T ⋆
+UA V(j) denote
+the minimum inspection time for the UA V to cover the suffix
+P UA V
+i (j) (which is computed by solving subproblem 2).
+To summarize, for path Pi, we seek the split that balances
+the two inspection tasks:
+j⋆ = arg min
+j∈{0,...,m}
+max{TUGV(j), T ⋆
+UA V(j)}.
+Figure 1 shows an example of subproblem 1 when we need
+to find a vertex u⋆
+j to divide the path Pi, and assign the path
+prefix to the UGV and the path suffix to the UA V .
+E. Subproblem 2: UAV Inspection of a Subpath
+Once a split index j is chosen, the UA V is assigned the
+suffix P UA V
+i = ⟨uj, uj+1, . . . , um = g⟩, with edge sequence
+ER = {(ur−1, ur)}m
+r=j+1. Let ℓ = m − j and relabel this
+path suffix as a path R = ⟨v0 = uj, v1, . . . , vℓ = um = g⟩,
+with edges ER = {(vr−1, vr)}ℓ
+r=1. ER is the set of required
+edges that the UA V must inspect to reveal their status so that
+the UGV can continue or reroute its path.
+
+
+--- PAGE 4 ---
+xG
+UGV
+xA
+UA Vu0
+u1
+u∗
+j um−2
+um−1
+um
+Fig. 1: Illustration of UA V and UGV cooperative inspection of
+a path ⟨u0, ...um⟩. The UGV path (red) and UA V path (blue)
+share a split point u∗
+j . Dashed lines represent a path segment
+that may contain multiple nodes.
+a) Motion graph for the UAV: Since the UA V can fly
+directly between any two vertices, its permitted motion is
+represented by a complete graph GA = ( VA, EA), VA =
+{xA, v0, v1, . . . , vℓ}, where xA ∈ V is the UA V’s current
+position. Each edge (p, q) ∈ EA has a weight
+wA(p, q) =
+
+
+
+w(p, q), if (p, q) ∈ E,
+d(p, q), if (p, q) /∈ E,
+where w(p, q) is the original road-network weight in G, and
+d(p, q) is the Euclidean distance between p and q. The time
+for the UA V to traverse (p, q) is wA(p, q)/vA.
+b) Required edges: The UA V must inspect all edges
+of the path suffix ER, each of which must be flown over
+completely.
+c) Cost components: The UA V’s total inspection time
+consists of three parts:
+1) Initial transit: Transit time from current position xA to
+a chosen start vertex vq ∈ {v0, . . . , vℓ},
+Tinit(xA, vq) = wA(xA, vq)
+vA
+.
+2) Inspection cost: Time to inspect every required edge in
+ER, giving
+Tinspect = LR
+vA
+, where L R =
+ℓX
+r=1
+w(vr−1, vr).
+3) Deadheading to inspect R: Transit time for additional
+traversal of R to reposition the UA V to cover all required
+edges. For an inspection walk γ starting at vq, let
+D(vq, γ) denote this extra deadheading length. (A walk
+is a sequence of adjacent vertices and edges where
+vertices or edges could be repeated). The corresponding
+time is
+Tdead(vq, γ) = D(vq, γ)
+vA
+.
+d) Optimization problem: The total UA V time is
+TUA V(j, xA, vq, γ) = Tinit(xA, vq) + Tinspect + Tdead(vq, γ).
+To find vq and γ, the optimization problem is
+T ⋆
+UA V(j, xA, vq, γ) = min
+vq
+min
+γ∈W(vq)
+n
+Tinit(xA, vq)+
++Tinspect + Tdead(vq, γ)
+o
+,
+(1)
+where γ ∈ W (vq) and W(vq) is the set of feasible inspection
+walks on ER starting at vq and covering all required edges
+ER.
+UA V
+xA
+v0v1
+v2
+v3 v4
+v5
+Fig. 2: Illustration of the optimal plan for the UA V to inspect
+path R = ⟨v0, v1, . . . , v5⟩. Dashed lines represent the initial
+transit path, solid lines represent the required inspection path,
+and dotted lines represent the deadheading paths.
+Figure 2 gives an example of the optimal plan for the UA V
+to inspect the path R = ⟨v0, v1, . . . , v5⟩ when the UA V goes to
+v2 first, inspects two edges (v2, v1), (v1, v0), deadheads along
+(v0, v5), continues inspection of edges (v5, v4), (v4, v3), and
+(v3, v2). In this case, the UA V will stop at v2.
+IV. UGV- ONLY: WORST-C ASE ANALYSIS
+We now introduce the simplified theoretical model used
+for the worst-case analysis. The assumptions in this section
+are introduced for proving competitive ratio bounds for UGV
+worst-case travel time. These assumptions are not used in the
+Optimal Partition algorithm or in the experiments on real road
+networks.
+We first consider the case of a UGV alone without UA V
+support, focusing on graphs where k disjoint paths connect s
+and g. The UGV must travel from s to g, as in the original
+Canadian Traveller Problem. We derive a competitive ratio of
+2k − 1.
+s g
+P1
+P2
+P3
+P4
+UGV
+UA V atxA
+Fig. 3: Illustration of a graph with disjoint paths.
+A. Disjoint Paths Setting
+We first focus on the case where s and g are connected by k
+disjoint paths P = {P1, P2, . . . , Pk}, P i ∩Pj = {s, g}(∀i ̸=
+j), with paths sorted by their lengths so L1 ≤ L2 ≤ · · · ≤ Lk.
+See Figure 3.
+
+
+--- PAGE 5 ---
+B. Adversary Model
+We extend the adversary model from the original Canadian
+Traveller Problem [4]. The adversary selects which edges are
+blocked and where, prior to the start of robot motion, with the
+objective of maximizing the UGV’s travel cost before reaching
+g. To cause the worst case for k disjoint paths, the adversary
+blocks the final edge of each of the first (k − 1) paths near
+g, forcing the UGV to repeatedly traverse and backtrack on
+these paths until reaching the kth (i.e., longest) path.
+C. Competitive Ratio
+Let π denote a UGV-only or cooperative UGV–UA V strat-
+egy. The total travel time of the UGV under π and a given
+instance I of blocked edges is denoted TU GV (π, I). Our goal
+is to design a strategy that minimizes TU GV . The worst-case
+performance of π over all instances can also be characterized
+by the competitive ratio
+ρ(π) = sup
+{I}
+TU GV (π, I)
+L∗(I)/vG
+where L∗(I) is the length of the shortest feasible s-g path in
+instance I.
+D. Shortest-First Strategy
+Let P = {P1, . . . , Pk} be the disjoint s–g paths with lengths
+L1 ≤ L2 ≤ · · · ≤ Lk and let S =Pk
+i=1 Li.
+Lemma 1: Among all permutations of P, attempting paths
+in nondecreasing length order P1, P2, . . . , Pk minimizes the
+UGV’s worst-case travel cost.
+Proof: For any order σ, an adversary can block the first
+k − 1 attempted paths near g, causing the UGV to backtrack,
+and leave the last attempted path open, forcing cost
+Cσ = 2
+k−1X
+i=1
+Lσ(i) + Lσ(k) = 2 S − Lσ(k).
+The factor of 2 appears because once a blockage is detected,
+the UGV must return to the start s before attempting another
+path. Since S is fixed, this quantity is minimized when Lσ(k)
+is as large as possible; for any i < k ,
+(2S − Li) − (2S − Lk) = Lk − Li ≥ 0,
+so placing Pk last gives the smallest cost. Hence, the shortest-
+first strategy minimizes worst-case travel.
+We therefore use the shortest-first order P1, P2, . . . , Pk for
+the UGV . An adversary that knows this policy maximizes
+wasted exploration by blocking the last edge of P1, . . . , Pk−1
+(as close to g as possible) and leaving Pk open, yielding the
+worst-case cost
+C ∗ = 2
+k−1X
+i=1
+Li + Lk = 2 S − Lk.
+E. Competitive Ratio of Shortest-First Strategy
+In the shortest-first strategy, the UGV attempts
+P1, P2, . . . , Pk in nondecreasing length order. The adversary
+chooses an instance by deciding which paths to block and,
+for each blocked path, the location of the blockage. Since the
+paths are disjoint, attempting a path Pi reveals no information
+about any other path. Moreover, for any blocked path Pi,
+placing the blockage as close to g as possible maximizes the
+UGV’s wasted travel on that path. Hence, in the worst case,
+we may assume each blocked path is blocked at its last edge
+(at a small distance ϵi from g).
+Let j ∈ { 1, . . . , k} be the index of the first open path in
+the shortest-first order, i.e., P1, . . . , Pj−1 are blocked and Pj
+is open. Then the UGV traverses each blocked path nearly to
+g and returns to s, and finally traverses Pj once to reach g.
+Therefore, the UGV travel time is
+TUGV(j) = 2Pj−1
+i=1 (Li − ϵi) + Lj
+vG
+≈ 2Pj−1
+i=1 Li + Lj
+vG
+.
+The offline optimum, with full knowledge of the environment,
+takes the shortest open path, which in this instance is Pj, with
+time Lj/vG. Hence, the competitive ratio of shortest-first is
+ρ = sup
+instances
+TUGV
+OPT = max
+1≤j≤k
+TUGV(j)
+Lj/vG
+≤ max
+1≤j≤k
+2Pj−1
+i=1 Li + Lj
+Lj
+= max
+1≤j≤k
+ 
+1 + 2
+Pj−1
+i=1 Li
+Lj
+!
+Because Li ≤ Lj for all i < j , we have Pj−1
+i=1 Li ≤ (j −
+1)Lj, and thus
+ρ ≤ max
+1≤j≤k
+ 
+1 + 2(j − 1)
+
+= max
+1≤j≤k
+(2j − 1) = 2 k − 1.
+The bound is tight. Consider a graph with paths of equal-
+length L1 = · · · = Lk = L and an adversary that blocks
+P1, . . . , Pk−1 at their last edges and leaves only Pk open.
+Then j = k and
+ρ = 2Pk−1
+i=1 Li + Lk
+Lk
+= 2(k − 1)L + L
+L = 2k − 1.
+Therefore, the competitive ratio of the shortest-first strategy is
+exactly 2k − 1.
+V. C OOPERATIVE UGV–UAV: WORST-C ASE ANALYSIS
+We now analyze the cooperative case in which a UA V scout
+assists the UGV . The intuition is that while the UGV traverses
+a prefix of a path, the UA V can simultaneously inspect its
+suffix to reduce the UGV’s wasted backtracking.
+We use the same disjoint-paths and oblivious adversary
+model introduced in Section IV. However, here the adversary,
+knowing the joint strategy of the UGV and UA V , can always
+place blockages at locations that force the robots to completely
+inspect each path before it is declared as blocked. Thus, in the
+worst case, each attempted path Pi must still be fully inspected
+by the team. We additionally assume, in this section only, that
+the UA V’s initial transit and deadheading costs are negligible
+in order to obtain a clean analytical bound. These costs are
+explicitly included later in the Optimal Partition algorithm.
+
+
+--- PAGE 6 ---
+A. Setup
+Let P1, . . . , Pk be the k disjoint s–g paths ordered by length
+L1 ≤ L2 ≤ · · · ≤ Lk. Knowing the UGV–UA V strategy, the
+adversary can place the blockage so that neither robot can
+terminate early; i.e., both the prefix (UGV) and suffix (UA V)
+must be inspected in full.
+B. Cost of a Blocked Path
+Consider a blocked path Pi with length Li. The UGV
+and UA V may divide the inspection in various ways (e.g.,
+prefix/suffix, UA V moving forward from s, UA V moving
+backward from g, or UA V starting in the middle). Yet, since
+the adversary knows the strategy, they can always place the
+blockage so that the entire path Pi must be inspected before
+it is declared blocked. The benefit of cooperation is that the
+workload is shared: the UGV need not inspect the entire path,
+as the UA V covers part of it. If the UGV alone inspectsPi, the
+time is Li/vG. If the UGV and UA V inspect disjoint segments
+in parallel, the time is Li/(vG + vA), so reducing the UGV’s
+portion of the cost in proportion to the speed ratio vG
+vG+vA
+.
+Formally, the UGV’s travel distance for blocked path Pi is
+2vG
+vG+vA
+Li, compared to 2Li in the UGV-only case.
+C. Total Time Under Shortest-First Cooperation
+If the first open path is Pj, then the UGV incurs the above
+blocked-path cost for P1, . . . , Pj−1 and then traverses Pj to
+reach g. Hence, the UGV travel time is
+TUGV–UA V(j) =
+j−1X
+i=1
+2Li
+vG + vA
++ Lj
+vG
+The offline optimum, knowing the instance, directly uses
+the shortest open path, which in this construction is Pj, with
+time OPT(j) = Lj/vG.
+D. Competitive Ratio
+Using the shortest-first cooperative strategy, the competitive
+ratio is the maximum over all adversarial instances, or equiv-
+alently, over all possible indices j of the first open path:
+ρUGV–UA V = sup
+instances
+TUGV–UA V
+OPT = max
+1≤j≤k
+TUGV–UA V(j)
+Lj/vG
+= max
+1≤j≤k
+ 
+vG
+Lj
+j−1X
+i=1
+2Li
+vG + vA
++ 1
+!
+= max
+1≤j≤k
+ 
+1 + 2vG
+vG + vA
+Pj−1
+i=1 Li
+Lj
+!
+.
+Since Li ≤ Lj for all i < j , we have Pj−1
+i=1 Li ≤ (j − 1)Lj,
+and therefore
+ρUGV–UA V ≤ max
+1≤j≤k
+
+1 + 2vG
+vG + vA
+(j − 1)
+
+= 1 + 2vG
+vG + vA
+(k − 1) = 2( k − 1) vG
+vG + vA
++ 1.
+The bound is tight: if L1 = · · · = Lk, the adversary blocks
+P1, . . . , Pk−1 (forcing full path inspection) and leaves only Pk
+open, then equality holds.
+Theorem 2: In the disjoint-path Canadian Traveller Prob-
+lem under the simplifying assumption that the UA V’s initial
+transit and deadheading costs are negligible, if a UA V assists
+the UGV and adversarially placed blockages force complete
+inspection of each attempted path, the worst-case competitive
+ratio is
+ρUGV–UA V= 2(k − 1) vG
+vG + vA
++ 1.
+Remark: The simplifying assumption is made only to
+obtain a clean analytical bound. In Section VI, we show how
+the UA V actively chooses its starting point and inspection plan
+to minimize initial transit and deadheading costs, to minimize
+its travel costs in practice.
+VI. O PTIMAL UAV INSPECTION OF A PATH
+(SUBPROBLEM 2)
+We now consider computing the path for a UA V to inspect
+a given path suffix in a general graph G. Let R = ⟨v0, . . . , vℓ⟩
+denote the path suffix for the UA V to inspect. It has a vertex set
+VR = {v0, . . . , vℓ}, required edge set ER = {(vr−1, vr)}ℓ
+r=1,
+and total length LR =Pℓ
+r=1 w(vr−1, vr).
+The UA V begins at xA ∈ V , flies on the complete motion
+graph GA with edge costs wA, and its total time is
+TUA V(xA, vq, γ) = Tinit(xA, vq) + Tinspect + Tdead(vq, γ)
+= wA(xA, vq)
+vA
++ LR
+vA
++ D(vq, γ)
+vA
+where vq ∈ VR is the chosen start vertex on R and D(vq, γ)
+is the deadheading along R incurred by the inspection walk
+γ beyond the mandatory length LR of required edges.
+A. T -join Formulation for Minimum Deadheading
+To inspect all edges of the required inspection subgraph
+H = (VR, ER) induced by R, the UA V may need to perform
+deadheading on edges in the motion graph GA. This setting
+is closely related to the Chinese Postman Problem [21, 22],
+except that our inspection walk is allowed to start and stop
+at different vertices and the additional edges are chosen from
+GA. We compute the minimum deadheading needed to realize
+such an inspection walk using a minimum-weight T -join [22].
+Let T ⊆ V be a subset of vertices of the graph G =
+(V, E, w). A T -join is a subset of edges J ⊆ EA such that, in
+the graph (V, J ), every vertex in T has odd degree, while all
+other vertices have even degree. Equivalently, adding the set J
+flips the degree parity of exactly the vertices in T . By carefully
+choosing T , we can augment the required inspection subgraph
+by forming H ′ = ( VR, E R ∪ J), where J represents the
+deadheading edges. The graph H ′ admits an Euler trail from
+a predetermined start vertex vi to a predetermined vj when its
+odd-degree vertices are exactly {vi, vj} (in the special case
+vi = vj, all vertices have even degree). Therefore, choosing
+T to enforce the appropriate parity condition and minimizing
+deadheading reduces to the minimum-weight T -join problem.
+Figure 4 provides an example of the T-join problem when
+the start vertex is v2 and the stop vertex is vℓ. In the original
+path R, all interior vertices (i.e., v1, v2) have even degree,
+
+
+--- PAGE 7 ---
+while the endpoints v0, vℓ have odd degree. If we want the
+final Eulerian path to start at v2 and end at vℓ, the degree
+of all vertices except v2 and vℓ has to be even. So we need
+to flip the degree of the two vertices v2 and v0, that is, set
+T = {v0, v2}. To achieve this optimally, we add a shortest path
+(i.e., a deadheading edge) between v0 and v2 to the original
+graph, forming a T-join that enables an Eulerian inspection
+path.
+v0 v1 v2 vℓ
+(a) Required path R with endpoints of odd degree.
+v0 v1 v2 vℓ
+(b) The shaded vertices form the set T = {v0, v2} of vertices
+whose degree has to be flipped if the UA V starts atv2 and stops
+at vℓ.
+v0 v1 v2 vℓ
+(c) Adding the edge J (dashed) makes the graph Eulerian.
+Fig. 4: Illustration of the T-join problem to create an Eulerian
+path when the start and the stop vertices are determined.
+B. Selecting a Start Vertex for UAV Inspection
+The UA V’s current position influences the start vertex
+selected in R for the optimal inspection plan. This affects
+the initial transit and deadheading costs also. Consider R =
+⟨v0, v1, . . . , v5⟩ in Figure 5. If the UA V’s position is x1, the
+optimal path will start at v2, and use one deadheading edge
+(v0, v5). But if the UA V’s position isx2, the optimal path will
+start at v0 and stop at v5, without requiring any deadheading
+edges.
+x1
+x2
+x3
+v0v1
+v2
+v3 v4
+v5
+Fig. 5: Illustrating the three cases for the UA V’s current
+position.
+1) Case 1: Start at v0: If the UA V starts at v0, the optimal
+inspection walk is a single sweep from v0 to vℓ. No additional
+deadheading edges are required, hence D(v0, γ) = 0 , and
+TUA V(xA, v0, γ⋆) = wA(xA, v0)
+vA
++ LR
+vA
+.
+2) Case 2: Start at vℓ: Symmetrically, if the UA V starts at
+vℓ, the optimal walk is a single sweep from vℓ to v0, yielding
+D(vl, γ) = 0 and
+TUA V(xA, vℓ, γ⋆) = wA(xA, vℓ)
+vA
++ LR
+vA
+.
+3) Case 3: Start at an interior vertex vi (0 < i < ℓ ):
+When the UA V starts at an interior vertex vi, this start vertex
+becomes one of the two odd-degree vertices required for an
+Eulerian trail. Let us examine the choice of stop vertex:
+• Case 3.1 - Stop at v0: Here, the set of vertices whose
+degree must be flipped is T = {vi, vℓ}. The minimum-
+weight T -join corresponds to the shortest path connecting
+vi and vℓ, with cost wA(vi, vℓ), which determines the
+optimal additional deadheading D(v0, γ).
+• Case 3.2 - Stop at vℓ: Symmetrically, T = {vi, v0},
+and the minimum-weight T -join is the shortest path
+connecting vi and v0 with cost wA(v0, vi).
+• Case 3.3 - Stop at vi (return to start): In this case,
+T = {v0, vℓ}, and the minimum-weight T -join is the
+shortest path connecting the endpoints v0 and vℓ or or
+wA(v0, vℓ).
+• Case 3.4 - Stop at any other vertex vj /∈ { v0, vi, vℓ}:
+Then T = {v0, vℓ, vi, vj}, and the minimum-weight T -
+join involves at least two edges. By the properties of T -
+joins, its total weight is strictly larger than any of the three
+previous cases, making such a stop vertex suboptimal.
+Table I enumerates all possible ways to construct a T -
+join when the UA V starts at an interior vertex vi and
+stops at a vertex vj /∈ { v0, vi, vℓ}, forming the set
+T = {v0, vi, vj, vℓ}. Each case requires adding at least
+two deadheading edges to pair off the four vertices.
+However, in every configuration, the total deadheading
+cost exceeds that of a simpler T -join involving only one
+additional edge, such as connecting (v0, vi), (vi, vℓ), or
+(v0, vℓ) individually. Therefore, any strategy that stops at
+vj /∈ { v0, vi, vℓ} is suboptimal, and the optimal solution
+must involve stopping at one of the three special vertices:
+the same start vertex vi, or one of the endpoints v0 or vℓ.
+TABLE I: All possible ways to add deadheading for the set
+T = {v0, vi, vj, vℓ}.
+Deadheading edges Cost
+(v0, vi), (vj , vℓ) wA(v0, vi) + wA(vj , vℓ) > w A(v0, vi)
+(v0, vj ), (vi, vℓ) wA(v0, vj ) + wA(vi, vℓ) > w A(vi, vℓ)
+(v0, vℓ), (vi, vj ) wA(v0, vℓ) + wA(vi, vj ) > w A(v0, vℓ)
+VII. O PTIMAL PARTITION ALGORITHM
+We now present an optimal algorithm to efficiently partition
+the shortest path in general graphs (Algorithm 1), and analyze
+its computational complexity.
+When the UGV or UA V detects a blockage on the current
+shortest path, the UGV computes a new shortest path from its
+current position xG. We must then compute the optimal split
+index j⋆ that minimizes the maximum of two costs: the UGV
+inspection time for the prefix and the UA V inspection time for
+
+
+--- PAGE 8 ---
+the suffix. That is,
+j⋆ = arg min
+j∈{0,...,m}
+max{TUGV(j), T ⋆
+UA V(j)}.
+Algorithm 1 Optimal Partition for UGV-UA V Path Inspection
+Input: Path P = ⟨u0, u1, . . . , um⟩ with edge weights
+w(ur−1, ur)
+Input: UA V current position xA, speeds vG, vA, and UGV
+return time τ i
+G
+Output: Optimal split index j⋆
+1: for j = 0 to m do
+2: S(j) ←Pj
+r=1 w(ur−1, ur) ▷ Prefix length
+3: TUGV(j) ← τ i
+G + S(j)/vG
+4: Define suffix R = ⟨uj, uj+1, . . . , um⟩
+5: Compute T ⋆
+UA V(j) using Eq. (1)
+6: T (j) ← max(TUGV(j), T ⋆
+UA V(j))
+7: end for
+8: j⋆ ← arg minj T (j)
+9: return j⋆
+A. Complexity Analysis
+Let m be the number of edges in the path P =
+⟨u0, u1, . . . , um⟩, where P is the shortest path from the UGV’s
+current location to the goal vertex g.
+• The prefix cost TUGV(j): it can be computed in O(1)
+time per j using prefix sums, after an initial O(m)
+precomputation.
+• The suffix cost T ⋆
+UA V(j): For each split index j, we
+must compute the optimal UA V inspection time over the
+suffix subpath R = ⟨uj, uj+1, . . . , um⟩. This reduces to
+the minimum-weight T -join problem, where we search
+for the best choice of start and stop vertices for the UA V .
+Specifically, we consider three cases (Section VI-B):
+1) Stopping at uj (one endpoint),
+2) Stopping at um (the other endpoint),
+3) Returning to the same interior start vertex ui with
+j < i < m .
+For each case, the deadheading distance is the Euclidean
+distance, computed in constant time per pair. To compute
+the best inspection path, we iterate over all candidate
+starting vertices in the suffix R, of which there are at
+most m − j + 1. Therefore, the total time to compute
+T ⋆
+UA V(j) is O(m − j + 1) = O(m).
+Total cost: The algorithm evaluates m + 1 candidate splits.
+For each split index j, computing the prefix cost takes constant
+time, and computing the suffix cost takesO(m). Thus, the total
+runtime is mX
+j=0
+O(m) = O(m2).
+VIII. R ESULTS
+A. Datasets
+We conducted experiments on the Line Coverage [20]
+dataset, which is derived from OpenStreetMap road networks
+of the 50 most populous cities worldwide. Each map is
+represented at two spatial scales: a small area of size 1 km
+× 1 km, and a large area of size 3 km × 3 km. The 50
+small road network graphs have, on average, 334.7 vertices
+and 371.0 edges, while the 50 large road network graphs have,
+on average, 1813.4 vertices and 1897.4 edges.
+Fig. 6: Representative large road network graph from the
+Tokyo map in the Line Coverage dataset. The graph contains
+2,171 vertices and 2,323 edges.
+Figure 6 shows a representative large road network graph
+from Tokyo. For each road network, we generate 50 unique
+instances by randomly selecting start and goal nodes for the
+UGV , as well as a random start node for the UA V . We ensure
+that at least one viable path exists between the UGV’s start
+and goal nodes. We fix the UGV speed vG to 20 m/s and
+evaluate the UA V at three speeds vA ∈ {20, 30, 40} m/s.
+For the experiments, we assume that:
+• For each blocked edge, the damaged point is sampled
+randomly along the edge to model uncertain road damage
+locations.
+• The UGV and UA V can only send or receive information
+about damaged points when they are at a vertex.
+• Path reversals for the UGV and UA V are permitted only
+at vertices and damage points. Hence, the UA V cannot
+halt at mid-edge. If it is already traversing an edge when
+the UGV encounters a damaged point, it must continue
+to the next vertex, which may require the UGV to wait
+after it comes back to the most recently visited vertex.
+B. Strategies
+We compared the following strategies:
+1) Full Observation: The UGV has perfect knowledge of
+damaged and safe edges. This case serves as a lower
+bound for the problem.
+2) UGV Only: The UGV repeatedly computes shortest
+paths based on its partial knowledge. When it encounters
+
+
+--- PAGE 9 ---
+a damaged edge, it returns to the last visited vertex and
+replans a new path.
+3) UA V Bidirectional:After the UGV selects a new short-
+est path, the UA V inspects that path backwards from the
+last uninspected endpoint on the path, thereby assisting
+in inspecting the UGV’s current path.
+4) Optimal Partition: Our proposed strategy partitions the
+inspection task between the UA V and UGV optimally
+after the UGV’s path is selected.
+C. Results
+To provide a representative overview, we report detailed
+results for 10 major cities with a vG:vA speed ratio of
+20:40. These cities are the two most populous cities from
+five continents: Tokyo and Delhi (Asia), Lagos and Cairo
+(Africa), Moscow and Istanbul (Europe), Mexico City and
+New York (North America), and S ˜ao Paulo and Buenos Aires
+(South America). These cities span diverse geographies and
+road network structures, making them suitable benchmarks for
+evaluating the performance of strategies.
+Tables II and III summarize the average UGV traversal
+times for the selected cities. In nearly all cases, the Optimal
+Partition strategy outperforms both the UGV-only and UA V
+Bidirectional strategies. The full results for all 50 cities and
+all speed settings are reported in the supplementary material.
+TABLE II: Average UGV traversal time (in seconds) for ten
+representative small maps with vG:vA at 20:40 m/s.
+Full Obs. UGV-only Bidir. Optimal Partition
+Tokyo 41.851 57.929 53.458 51.458
+Delhi 57.040 80.874 69.492 66.239
+Lagos 46.471 78.890 70.653 55.944
+Cairo 43.498 67.404 54.422 49.539
+Moscow 39.719 52.212 49.359 45.743
+Istanbul 49.104 82.663 78.560 63.820
+Mexico City 53.809 85.499 84.243 69.002
+New York 39.116 54.794 50.185 45.515
+Sao Paulo 42.558 65.610 58.315 51.542
+Buenos Aires 49.236 69.212 63.288 58.399
+TABLE III: Average UGV traversal time (in seconds) for ten
+representative large maps with vG:vA at 20:40 m/s.
+Full Obs. UGV-only Bidir. Optimal Partition
+Tokyo 127.992 201.025 187.344 149.688
+Delhi 133.553 184.324 161.905 151.423
+Lagos 155.460 206.360 180.240 178.965
+Cairo 140.656 200.970 188.795 159.126
+Moscow 182.203 202.529 200.611 200.220
+Istanbul 220.729 277.356 272.065 238.611
+Mexico City 153.582 220.373 220.172 198.041
+New York 147.011 192.929 176.034 162.174
+Sao Paulo 136.393 186.323 167.940 158.571
+Buenos Aires 152.827 184.308 171.515 165.561
+Table IV reports the average UGV travel-time reduction
+of Optimal Partition relative to the UGV-only baseline in all
+three speed settings in both small and large maps. The results
+show that Optimal Partition consistently improves UGV travel
+time across all tested speed settings. The improvement in these
+general graphs also increases as the UA V becomes faster.
+TABLE IV: Average UGV travel-time reduction of Optimal
+Partition relative to UGV-only at different UGV:UA V speed
+ratios. Here vG is 20 m/s and vA ∈ {20, 30, 40} m/s.
+Map size 20:20 20:30 20:40
+Small maps 7.05% 10.94% 12.87%
+Large maps 14.30% 16.39% 17.97%
+D. Limitations and Discussion
+Our implementation assumes that the UGV and UA V ex-
+change blockage information only when the transmitting or
+receiving robot is at a graph vertex, and that the UA V com-
+pletes traversal of its current edge before reporting inspection
+results. These assumptions simplify event handling because the
+graph does not need to be modified by inserting new vertices
+at discovered blockage points. However, they can introduce
+additional waiting time and may reduce the benefit of UA V
+assistance in some instances. This explains rare cases in which
+UGV-only slightly outperforms Optimal Partition.
+IX. C ONCLUSION AND FUTURE WORK
+We studied the problem of shortest path planning for a
+UGV with cooperative inspection by a UA V in an uncertain
+environment, where some edges in the road network may
+be blocked. Our formulation extends the original Canadian
+Traveller Problem by incorporating UA V assistance to reduce
+the UGV’s travel time to reach the goal. Our analysis for
+graphs with k disjoint paths shows that the competitive ratio
+reduces from 2k−1 for a UGV to 2(k−1) vG
+vG+vA
++1 for a UGV
+with UA V assistance. We introduced an optimal partitioning
+strategy that assigns edge inspection tasks between the UGV
+and UA V along a candidate path, and presented an efficient
+algorithm to compute both the optimal split point and the
+corresponding UA V inspection plan. The algorithm has a time
+complexity quadratic in the number of path edges, making it
+practical for online real-time planning.
+There are many directions for future work. An immediate
+generalization is handling teams with multiple UA Vs and
+multiple UGVs that may start and finish at different locations.
+This raises practical questions about how the robots coor-
+dinate: who inspects what, and how they share information.
+We plan to explore distributed or decentralized control strate-
+gies. Incorporating physical constraints such as UA V battery
+limits, communication range, sensor field of view, collision
+avoidance, and vehicle dynamics is an important direction for
+enabling field deployment.
+ACKNOWLEDGMENTS
+We gratefully acknowledge support from UNC Charlotte.
+REFERENCES
+[1] I. Munasinghe, A. Perera, and R. C. Deo, “A comprehen-
+sive review of UA V-UGV collaboration: Advancements
+and challenges,” Journal of Sensor and Actuator Net-
+works, vol. 13, no. 6, 2024.
+
+
+--- PAGE 10 ---
+[2] A. Kashyap, D. Ghose, P. P. Menon, P. Sujit, and K. Das,
+“UA V aided dynamic routing of resources in a flood sce-
+nario,” in 2019 International Conference on Unmanned
+Aircraft Systems (ICUAS), Jun. 2019, pp. 328–335.
+[3] S. Choudhury, K. Solovey, M. Kochenderfer, and
+M. Pavone, “Coordinated multi-agent pathfinding for
+drones and trucks over road networks,” in Proceedings of
+the 21st International Conference on Autonomous Agents
+and Multiagent Systems , ser. AAMAS ’22. Richland,
+SC: International Foundation for Autonomous Agents
+and Multiagent Systems, 2022, p. 272–280.
+[4] C. H. Papadimitriou and M. Yannakakis, “Shortest paths
+without a map,” Theoretical Computer Science , vol. 84,
+no. 1, pp. 127–150, 1991.
+[5] A. Bar-Noy and B. Schieber, “The Canadian Traveller
+Problem,” in Proceedings of the Second Annual ACM-
+SIAM Symposium on Discrete Algorithms , ser. SODA
+’91. USA: Society for Industrial and Applied Math-
+ematics, 1991, p. 261–270.
+[6] E. Nikolova and D. R. Karger, “Route planning under
+uncertainty: the Canadian Traveller Problem,” in Pro-
+ceedings of the 23rd National Conference on Artificial
+Intelligence - Volume 2 , ser. AAAI’08. AAAI Press,
+2008, p. 969–974.
+[7] Z. Bnaya, A. Felner, D. Fried, O. Maksin, and S. Shi-
+mony, “Repeated-task Canadian Traveler Problem,” Pro-
+ceedings of the International Symposium on Combinato-
+rial Search, vol. 2, no. 1, pp. 24–30, Aug. 2021.
+[8] Z. Bnaya, A. Felner, and S. E. Shimony, “Canadian
+Traveler Problem with remote sensing,” in Proceedings
+of the 21st International Joint Conference on Artificial
+Intelligence, ser. IJCAI’09. San Francisco, CA, USA:
+Morgan Kaufmann Publishers Inc., 2009, p. 437–442.
+[9] Y . Xu, M. Hu, B. Su, B. Zhu, and Z. Zhu, “The Canadian
+Traveller Problem and its competitive analysis,” Journal
+of Combinatorial Optimization , vol. 18, no. 2, pp. 195–
+205, 2009.
+[10] S. Westphal, “A note on the k-Canadian Traveller Prob-
+lem,” Information Processing Letters, vol. 106, no. 3, pp.
+87–89, 2008.
+[11] E. Bampis, B. Escoffier, and M. Xefteris, “Cana-
+dian Traveller Problem with predictions,” in Approx-
+imation and Online Algorithms , P. Chalermsook and
+B. Laekhanukit, Eds. Cham: Springer International
+Publishing, 2022, pp. 116–133.
+[12] G. H. Polychronopoulos and J. N. Tsitsiklis, “Stochastic
+shortest path problems with recourse,” Networks, vol. 27,
+no. 2, pp. 133–143, 1996.
+[13] C. Demetrescu, D. Eppstein, Z. Galil, and G. F. Italiano,
+“Dynamic graph algorithms,” in Algorithms and Theory
+of Computation Handbook: General Concepts and Tech-
+niques, 2nd ed. Chapman & Hall/CRC, 2010.
+[14] K. Hanauer, M. Henzinger, and C. Schulz, “Recent
+advances in fully dynamic graph algorithms – a quick
+reference guide,”ACM J. Exp. Algorithmics, vol. 27, Dec.
+2022.
+[15] D. Fried, S. E. Shimony, A. Benbassat, and C. Wenner,
+“Complexity of Canadian Traveler Problem variants,”
+Theoretical Computer Science, vol. 487, pp. 1–16, 2013.
+[16] M. Bender and S. Westphal, “An optimal randomized
+online algorithm for the k-Canadian Traveller Problem
+on node-disjoint paths,” J. Comb. Optim., vol. 30, no. 1,
+p. 87–96, Jul. 2015.
+[17] A. S. Bhadoriya, S. Rathinam, S. Darbha, D. W. Casbeer,
+and S. G. Manyam, “Assisted path planning for a UGV-
+UA V team through a stochastic network,” Journal of the
+Indian Institute of Science , vol. 104, pp. 691–710, 2024.
+[18] N. Nguyen and S. Akella, “Dynamic UGV-UA V cooper-
+ative path planning in uncertain environments,” in IEEE
+International Conference on Robotics and Automation ,
+Vienna, Austria, Jun. 2026.
+[19] A. Corberan and G. Laporte, Eds., Arc Routing: Prob-
+lems, Methods, and Applications . Philadelphia, PA:
+Society for Industrial and Applied Mathematics (SIAM),
+2014.
+[20] S. Agarwal and S. Akella, “Line Coverage with multiple
+robots: Algorithms and experiments,” IEEE Transactions
+on Robotics, vol. 40, pp. 1664–1683, 2024.
+[21] M. Guan, “Graphic programming using odd or even
+points,” Chinese Mathematics , vol. 1, no. 2, pp. 273–
+277, 1960.
+[22] J. Edmonds and E. L. Johnson, “Matching, Euler Tours
+and the Chinese Postman,” Mathematical Programming,
+vol. 5, no. 1, pp. 88–124, 1973.

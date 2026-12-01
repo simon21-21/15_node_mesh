@@ -397,7 +397,7 @@ static void runNode() {
   delay(Config::MODBUS_INTER_SENSOR_GAP_MS);
 
   VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb01(Config::WTVB_ADDRESS, vibration,
+  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
                                          Config::MODBUS_TIMEOUT_MS);
   if (vibOk) {
     copyVibration(vibration, payload);
@@ -412,7 +412,7 @@ static void runNode() {
   // The inclination nodes keep WTVB first, but still leave a proper quiet gap
   // before addressing HWT901B-485 on the same RS485 pair.
   VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb01(Config::WTVB_ADDRESS, vibration,
+  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
                                          Config::MODBUS_TIMEOUT_MS);
   if (vibOk) {
     copyVibration(vibration, payload);
@@ -487,7 +487,7 @@ static void runNode() {
   delay(Config::ENV_MODBUS_INTER_SENSOR_GAP_MS);
 
   VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb01(Config::WTVB_ADDRESS, vibration,
+  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
                                          Config::MODBUS_TIMEOUT_MS);
   if (vibOk) {
     copyVibration(vibration, payload);
@@ -499,7 +499,7 @@ static void runNode() {
     Serial.printf("RS485,WTVB,FAIL,%s\n", lastVibrationError);
   }
 #elif defined(APP_NODE_TEMPHUM)
-  // Imported WJT nodes: WTVB01 + FST100-2001 temperature/humidity.
+  // Imported WJT nodes: WTVB02 + FST100-2001 temperature/humidity.
   payload.nodeKind = static_cast<uint8_t>(Protocol::NodeKind::TempHum);
   TemperatureHumidityReading th;
   const bool thOk = gSensors.readFst1002001(
@@ -515,7 +515,7 @@ static void runNode() {
 
   delay(Config::ENV_MODBUS_INTER_SENSOR_GAP_MS);
   VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb01(Config::WTVB_ADDRESS, vibration,
+  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
                                          Config::MODBUS_TIMEOUT_MS);
   if (vibOk) {
     copyVibration(vibration, payload);
@@ -892,6 +892,12 @@ static void gatewayDisplayTask(void*) {
 }
 #endif
 
+#if defined(SNIFFER_ROLE_UAV)
+static constexpr const char* kSnifferRoleName = "uav_sniffer";
+#else
+static constexpr const char* kSnifferRoleName = "sniffer";
+#endif
+
 #if defined(APP_SNIFFER)
 // The sniffer remains receive-only: this code path only polls the radio. It
 // does not send beacons, acknowledge configuration, or relay any packet.
@@ -929,6 +935,7 @@ static void printSnifferCsvRow(const Protocol::MeshHeader& h,
 
 struct SnifferRuntimeState {
   uint32_t packets = 0;
+  uint32_t riskGearPackets = 0;
   uint8_t heardNodes = 0;
   uint8_t lastNode = 0;
   uint16_t lastSequence = 0;
@@ -939,12 +946,70 @@ struct SnifferRuntimeState {
 static SnifferRuntimeState gSnifferState;
 static portMUX_TYPE gSnifferStateMux = portMUX_INITIALIZER_UNLOCKED;
 
+static void processSnifferCommands() {
+  static char line[64]{};
+  static size_t used = 0;
+  while (Serial.available() > 0) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r') continue;
+    if (c != '\n' && used + 1 < sizeof(line)) {
+      line[used++] = c;
+      continue;
+    }
+    line[used] = '\0';
+    if (strcmp(line, "PING") == 0) {
+      SnifferRuntimeState snapshot;
+      portENTER_CRITICAL(&gSnifferStateMux);
+      snapshot = gSnifferState;
+      portEXIT_CRITICAL(&gSnifferStateMux);
+      Serial.printf("PONG,node=%u,radio=%s,freq=%.3f,pkts=%lu,heard=%u\n",
+                    NODE_ID, gRadioOk ? "OK" : "ERROR",
+                    Config::LORA_FREQUENCY_MHZ,
+                    static_cast<unsigned long>(snapshot.packets),
+                    snapshot.heardNodes);
+    } else if (strcmp(line, "STATUS") == 0) {
+      SnifferRuntimeState snapshot;
+      portENTER_CRITICAL(&gSnifferStateMux);
+      snapshot = gSnifferState;
+      portEXIT_CRITICAL(&gSnifferStateMux);
+      Serial.printf("STATUS,node=%u,role=%s,radio=%s,err=%s,freq=%.3f,bw=%.0f,sf=%u,protocol=V%u,pkts=%lu,gear_pkts=%lu,heard=%u,last_node=%u,last_seq=%u,uptime_ms=%lu\n",
+                    NODE_ID, kSnifferRoleName,
+                    gRadioOk ? "OK" : "ERROR", gMesh.lastError(),
+                    Config::LORA_FREQUENCY_MHZ, Config::LORA_BANDWIDTH_KHZ,
+                    Config::LORA_SPREADING_FACTOR, Protocol::VERSION,
+                    static_cast<unsigned long>(snapshot.packets),
+                    static_cast<unsigned long>(snapshot.riskGearPackets),
+                    snapshot.heardNodes, snapshot.lastNode,
+                    snapshot.lastSequence,
+                    static_cast<unsigned long>(millis()));
+    } else if (strcmp(line, "HEADER") == 0) {
+      printSnifferCsvHeader();
+    }
+    used = 0;
+  }
+}
+
 static void runSniffer() {
   static bool heardOrigin[256]{};
+  processSnifferCommands();
   ReceivedMeshPacket packet;
   while (gMesh.poll(packet)) {
     Protocol::MeshHeader h{};
     memcpy(&h, packet.bytes, sizeof(h));
+    if (h.type == static_cast<uint8_t>(Protocol::PacketType::RiskGearSet) &&
+        h.origin == Config::GATEWAY_ID &&
+        h.payloadLength == sizeof(Protocol::RiskGearSetPayload)) {
+      Protocol::RiskGearSetPayload gear{};
+      memcpy(&gear, packet.bytes + sizeof(h), sizeof(gear));
+      Serial.printf("RISKGEAR_RX,%lu,%u,%u,%u,%u,%.1f,%.1f,%u\n",
+                    static_cast<unsigned long>(millis()), gear.targetNode,
+                    gear.intervalMs, gear.requestId, h.lastSender,
+                    packet.rssi, packet.snr, h.hops);
+      portENTER_CRITICAL(&gSnifferStateMux);
+      ++gSnifferState.riskGearPackets;
+      portEXIT_CRITICAL(&gSnifferStateMux);
+      continue;
+    }
     if (h.type != static_cast<uint8_t>(Protocol::PacketType::Data) ||
         h.payloadLength != sizeof(Protocol::CompactSensorPayload)) {
       continue;

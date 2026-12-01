@@ -1,0 +1,2293 @@
+
+--- PAGE 1 ---
+Generating Full-ﬁeld Evolution of Physical Dynamics
+from Irregular Sparse Observations
+Panqi Chen1 Yifan Sun1 Lei Cheng1, 2 ∗ Yang Yang3 Weichang Li1
+Yang Liu4 Weiqing Liu4 Jiang Bian4 Shikai Fang1, 4 ∗
+1 College of Information Science and Electronic Engineering, Zhejiang University
+2 Zhejiang Provincial Key Laboratory of
+Multi-Modal Communication Networks and Intelligent Information Processing
+3 College of Computer Science and Technology, Zhejiang University
+4Microsoft Research Asia
+Abstract
+Modeling and reconstructing multidimensional physical dynamics from sparse
+and off-grid observations presents a fundamental challenge in scientiﬁc research.
+Recently, diffusion-based generative modeling shows promising potential for
+physical simulation. However, current approaches typically operate on on-grid
+data with preset spatiotemporal resolution, but struggle with the sparsely ob-
+served and continuous nature of real-world physical dynamics. To ﬁll the gaps,
+we present SDIFT, Sequential DIffusion in Functional Tucker space, a novel
+framework that generates full-ﬁeld evolution of physical dynamics from irreg-
+ular sparse observations. SDIFT leverages the functional Tucker model as the
+latent space representer with proven universal approximation property, and rep-
+resents observations as latent functions and Tucker core sequences. We then
+construct a sequential diffusion model with temporally augmented UNet in the
+functional Tucker space, denoising noise drawn from a Gaussian process to gen-
+erate the sequence of core tensors. At the posterior sampling stage, we propose
+a Message-Passing Posterior Sampling mechanism, enabling conditional gener-
+ation of the entire sequence guided by observations at limited time steps. We
+validate SDIFT on three physical systems spanning astronomical (supernova ex-
+plosions, light-year scale), environmental (ocean sound speed ﬁelds, kilometer
+scale), and molecular (organic liquid, millimeter scale) domains, demonstrating
+signiﬁcant improvements in both reconstruction accuracy and computational efﬁ-
+ciency compared to state-of-the-art approaches. The code is available at https:
+//github.com/OceanSTARLab/SDIFT.
+1 Introduction
+Modeling and reconstructing spatiotemporal physical dynamics in the real world has been a long-
+standing challenge in science and engineering. In ﬁelds such as aeronautics, oceanography, and
+climate simulation, we often need to infer the evolution of physical dynamics in continuous space-
+time from sparse observations. For example, meteorologists must predict weather patterns from
+limited station data, while ocean scientists reconstruct underwater current dynamics from sparse
+sensors. Traditional numerical methods have been widely applied, but they typically require sub-
+stantial computational resources and struggle to ensure ﬁne-scale prediction in complex scenarios.
+Recently, generative models – particularly diffusion models [1, 2, 3, 4, 5, 6] – have achieved remark-
+able success in computer vision and related ﬁelds. These models have demonstrated strong capa-
+∗Correspond to lei_cheng@zju.edu.cn, fsk@zju.edu.cn
+39th Conference on Neural Information Processing Systems (NeurIPS 2025).
+
+
+--- PAGE 2 ---
+bilities in generating high-quality images, videos, and other complex data structures. An increasing
+number of works have begun to explore the use of generative models for physical simulation, such
+as modeling underwater sound speed, turbulence, and other complex phenomena, addressing tasks
+like PDE solving, super-resolution, and reconstruction[ 4, 5, 6].
+A typical paradigm in physical diffusion modeling involves constructing an autoencoder-like map-
+ping from the observation space to a latent space, using visual feature extractors such as convolu-
+tional neural networks[ 7] (CNNs) or Vision Transformers[ 8] (ViTs) as encoder/decoder architec-
+tures. A diffusion model is then trained in the latent space. During inference/sampling, diffusion
+models use the likelihood of observations as guidance and generate target dynamics via diffusion
+posterior sampling[ 9] (DPS), which are then mapped back to the observation space. While this
+paradigm has shown success, it also faces several limitations in real-world physical systems. For
+instance, physical observations are typically obtained from sparse sensors that sample irregularly
+across space and time, and are often corrupted by noise – conditions under which visual-based
+encoders are not suitable. Moreover, the goal of posterior sampling is to generate the full-ﬁeld
+evolution of dynamics, including inference at arbitrary continuous spatial/temporal coordinates, yet
+observations are only available at a few discrete time steps – making standard DPS ineffective.
+To bridge these critical gaps, we introduce SDIFT (Sequential Diffusion in Functional Tucker Space),
+a generative framework that reconstructs continuous physical dynamics from sparse, irregular obser-
+vations. SDIFT uses a Functional Tucker Model (FTM) to encode data into structured latent func-
+tions and core tensors. We prove that the FTM universally approximates complex, multidimensional
+physical systems. Building upon this latent representation, SDIFT applies Gaussian Processbased
+Sequential Diffusion (GPSD) to produce temporally coherent core sequences at arbitrary time res-
+olutions. Crucially, we propose a novel Message-Passing Diffusion Posterior Sampling (MPDPS)
+mechanism that enhances conditional generation capabilities, effectively propagating observation-
+driven guidance across the entire spatiotemporal sequenceeven at unobserved timesteps. We evaluate
+SDIFT on three diverse physical domainssupernova explosions, ocean sound speed, and active par-
+ticle systemsand demonstrate its superior accuracy, noise robustness, and computational efﬁciency
+compared to stateoftheart methods, even under extreme sparsity and irregular sampling, underscor-
+ing its broad applicability and practical relevance.
+Our contributions can be succinctly summarized as follows: 1) We propose SDIFT, a novel genera-
+tive framework designed to reconstruct multidimensional physical dynamics from sparse, irregularly
+observed data, signiﬁcantly advancing current methodologies. 2) We establish the theoretical foun-
+dation of the FTM as a universal latent representer and integrate it within a Gaussian process-based
+diffusion model to achieve robust and ﬂexible generation of latent core sequences. 3) We introduce
+MPDPS, an innovative posterior sampling method, facilitating effective message propagation from
+sparse observations, ensuring robust reconstruction across temporal domains. 4) We demonstrate
+state-of-the-art performance across three distinct physical phenomena at various scales, highlight-
+ing the framework’s generalizability and robustness. This work paves the way for more ﬂexible,
+accurate and computationally efﬁcient reconstructions of real-world physical systems, with broad
+implications for simulation and prediction in complex scientiﬁc and engineering tasks.
+2 Preliminary
+2.1 Tensor Decomposition
+Standard tensor decomposition operates on a K-mode tensor Y ∈ RI1×······×IK , where the k-th
+mode has Ik nodes, and each entry yi is indexed by a K-tuple i = ( i1, · · · , ik, · · · , iK), where ik
+denotes the index of the node along the mode k. The classical Tucker decomposition[ 10] utilizes
+a group of latent factors {Uk ∈ RIk×Rk }K
+k=1 and a core tensor W ∈ RR1×···×Rk×···×RK , known
+as the Tucker core tensor, to formulate a compact representation of the tensor, where {Rk}K
+k=1 is
+the preset rank for latent factors in each mode. Then, each entry is modeled as the multi-linear
+interaction of involved latent factors and the core tensor:
+yi ≈ vec(W)T(u1
+i1 ⊗ · · · ⊗ uk
+ik ⊗ · · · ⊗ uK
+iK ) =
+R1X
+r1
+· · ·
+RKX
+rK
+[wr1,··· ,rK
+KY
+k=1
+uk
+ik,rk ], (1)
+2
+
+
+--- PAGE 3 ---
+TrainingPost. Sampling
+Functional Tucker Model
+… T
+diffusion step
+… …
+…
+…
+Message-Passing
+Diffusion Posterior 
+Sampling 
+T
+1i
+2i
+3i
+1 2 3( , , )i i i
+Limited and off-grid 
+training data continuous core sequence
+Learned Latent Functions
+GP noise
+Sparse observations at 
+arbitrary spatiotemporal 
+coordinates
+T
+Reconstruct flow
+Frozen
+Tunable
+GP-based Seq. 
+Diffusion
+2
+2θf
+1
+1
+θf
+3
+3θf
+B 
+B 
+Figure 1: Graphical illustration of the proposed SDIFT with MPDPS mechanism.
+where uk
+ik ∈ RRk is the ik-th column of Uk, corresponding to the latent factor of node ik in mode k,
+vec(·) is the vectorization operator, and ⊗ is the Kronecker product. wr1,··· ,rK is the (r1, · · · , rK)-th
+element of W and uk
+ik,rk is the rk-th element of uk(ik).
+Functional tensor is the generalization of tensor to functional domain. Standard tensors work with
+data deﬁned on ﬁxed grids, where each mode has a ﬁnite number of nodes and entries are indexed
+discretely. In contrast, functional tensors view the entries as samples from a multivariate function
+deﬁned over continuous domains. This function can be decomposed into mode-wise components.
+Using the Tucker format, this idea leads to the functional Tucker decomposition [ 11, 12], which is
+expressed as:
+y(i) ≈ vec(W)T(u1(i1) ⊗ · · · ⊗ uk(ik) ⊗ · · · ⊗ uK(iK)), (2)
+where i = ( i1, · · · , iK) ∈ RK denotes the index tuple, and uk(·) : R → RRk is the latent vector-
+valued function of mode k. The continuous nature of functional tensor makes it suitable for many
+real-world applications with high-dimensional and real-valued coordinates, like the climate and ge-
+ographic data.
+2.2 Diffusion Models and Posterior Sampling
+Diffusion models[1, 2, 3] are a class of generative models, which involve a forward diffusion process
+and a reverse generation process. The forward diffusion process gradually adds Gaussian noise to the
+data, and the reverse process is a learnable process that generates the data by sequentially denoising
+a noise sample. Follow the notation in the EDM framework [ 2], the probabilistic ﬂow that describes
+the process from normal distribution with variance σ(s1)2 to target distribution p(x; σ(s0)) can be
+formulated as the following ordinary differential equation (ODE):
+dx = − ˙σ(s)σ(s)∇x log p(x; σ(s))ds, (3)
+where ∇x log p(x; σ(s)) is known as the score function and can be estimated by denoiser
+Dθ(x, σ(s)), i.e., ∇x log p(x; σ(s)) ≈ (Dθ(x; σ(s)) − x)/σ(s)2. σ(s) is the schedule function
+that controls the noise level with respect to diffusion step s, and it is set to σ(s) = s in the EDM
+framework.
+In many real-world applications, x is not directly observable and we can only collect the measure-
+ments y with likelihood p(y|x) = N (y; A(x), ε2I), where A(·) is the measure operator and I is
+the identity matrix. We aim to infer or sample from the posterior distribution p(x|y), which is a
+common practice of inverse problem in various ﬁelds. The work[ 9] proposed diffusion posterior
+sampling (DPS), a widely-used method to add guidance gradient to the vanilla score function and
+enable conditional generation:
+dx = − ˙σ(s)σ(s)(∇x log p(x; σ(s)) + ∇x log p(y|x; σ(s)))ds. (4)
+3
+
+
+--- PAGE 4 ---
+Then the guidance gradient with respect to the log-likelihood function can be approximated with
+[9]:
+∇xs log p(y|xs; σ(s)) ≈ ∇ xs log p(y|Dθ(xs); σ(s)) ≈ − 1
+ε2 ∇xs ∥y − A(Dθ(xs))∥2
+2 . (5)
+Here, Dθ(xs) denotes the estimation of the denoised data at denoising step s.
+3 Methodology
+Problem Statement: We consider a K-mode physical full ﬁeld tensor with an extra time mode Y,
+whose spatiotemporal coordinate is denoted as (i, t) = ( i1, · · · , iK, t). Without loss of generality,
+suppose we have M offgrid observation timesteps T = {t1, . . . , tM }. At each tm, the observation
+set Otm = {(inm, tm, yinm ,tm)}Nm
+nm=1 contains Nm samples, where yinm ,tm is the entry value of Y
+indexed at (inm, tm). We denote the entire collection of observations by O = {Otm }M
+m=1.
+We assume the patterns of observations at each time step is varying. The goal is to infer the value
+of underlying function y(i, t) : RK × R+ → R at arbitrary continuous spatiotemporal coordinates.
+If we treat the problem as a function approximation task, it can be solved by numerical methods
+[13, 14] and functional tensor methods [ 11, 12].
+However, in high-dimensional settings, directly approximating such a function from sparse observa-
+tions is challenging due to the curse of dimensionality[ 15]. To address this, we adopt a two-stage
+framework commonly used in the generative physics simulation [ 4, 5, 16, 17]. In the ﬁrst stage,
+we train a diffusion model using observations sampled from B batches of homogeneous dynamics,
+denoted as D = {Ob}B
+b=1, where Ob is an instance of O as mentioned before. In the second stage,
+given observations of the target physical dynamics, we employ the pretrained diffusion model as a
+data-driven prior and perform posterior sampling to generate the full-ﬁeld evolution.
+Compared with existing works [ 4, 5, 18, 6, 9], our setting is unique in two key aspects: 1) the
+training data is both sparse and off-grid across the spatiotemporal domain; 2) the objective is to
+generate the full-ﬁeld evolution over a continuous spatiotemporal domain rather than on a discrete
+mesh grid. These characteristics introduce two main challenges. First, during model training, a
+more general and ﬂexible latent space mapping is required to effectively represent the sparse and
+irregular observations. Second, during posterior inference, it is crucial to leverage the limited-time-
+step observations as guidance to generate the continuous full-ﬁeld evolution.
+Therefore, we propose SDIFT, a novel sequential diffusion framework that integrates the functional
+Tucker Model, Gaussian process-based sequential diffusion, and message-passing diffusion poste-
+rior sampling. A schematic illustration of our approach is presented in Fig. 1.
+3.1 Functional Tucker Model (FTM) as Universal Latent Representer
+Without loss of generality, we consider a single batch of training data Ob = {Ob
+t1 , · · · , Ob
+tM }. For
+notation simplicity, we omit the superscript b. Our goal is to map this sequence into a structured la-
+tent space. To achieve this, we adapt the Functional Tucker Model (FTM), a general framework that
+naturally captures the inherent multi-dimensional structure of physical ﬁelds and provides compact
+representations well-suited for sparse or irregular scenarios.
+We treat O as irregular sparse observations of a K-mode functional tensor with an extra time
+mode Y. Then, aligned with functional Tucker model ( 2), we assume the tensor sequence shares
+latent functions {fθk (ik) : R → RRk }K
+k=1 parameterized by K neural networks, but with dif-
+ferent learnable Tucker core {W tm ∈ RR1×···×RK }M
+m=1. Speciﬁcally, for each observed entry
+(i, tm, yi,tm) ∈ O tm, it can be represented as:
+yi,tm ≈ vec(W tm)⊤ 
+f 1
+θ1 (i1) ⊗ · · · ⊗ f K
+θK (iK)
+
+. (6)
+After solving the above representation tasks for all entries in O, we treat the estimated core sequence
+W := {W tm }M
+m=1 as the latent representation of O. This process serves as an encoder, analogous
+to that in a variational autoencoder (V AE) [ 19], which maps the sparse observations to random vari-
+ables in a latent functional Tucker space. On the other hand, given sampled core tensors W tm and
+the latent functions, Equation ( 6) functions as a decoder, allowing inference of y(i, tm) at arbitrary
+spatial coordinate i.
+For the completeness of the paper, we further claim and prove that the Universal Approximation
+Property (UAP) of FTM. Theorem 1. (UAP of FTM) Let X1, · · · , XK be compact subsets of RK.
+4
+
+
+--- PAGE 5 ---
+Choose u ∈ L2(X1 × · · · × XK). Then, for arbitrary ϵ > 0, there exists sufﬁciently large {R1 >
+0, · · · , RK > 0}, coefﬁcients {ar1,··· ,rK }R1,··· ,RK
+r1,··· ,rK and neural networks {{f k
+rk }Rk
+rk }K
+k such that
+u −
+R1X
+r1
+· · ·
+RKX
+rK
+[ar1,··· ,rK
+KY
+k=1
+f k
+rk ]
+
+L2(X1×···×XK )
+< ϵ. (7)
+The detailed proof of Theorem 1 is given in Appx. A. Theorem 1 states that the functional Tucker
+model can approximate any function in L2 over the K-dimensional input space, thereby ensuring
+its expressive power for representing multidimensional physical ﬁelds. Moreover, consistent with
+the low-rank structure in physical ﬁelds[ 20, 21], the learned cores capture interactions among the
+K latent functions, promoting computational efﬁciency [ 11] and offering a more interpretable rep-
+resentation [22] compared to nonlinear encoders like V AEs [19] or FiLM [ 23].
+To train the latent functions {fθk }K
+k=1 and obtain batches of core sequences {W b}B
+b=1, we propose
+to minimize following objective function over the entire training dataset D = {Ob}B
+b=1:
+LFTM = E(i,tm,yi,tm )∼D
+hyi,tm − vec(W tm )⊤ 
+f 1
+θ1 (i1) ⊗ · · · ⊗ f K
+θK (iK)
+2
+2 + βTV(W)
+i
+, (8)
+where TV (W)2 denotes total variation regularization [ 24] over the core sequence on the temporal
+mode to ensure their temporal coherence, controlled by coefﬁcient β. The training process is con-
+ducted using an alternating-direction strategy that iteratively updates latent functions and the core
+tensor sequence.
+After training, we obtain a set of K learned latent functions {f k
+θk (·)}K
+k=1that summarize universal co-
+ordinate representations, and batches of learned core sequence {W b}B
+b=1, which capture the unique
+characteristics of the corresponding physical ﬁelds.
+3.2 Gaussian Process based Sequential Diffusion for Core Sequence Generation
+Given {W b}B
+b=1 from FTM training, we aim to build a diffusion model that generates core se-
+quences with cores extracted at arbitrary timestep. For notation simplicity, we omit the super-
+script b. Assume that W = {W t1 , · · · , W tM } is drawn from an underlying continuous function
+W(t) : R+ → RR1×···×RK at T = {t1, · · · , tM }, where each element can be any continuous
+timestep. To model the distribution of W(t), we follow the idea of functional diffusion model
+[25, 26], and choose a Gaussian Process (GP) noise [15] as the diffusion noise source. This approach
+naturally handles irregularly-sampled timesteps and incorporates temporal-correlated perturbations,
+i.e., assign varying noise level at different positions in the sequence, enabling the generation of
+temporal-continuous sequence samples.
+Speciﬁcally, we assume the noise sequence E = {E t1 , · · · , E tM } is sampled from a GP
+GP (0, κ(ti, tj)), where κ(ti, tj) = exp ( −γ(ti − tj)2) is set as the radial basis function (RBF)
+kernel to model the temporal correlation of noise in sequence. As vanilla GP can only model the
+scaler-output function, here we actually build multiple independent GPs for each element of the
+core.
+In the forward process of diffusion, a sample of core sequence W is perturbed by the GP noise E.
+During the reverse process, the noise sequence from GP is then gradually denoised by a precondi-
+tioned neural network Dθ to obtain the clean core sequence. Notably, when M = 1 , the model
+degenerates to the standard diffusion model ( 3). We refer to this model as Gaussian Process based
+Sequential Diffusion (GPSD).
+Then, the training objective for the GPSD model is:
+LGPSD = Eσ(s),W tm ∼W,E tm ∼E,t∼T
+h
+λ(σ(s)) ∥Dθ(W tm + E tm ; σ(s), tm) − W tm ∥2
+2
+i
+, (9)
+where λ(σ(s)) is a weighting function dependent on the noise level σ(s). Note that we aim to
+learn the distribution of a single core rather than the entire sequence of cores, allowing for ﬂexible
+modeling of core sequence length and improved computational efﬁciency. To better capture temporal
+correlations within the sequence, we propose a temporally augmented U-Net (details in Appx. B)
+and summarize its training procedure in Appx. D.1.
+2TV(W) = PM
+m=2
+W tm − W tm−1
+2
+2 .
+5
+
+
+--- PAGE 6 ---
+… …
+… …
+Time
+lt
+likelihood
+gradient 
+guidance
+?
+'t
+1lt +
+(a) DPS : Guidance missing at t′.
+Time
+likelihood
+gradient 
+guidance
+lt
+'t
+1lt +
+ (b) MPDPS : Collected message as guidance at t′.
+Figure 2: Illustration of DPS and MPDPS to handle the case of no observations at t′.
+3.3 Message-Passing Diffusion Posterior Sampling
+With pre-trained GPSD and FTM, we generate the core tensor sequence from GP noise and recon-
+struct dynamics at arbitrary (i, t) via FTM. We further introduce a posterior sampling method for
+conditional sequence generation from limited observations.
+Consider the task of inferring dynamics at a target time set Ttar = {t1, · · · , tM }. With a pre-
+trained FTM, this reduces to generating the core tensor sequence W = {W t1 , · · · , W tM } from
+the observation set O. We assume that observations are only available at a subset Tobs ⊆ T tar,
+with |Tobs| = L ≤ M . Under standard DPS, only the observed cores Wobs := {W tl | tl ∈
+Tobs} are guided by their corresponding observations Otl , while the remaining cores are generated
+without guidance, as illustrated in Fig. 2(a). This is suboptimal, as real-world physical dynamics are
+temporally continuous and correlated, meaning that even limited observations can provide valuable
+guidance for the entire sequence.
+To enable posterior sampling of the entire core sequence, we propose Message-Passing Diffusion
+Posterior Sampling (MPDPS). The key idea is to exploit the temporal continuity of the core sequence
+to smooth and propagate guidance from limited observations across the full sequence, as illustrated
+in Fig. 2(b).
+Without loss of generality, we focus on the timestep with observation tl ∈ T obs as a representative
+case, and demonstrate the propagation mechanism of how guidance message of Otl pass to the
+residual core sequence W\tl = W \ W tl , where |W\tl | = M − 1. At diffusion step s, the guidance
+message group of Otl passed to W\tl can be expressed as:
+
+Gs
+tl,tm
+	
+tm∈Ttar\tl
+:= ∇W s
+\tl
+log p(Otl |W s
+\tl ) = ∇W s
+\tl
+log
+Z
+p(Otl |W 0
+tl )p(W 0
+tl |W s
+\tl )dW 0
+tl ,
+(10)
+where Gs
+tl,tm = ∇W
+s
+tm
+log p(Otl |W s
+\tl
+) is the likelihood gradient of Otl respect to W s
+tm , W s
+\tl
+denotes perturbed W\tl at diffusion step s, ∇W s
+\tl
+is the operator to compute the gradient respect to
+each core in W s
+\tl
+, and W 0
+tl denotes the clean core at timestep tl. However, directly computing ( 10)
+is intractable. While p(Otl |W 0
+tl ) is a Gaussian factor due to the multilinear structure of the FTM,
+the conditional distribution p(W 0
+tl |W s
+\tl
+) is unknown, making the integration term intractable.
+To handle this, we further assign element-wise GP prior over the core sequence, consistent with
+generation by GP noise in Sec. 3.2, and claim that p(W 0
+tl |W s
+\tl
+) can be estimated as a Gaussian
+factor via the denoiser network Dθ and Gaussian process regression [ 15] (GPR). Then we can work
+out an tractable approximation of ( 10) as follows:
+∇W s
+\tl
+log p(Otl |W s
+\tl ) ≈ ∇ W s
+\tl
+[− 1
+2 (ytl − Btl T (W s
+\tl ))⊤ ˜Σ
+−1
+tl (ytl − Btl T (W s
+\tl ))], (11)
+where ytl is vector collecting entries in Otl , and T (W s
+\tl
+) with shape of (M − 1) × (QK
+k=1 Rk) is
+the concatenation of vectorized estimated clean W 0
+tm ∈ W \tl from Dθ, which takes every W s
+tm ∈
+W s
+\tl
+as input. Btl and ˜Σtl are constructed by the latent functions in FTM and the GPR kernel
+matrix in a closed form. A full derivation is provided in Appx. C. Note that ( 11) has a quadratic
+form, enabling efﬁcient gradient computation.
+6
+
+
+--- PAGE 7 ---
+At diffusion step s, we go through all observations, compute the guidance messages to be passed
+with (11), and for core W s
+tn at tn ∈ T tar, the guidance messages from observations are:
+∇W
+s
+tn
+log p(O|W s
+tn ) ≈ 1Tobs (tn) · ∇W
+s
+tn
+log p(Otn |W s
+tn ) +
+X
+tl∈Tobs\tn
+Gs
+tl,tn , (12)
+where 1Tobs (tn) = 1 if tn ∈ T obs, otherwise 0, and ∇W
+s
+tn
+log p(Otn |W s
+tn ) denotes the guidance
+for core at timestep with direct observations, which is equal to the DPS guidance in ( 5). Then we
+can plug (12) into (4) to perform posterior sampling.
+As shown in (12), MPDPS propagates observation-derived guidance across the entire core sequence.
+For cores at timesteps with direct observations, this guidance is further smoothed by messages from
+other observed timesteps. This smoothing mechanism enhances the robustness of the generated
+sequence, especially under noisy or extremely sparse observations. Consequently, MPDPS can out-
+perform standard DPS even when Ttar = Tobs, as demonstrated in our experiments. We provide a
+more detailed explanation of the MPDPS mechanism in Appx. E to facilitate understanding. The
+full MPDPS procedure is summarized in Algo. 1.
+Algorithm 1 Message-passing Diffusion Posterior Sampling
+Require: Deterministic Sampler Dθ(·; σ(s)), noise power schedule {σ(si)}S
+i=0, observation set O,
+target time set Ttar, observation time set Tobs, kernel parameter γ. Weights ζ.
+1: Generate initial GP noise sequence {W S
+t1 , · · · , W S
+tM } at Ttar with kernel function Ki,j =
+exp (−γ(ti − tj)2).
+2: for i = S, . . . ,1 do
+3: Estimate all denoised cores at step si: ˆW
+0
+tj ← Dθ
+ 
+W i
+tj ; σ(si)
+
+, ∀j.
+4: Evaluate dW/dσ(s) at diffusion step si: Di
+j ← (W i
+tj − ˆW
+0
+tj )/σ(si), ∀j.
+5: Euler step: W i−1
+tj ← W i
+tj +
+ 
+σ(si−1) − σ(si)
+
+Di
+j, ∀j.
+6: if σ(ti−1) ̸= 0 then
+7: Secondorder correction: ˆW
+0
+tj ← Dθ
+ 
+W i−1
+tj ; σ(si−1)
+
+, ∀j.
+8: Evaluate dW/dσ(s) at diffusion step si−1: D
+′i
+j ← (W i−1
+tj − ˆW
+0
+tj )/σ(si−1), ∀j.
+9: Apply the trapezoidal rule at diffusion step si−1: W i−1
+tj ← W i
+tj +
+ 
+σ(ti+1) −
+σ(ti)
+  1
+2 Di
+j + 1
+2 D
+′i
+j
+
+, ∀j
+10: end if
+11: Compute the guidance gradients as deﬁned in ( 12) for all target cores, and accumulate each
+into its corresponding core.
+12: end for
+13: return Guided generated core sequence {W t1,0, · · · , W tM ,0}.
+4 Related Work
+Tensor-based methods are widely used to reconstruct multidimensional data by learning low-rank
+latent factors from sparse observations. Recent works in temporal tensor learning [ 27, 28, 22, 29]
+relax the discretization constraints of classical tensors, enabling modeling of continuous temporal
+dynamics. Functional tensor approaches [ 12, 11, 30, 31] go further by modeling continuity across
+all tensor modes via function approximation with structured latent factors. While effective, these
+methods are limited to single-instance training and inference, and lack the ﬂexibility to handle sets
+of tensors with varying dynamics, e.g., PDE trajectories under different initial conditions.
+Toward generative physical simulation, several works [ 9, 17, 16, 4, 6] have applied pre-trained
+diffusion models, achieving notable progress across various tasks. However, most existing methods
+assume well-structured data and struggle with real-world reconstruction scenarios involving sparse
+and irregular observations. To address this, [ 5] proposed modeling off-grid data using conditional
+neural ﬁelds (CNFs) followed by diffusion. Y et, this approach do not explicitly capture temporal
+continuity, limiting their ability to generate full-ﬁeld dynamics. Additionally, it suffers from high
+computational cost due to repeated gradient backpropagation operated on CNF during posterior
+7
+
+
+--- PAGE 8 ---
+Supernova Explosion Ocean Sound Speed Active Matter
+Methods ρ = 1% ρ = 3% ρ = 1% ρ = 3% ρ = 1% ρ = 3%
+Observation setting 1 : Tobs = Ttar
+Tensor-based
+LRTFR [11] 0.558 ± 0.044 0.429 ± 0.043 0.345 ± 0.036 0.217 ± 0.066 0.302 ± 0.104 0.258 ± 0.022
+DEMOTE [38] 1.285 ± 0.102 1.213 ± 0.217 0.358 ± 0.127 0.314 ± 0.086 0.950 ± 0.486 0.871 ± 0.497
+NONFA T [27] 1.229 ± 0.127 1.197 ± 0.204 0.402 ± 0.090 0.330 ± 0.101 0.921 ± 0.457 0.867 ± 0.413
+Attention-based
+Senseiver [18] 0.446 ± 0.041 0.349 ± 0.023 0.264 ± 0.037 0.2005 ± 0.031 0.345 ± 0.094 0.264 ± 0.076
+Diffusion-based
+CoNFiLD [5] 0.561 ± 0.082 0.427 ± 0.037 0.201 ± 0.034 0.145 ± 0.012 0.529 ± 0.087 0.5075 ± 0.830
+SDIFT w/ DPS 0.339 ± 0.116 0.291 ± 0.033 0.194 ± 0.073 0.160 ± 0.035 0.298 ± 0.065 0.174 ± 0.043
+SDIFT w/ MPDPS 0.283 ± 0.026 0.272 ± 0.025 0.146 ± 0.046 0.108 ± 0.043 0.215 ± 0.068 0.156 ± 0.046
+Observation setting 2 : |Tobs| = 1
+2 |Ttar|
+Tensor-based
+LRTFR [11] 0.783 ± 0.416 0.813 ± 0.296 0.610 ± 0.323 0.508 ± 0.297 0.620 ± 0.484 0.598 ± 0.527
+DEMOTE [38] 1.351 ± 0.209 1.223 ± 0.397 0.549 ± 0.181 0.533 ± 0.198 1.261 ± 0.614 1.277 ± 0.603
+NONFA T [27] 1.278 ± 0.214 1.254 ± 0.2785 0.465 ± 0.153 0.420 ± 0.189 1.126 ± 0.514 1.270 ± 0.485
+Attention-based
+Senseiver [18] Not capable - - - - -
+Diffusion-based
+CoNFiLD [5] 0.757 ± 0.199 0.6575 ± 0.148 0.310 ± 0.054 0.2615 ± 0.038 0.8265 ± 0.167 0.779 ± 0.161
+SDIFT w/ DPS 0.659 ± 0.057 0.6450 ± 0.054 0.412 ± 0.156 0.407 ± 0.136 0.674 ± 0.153 0.637 ± 0.113
+SDIFT w/ MPDPS 0.433 ± 0.163 0.335 ± 0.122 0.181 ± 0.084 0.165 ± 0.041 0.296 ± 0.096 0.256 ± 0.087
+Table 1: VRMSEs of the reconstruction results for all methods across three datasets, evaluated under
+two observation settings with different observation ratios.
+sampling. [ 18] introduced an attention-based model for reconstructing ﬁelds from sparse, off-grid
+measurements, but it lacks explicit temporal modeling and struggles with rapidly evolving ﬁelds.
+In parallel, operator learning methods [ 32, 33] have emerged as powerful tools for physical
+modeling by learning mappings between functions, and have been applied to ﬁeld reconstruction
+tasks [ 34, 35, 36, 37]. However, these methods often rely on task-speciﬁc designs and prede-
+ﬁned observation patterns, limiting their adaptability. Notably, [ 32] reported that FNOs can perform
+poorly in high-dimensional settings with sparse data.
+To address these gaps, we propose SIDFT, a method well-suited for high-dimensional, continuous
+spatiotemporal ﬁeld reconstruction in sparse and irregular settings, with strong ﬂexibility and per-
+formance across domains and scales.
+5 Experiment
+Datasets: We examined SDIFT on three real-world benchmark datasets, which span across astro-
+nomical, environmental and molecular scales. (1) Supernova Explosion , temperature evolution of
+a supernova blast wave in a compressed dense cool monatomic ideal-gas cloud. We extracted 396
+records in total, each containing 16 frames, where each frame has a shape of 64 × 64 × 64. We
+use 370 for training, randomly masking out 85% of the points in each record to simulate irregular
+sparse data. The remaining 26 records are reserved for testing. (https://polymathic-ai.org/
+the_well/datasets/supernova_explosion_64/; (2) Ocean Sound Speed , sound speed ﬁeld
+measurements in the paciﬁc ocean. We extracted 1000 records of shape 24 × 5 × 38 × 76, us-
+ing 950 for training (with 90% of points randomly masked) and reserving 50 for testing. ( https:
+//ncss.hycom.org/thredds/ncss/grid/GLBy0.08/expt_93.0/ts3z/dataset.html). (3)
+Active Matter , the dynamics of rod-like active particles in a stokes ﬂuid simulated via a contin-
+uum theory. We extracted 928 records, each of size 24 × 256 × 256, using 900 for training (with
+90% of points randomly masked) and reserving 28 for testing.( https://polymathic-ai.org/
+the_well/datasets/active_matter/)
+Baselines and Settings: We compared SDIFT with state-of-the-art physical ﬁeld reconstruction
+methods and tensor-based methods: (1) Senseiver [ 18], an attention-based framework that encodes
+sparse sensor measurements into a uniﬁed latent space for efﬁcient multidimensional ﬁeld recon-
+struction; (2) CoNFiLD [ 5], a generative model that combines conditional neural ﬁeld encoding
+with latent diffusion to generate high-ﬁdelity ﬁelds. (3) LRTFR [ 11], a low-rank functional Tucker
+model employing factorized neural representations for tensor decomposition; (4) DEMOTE [ 38],
+a neural diffusionreaction process model that learns dynamic factors within a tensor decomposition
+8
+
+
+--- PAGE 9 ---
+Figure 3: Reconstruction of Active Matter dynamics under observation setting 1 with ρ = 1% .
+SDIFT guided by MPDPS produces notably robust reconstructions with ﬁne-grained details.
+framework; (5) NONFA T [27], a bi-level latent Gaussian process model that estimates time-varying
+factors using Fourier bases; We evaluate our method against baselines on reconstructing temporal
+physical ﬁelds under two observation settings with observation ratio ρ ∈ { 1%, 3%}. In observa-
+tion setting 1 , Tobs = Ttar, so at each ti observations occur at ratio ρ. In observation setting 2 ,
+Tobs ⊂ T tar: for ti ∈ T obs we retain observations at ratio ρ, whereas for ti ∈ T tar \ Tobs no observa-
+tions are available. We assume that Tobs is constructed by selecting every other element from Ttar so
+that |Tobs| = 1
+2 |Ttar|. We replace MPDPS with traditional DPS [ 9] to constitute an ablation study to
+showcase the effectiveness of our proposed MPDPS. The performance metrics is the V ariance-scaled
+Root Mean Squared Error (VRMSE, see Appx. F.1 for deﬁnition), which offers a scale-independent
+way to evaluate model performance. Each experiment was conducted 10 times and we reported
+the average test errors with their standard deviations. We provided more implementation details in
+Appx. F.
+Main Evaluation Results: The quantitative results in Tab. 1 demonstrate that SDIFT consistently
+outperforms all baselines by a substantial margin under both observation settings 1 and 2. We further
+observe that tensor-based methods generally lag behind training-based approaches, since they cannot
+exploit batches of historical data and must reconstruct the ﬁeld from extremely sparse observations.
+In particular, temporal tensor techniques that ignore the continuously indexed modesuch as NON-
+FA T and DEMOTEperform poorly across all three datasets compared to LRTFR. The qualitative
+comparisons in Fig. 3 indicate that SDIFT with MPDPS produces more faithful reconstructions.
+Observation setting 2 presents a more challenging scenario, in which all baselines exhibit signiﬁ-
+cant performance degradation. CoNFiLD and SIDFT with DPS can still reconstruct via uncondi-
+tional generation without any observations, whereas Senseiver cannot. As shown in Fig. 4, SDIFT
+guided by DPS generates physical ﬁelds randomly at timesteps without observations, owing to the
+absence of guidance in such cases. Similarly, Senseiver fails when observations are unavailable. In
+contrast, MPDPS effectively overcomes these limitations and consistently produces accurate recon-
+structions, highlighting the robustness of the proposed method. Additional unconditional genera-
+tion results, conditional reconstruction results and detailed analysis on CoNFiLD are provided in
+Appx. G.1G.2G.3, respectively. We also demonstrated the effectiveness of using GP noise as the
+diffusion source in Appx. G.5. These results collectively demonstrate the effectiveness of SDIFT
+with the MPDPS mechanism.
+Sampling Speed: We compared the sampling speed of our method with CoNFiLD [5] on a NVIDIA
+RTX 4090 GPU with 24 GB memory; the results are shown in Tab. 2. One can see that our proposed
+method is signiﬁcantly faster than CoNFiLD across all settings. This rapid inference speed stems
+from two key factors. First, we formulated the reverse diffusion process as solving a deterministic
+probability-ﬂow ODE rather than a stochastic differential equation (SDE, as in CoNFiLD), which
+largely reduces the number of neural network evaluations[ 2] during sampling. Second, by employ-
+9
+
+
+--- PAGE 10 ---
+Figure 4: Reconstruction of Supernova Explosion dynamics under observation setting 2 with
+ρ = 3% . Since DPS does not provide guidance at timesteps without observations ( i.e., frames #
+3,9,15), SDIFT generates the corresponding physical ﬁelds randomly. In contrast, MPDPS effec-
+tively addresses this limitation and yields smooth reconstructions.
+Supernova Explosion Ocean Sound Speed Active Matter
+Methods ρ = 1% ρ = 3% # Para. ρ = 1% ρ = 3% # Para. ρ = 1% ρ = 3% # Para.
+CoNFiLD 31.3s 44.0s 23M 15.9s 20.3s 10M 27.6s 31.5s 10M
+SDIFT w/ MPDPS 2.23s 5.43s 26M 0.84s 0.89s 15M 1.31s 1.42s 12M
+Table 2: Average sampling speed for reconstruction with different observation ratios on observation
+setting 1.
+ing a functional Tucker model, we endowed the likelihood with a quadratic structure that enables
+efﬁcient computation of posterior gradients. In contrast, CoNFiLD deﬁnes its likelihood through a
+conditional neural ﬁeld and must compute gradients via automatic differentiation at each diffusion
+step, signiﬁcantly increasing the computation time.
+Robustness against Noise: We evaluated SDIFT with DPS and MPDPS against three noise
+types: Gaussian, Poisson and Laplacian, with different variance levels, and results are at Tab. 4
+in Appx. G.4, which demonstrates the robustness introduced by proposed MSDPS module.
+6 Conclusion and Future Work
+We presented SDIFT, a generative model that efﬁciently captures the distribution of multidimen-
+sional physical dynamics from irregular and limited training data. We also proposed a novel
+message-passing diffusion posterior sampling mechanism for conditional generation with obser-
+vations, achieving state-of-the-art reconstruction performance with signiﬁcant computational efﬁ-
+ciency. A current limitation of our work is the lack of explicit incorporation of physical laws into
+the modeling process. In future work, we plan to integrate SDIFT with domain-speciﬁc physical
+knowledge, enabling more accurate long-range and wide-area physical ﬁeld reconstructions.
+7 Acknowledgement
+This work was supported in part by the National Natural Science Foundation of China under Grant
+62371418 and Grant 62322606, in part by the Fundamental Research Funds for the Central Univer-
+sities (226-2025-00168) and in part by Zhejiang University Education Foundation Qizhen Scholar
+Foundation.
+10
+
+
+--- PAGE 11 ---
+References
+[1] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffusion probabilistic models. Ad-
+vances in neural information processing systems , 33:6840–6851, 2020.
+[2] Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine. Elucidating the design space of
+diffusion-based generative models. In Alice H. Oh, Alekh Agarwal, Danielle Belgrave, and
+Kyunghyun Cho, editors, Advances in Neural Information Processing Systems , 2022.
+[3] Y ang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Abhishek Kumar, Stefano Ermon, and
+Ben Poole. Score-based generative modeling through stochastic differential equations. In
+International Conference on Learning Representations , 2021.
+[4] Jiahe Huang, Guandao Y ang, Zichen Wang, and Jeong Joon Park. DiffusionPDE: Generative
+PDE-solving under partial observation. In The Thirty-eighth Annual Conference on Neural
+Information Processing Systems, 2024.
+[5] Pan Du, Meet Hemant Parikh, Xiantao Fan, Xin-Y ang Liu, and Jian-Xun Wang. Conditional
+neural ﬁeld latent diffusion model for generating spatiotemporal turbulence. Nature Communi-
+cations, 15(1):10416, 2024.
+[6] Zeyu Li, Wang Han, Y ue Zhang, Qingfei Fu, Jingxuan Li, Lizi Qin, Ruoyu Dong, Hao Sun,
+Y ue Deng, and Lijun Y ang. Learning spatiotemporal dynamics with a pretrained generative
+model. Nature Machine Intelligence, 6(12):1566–1579, 2024.
+[7] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual learning for image
+recognition. In Proceedings of the IEEE conference on computer vision and pattern recogni-
+tion, pages 770–778, 2016.
+[8] Ze Liu, Y utong Lin, Y ue Cao, Han Hu, Yixuan Wei, Zheng Zhang, Stephen Lin, and Baining
+Guo. Swin transformer: Hierarchical vision transformer using shifted windows. In Proceed-
+ings of the IEEE/CVF international conference on computer vision , pages 10012–10022, 2021.
+[9] Hyungjin Chung, Jeongsol Kim, Michael Thompson Mccann, Marc Louis Klasky, and
+Jong Chul Y e. Diffusion posterior sampling for general noisy inverse problems. In The
+Eleventh International Conference on Learning Representations , 2023.
+[10] Nicholas D Sidiropoulos, Lieven De Lathauwer, Xiao Fu, Kejun Huang, Evangelos E Papalex-
+akis, and Christos Faloutsos. Tensor decomposition for signal processing and machine learning.
+IEEE Transactions on signal processing, 65(13):3551–3582, 2017.
+[11] Yisi Luo, Xile Zhao, Zhemin Li, Michael K Ng, and Deyu Meng. Low-rank tensor function
+representation for multi-dimensional data recovery. IEEE Transactions on Pattern Analysis
+and Machine Intelligence, 2023.
+[12] Shikai Fang, Xin Y u, Zheng Wang, Shibo Li, Mike Kirby, and Shandian Zhe. Functional
+bayesian tucker decomposition for continuous-indexed tensor data. In The Twelfth Interna-
+tional Conference on Learning Representations , 2024.
+[13] Jean Boisson and Bérengère Dubrulle. Three-dimensional magnetic ﬁeld reconstruction in the
+vks experiment through galerkin transforms. New Journal of Physics , 13(2):023037, 2011.
+[14] Takao Suzuki and Y osuke Hasegawa. Estimation of turbulent channel ﬂow at based on the wall
+measurement using a simple sequential approach. Journal of Fluid Mechanics , 830:760–796,
+2017.
+[15] Christopher M Bishop and Nasser M Nasrabadi. Pattern recognition and machine learning ,
+volume 4. Springer, 2006.
+[16] Aliaksandra Shysheya, Cristiana Diaconu, Federico Bergamin, Paris Perdikaris, José Miguel
+Hernández-Lobato, Richard Turner, and Emile Mathieu. On conditional diffusion models for
+pde simulations. Advances in Neural Information Processing Systems , 37:23246–23300, 2024.
+[17] Dule Shu, Zijie Li, and Amir Barati Farimani. A physics-informed diffusion model for high-
+ﬁdelity ﬂow ﬁeld reconstruction. Journal of Computational Physics , 478:111972, 2023.
+11
+
+
+--- PAGE 12 ---
+[18] Javier E Santos, Zachary R Fox, Arvind Mohan, Daniel OMalley, Hari Viswanathan, and
+Nicholas Lubbers. Development of the senseiver for efﬁcient ﬁeld reconstruction from sparse
+observations. Nature Machine Intelligence, 5(11):1317–1325, 2023.
+[19] Diederik P . Kingma and Max Welling. Auto-encoding variational bayes. In Y oshua Bengio
+and Y ann LeCun, editors, 2nd International Conference on Learning Representations, ICLR
+2014, Banff, AB, Canada, April 14-16, 2014, Conference Track Proceedings , 2014.
+[20] Qi Xie, Qian Zhao, Deyu Meng, and Zongben Xu. Kronecker-basis-representation based tensor
+sparsity and its applications to tensor recovery. IEEE transactions on pattern analysis and
+machine intelligence, 40(8):1888–1902, 2017.
+[21] Ming Yin, Junbin Gao, and Zhouchen Lin. Laplacian regularized low-rank representation and
+its applications. IEEE transactions on pattern analysis and machine intelligence , 38(3):504–
+517, 2015.
+[22] Shikai Fang, Akil Narayan, Robert Kirby, and Shandian Zhe. Bayesian continuous-time tucker
+decomposition. In Kamalika Chaudhuri, Stefanie Jegelka, Le Song, Csaba Szepesvari, Gang
+Niu, and Sivan Sabato, editors, Proceedings of the 39th International Conference on Ma-
+chine Learning, volume 162 of Proceedings of Machine Learning Research, pages 6235–6245.
+PMLR, 17–23 Jul 2022.
+[23] Ethan Perez, Florian Strub, Harm De Vries, Vincent Dumoulin, and Aaron Courville. Film:
+Visual reasoning with a general conditioning layer. In Proceedings of the AAAI conference on
+artiﬁcial intelligence, volume 32, 2018.
+[24] Tony F Chan and Jianhong Shen. Image processing and analysis: variational, PDE, wavelet,
+and stochastic methods. SIAM, 2005.
+[25] Marin Biloš, Kashif Rasul, Anderson Schneider, Y uriy Nevmyvaka, and Stephan Günnemann.
+Modeling temporal data as continuous functions with stochastic process diffusion. In Interna-
+tional Conference on Machine Learning , pages 2452–2470. PMLR, 2023.
+[26] Gavin Kerrigan, Justin Ley, and Padhraic Smyth. Diffusion generative models in inﬁnite di-
+mensions. In International Conference on Artiﬁcial Intelligence and Statistics , 2023.
+[27] Zheng Wang and Shandian Zhe. Nonparametric factor trajectory learning for dynamic ten-
+sor decomposition. In International Conference on Machine Learning , pages 23459–23469.
+PMLR, 2022.
+[28] Zheng Wang, Shikai Fang, Shibo Li, and Shandian Zhe. Dynamic tensor decomposition via
+neural diffusion-reaction processes. Advances in Neural Information Processing Systems , 36,
+2024.
+[29] Shikai Fang, Xin Y u, Shibo Li, Zheng Wang, Robert Kirby, and Shandian Zhe. Streaming
+factor trajectory learning for temporal tensor decomposition. In Thirty-seventh Conference on
+Neural Information Processing Systems, 2023.
+[30] Andrei Chertkov, Gleb Ryzhakov, Georgii Novikov, and Ivan Oseledets. Optimization of func-
+tions given in the tensor train format. arXiv preprint arXiv:2209.14808, 2022.
+[31] Panqi Chen, Lei Cheng, Jianlong Li, Weichang Li, Weiqing Liu, Jiang Bian, and Shikai Fang.
+Generalized temporal tensor decomposition with rank-revealing latent-ode. arXiv preprint
+arXiv:2502.06164, 2025.
+[32] Zongyi Li, Nikola Borislavov Kovachki, Kamyar Azizzadenesheli, Burigede liu, Kaushik Bhat-
+tacharya, Andrew Stuart, and Anima Anandkumar. Fourier neural operator for parametric
+partial differential equations. In International Conference on Learning Representations , 2021.
+[33] Lu Lu, Pengzhan Jin, and George Em Karniadakis. Deeponet: Learning nonlinear operators for
+identifying differential equations based on the universal approximation theorem of operators.
+arXiv preprint arXiv:1910.03193, 2019.
+12
+
+
+--- PAGE 13 ---
+[34] Samuel Lanthaler, Roberto Molinaro, Patrik Hadorn, and Siddhartha Mishra. Nonlinear recon-
+struction for operator learning of pdes with discontinuities. arXiv preprint arXiv:2210.01074 ,
+2022.
+[35] Xiaoyu Zhao, Xiaoqian Chen, Zhiqiang Gong, Weien Zhou, Wen Y ao, and Y unyang Zhang.
+Recfno: A resolution-invariant ﬂow and heat ﬁeld reconstruction method from sparse obser-
+vations via fourier neural operator. International Journal of Thermal Sciences , 195:108619,
+2024.
+[36] Louis Serrano, Lise Le Boudec, Armand Kassaï Koupaï, Thomas X Wang, Y uan Yin, Jean-
+Noël Vittaut, and Patrick Gallinari. Operator learning with neural ﬁelds: Tackling pdes on
+general geometries. Advances in Neural Information Processing Systems , 36:70581–70611,
+2023.
+[37] Y uchen Wang, Can Xiong, Changjiang Ju, Genke Y ang, Y u-wang Chen, and Xiaotian Y u. A
+deep transfer operator learning method for temperature ﬁeld reconstruction in a lithium-ion
+battery pack. IEEE Transactions on Industrial Informatics , 2024.
+[38] Zheng Wang, Shikai Fang, Shibo Li, and Shandian Zhe. Dynamic tensor decomposition via
+neural diffusion-reaction processes. In Thirty-seventh Conference on Neural Information Pro-
+cessing Systems, 2023.
+[39] Junwoo Cho, Seungtae Nam, Hyunmo Y ang, Seok-Bae Y un, Y oungjoon Hong, and Eunbyung
+Park. Separable physics-informed neural networks. Advances in Neural Information Process-
+ing Systems, 36:23761–23788, 2023.
+[40] George Cybenko. Approximation by superpositions of a sigmoidal function. Mathematics of
+control, signals and systems , 2(4):303–314, 1989.
+[41] Jonathan Ho, Tim Salimans, Alexey Gritsenko, William Chan, Mohammad Norouzi, and
+David J Fleet. Video diffusion models. Advances in Neural Information Processing Systems ,
+35:8633–8646, 2022.
+[42] Adam Paszke, Sam Gross, Francisco Massa, Adam Lerer, James Bradbury, Gregory Chanan,
+Trevor Killeen, Zeming Lin, Natalia Gimelshein, Luca Antiga, et al. Pytorch: An imperative
+style, high-performance deep learning library. Advances in neural information processing
+systems, 32, 2019.
+[43] Diederik P Kingma. Adam: A method for stochastic optimization. arXiv preprint
+arXiv:1412.6980, 2014.
+[44] Nasim Rahaman, Aristide Baratin, Devansh Arpit, Felix Draxler, Min Lin, Fred Hamprecht,
+Y oshua Bengio, and Aaron Courville. On the spectral bias of neural networks. In International
+conference on machine learning, pages 5301–5310. PMLR, 2019.
+13
+
+
+--- PAGE 14 ---
+NeurIPS Paper Checklist
+1. Claims
+Question: Do the main claims made in the abstract and introduction accurately reﬂect the
+paper’s contributions and scope?
+Answer: [Y es]
+Justiﬁcation: We clearly state our contribution in the abstract and introduction part of the
+main paper.
+Guidelines:
+• The answer NA means that the abstract and introduction do not include the claims
+made in the paper.
+• The abstract and/or introduction should clearly state the claims made, including the
+contributions made in the paper and important assumptions and limitations. A No or
+NA answer to this question will not be perceived well by the reviewers.
+• The claims made should match theoretical and experimental results, and reﬂect how
+much the results can be expected to generalize to other settings.
+• It is ﬁne to include aspirational goals as motivation as long as it is clear that these
+goals are not attained by the paper.
+2. Limitations
+Question: Does the paper discuss the limitations of the work performed by the authors?
+Answer: [Y es]
+Justiﬁcation: We discuss the limitations in the conclusion part of the main paper and Ap-
+pendix H.
+Guidelines:
+• The answer NA means that the paper has no limitation while the answer No means
+that the paper has limitations, but those are not discussed in the paper.
+• The authors are encouraged to create a separate "Limitations" section in their paper.
+• The paper should point out any strong assumptions and how robust the results are to
+violations of these assumptions (e.g., independence assumptions, noiseless settings,
+model well-speciﬁcation, asymptotic approximations only holding locally). The au-
+thors should reﬂect on how these assumptions might be violated in practice and what
+the implications would be.
+• The authors should reﬂect on the scope of the claims made, e.g., if the approach was
+only tested on a few datasets or with a few runs. In general, empirical results often
+depend on implicit assumptions, which should be articulated.
+• The authors should reﬂect on the factors that inﬂuence the performance of the ap-
+proach. For example, a facial recognition algorithm may perform poorly when image
+resolution is low or images are taken in low lighting. Or a speech-to-text system might
+not be used reliably to provide closed captions for online lectures because it fails to
+handle technical jargon.
+• The authors should discuss the computational efﬁciency of the proposed algorithms
+and how they scale with dataset size.
+• If applicable, the authors should discuss possible limitations of their approach to ad-
+dress problems of privacy and fairness.
+• While the authors might fear that complete honesty about limitations might be used by
+reviewers as grounds for rejection, a worse outcome might be that reviewers discover
+limitations that aren’t acknowledged in the paper. The authors should use their best
+judgment and recognize that individual actions in favor of transparency play an impor-
+tant role in developing norms that preserve the integrity of the community. Reviewers
+will be speciﬁcally instructed to not penalize honesty concerning limitations.
+3. Theory assumptions and proofs
+Question: For each theoretical result, does the paper provide the full set of assumptions and
+a complete (and correct) proof?
+14
+
+
+--- PAGE 15 ---
+Answer: [Y es]
+Justiﬁcation: We include the theoretical results with full assumptions and complete proofs
+in Section 4 of the main paper and Appendix AC.
+Guidelines:
+• The answer NA means that the paper does not include theoretical results.
+• All the theorems, formulas, and proofs in the paper should be numbered and cross-
+referenced.
+• All assumptions should be clearly stated or referenced in the statement of any theo-
+rems.
+• The proofs can either appear in the main paper or the supplemental material, but if
+they appear in the supplemental material, the authors are encouraged to provide a
+short proof sketch to provide intuition.
+• Inversely, any informal proof provided in the core of the paper should be comple-
+mented by formal proofs provided in appendix or supplemental material.
+• Theorems and Lemmas that the proof relies upon should be properly referenced.
+4. Experimental result reproducibility
+Question: Does the paper fully disclose all the information needed to reproduce the main
+experimental results of the paper to the extent that it affects the main claims and/or conclu-
+sions of the paper (regardless of whether the code and data are provided or not)?
+Answer: [Y es]
+Justiﬁcation: We include all implementation details for reproducibility in the Appendix G.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• If the paper includes experiments, a No answer to this question will not be perceived
+well by the reviewers: Making the paper reproducible is important, regardless of
+whether the code and data are provided or not.
+• If the contribution is a dataset and/or model, the authors should describe the steps
+taken to make their results reproducible or veriﬁable.
+• Depending on the contribution, reproducibility can be accomplished in various ways.
+For example, if the contribution is a novel architecture, describing the architecture
+fully might sufﬁce, or if the contribution is a speciﬁc model and empirical evaluation,
+it may be necessary to either make it possible for others to replicate the model with
+the same dataset, or provide access to the model. In general. releasing code and data
+is often one good way to accomplish this, but reproducibility can also be provided via
+detailed instructions for how to replicate the results, access to a hosted model (e.g., in
+the case of a large language model), releasing of a model checkpoint, or other means
+that are appropriate to the research performed.
+• While NeurIPS does not require releasing code, the conference does require all sub-
+missions to provide some reasonable avenue for reproducibility, which may depend
+on the nature of the contribution. For example
+(a) If the contribution is primarily a new algorithm, the paper should make it clear
+how to reproduce that algorithm.
+(b) If the contribution is primarily a new model architecture, the paper should describe
+the architecture clearly and fully.
+(c) If the contribution is a new model (e.g., a large language model), then there should
+either be a way to access this model for reproducing the results or a way to re-
+produce the model (e.g., with an open-source dataset or instructions for how to
+construct the dataset).
+(d) We recognize that reproducibility may be tricky in some cases, in which case au-
+thors are welcome to describe the particular way they provide for reproducibility.
+In the case of closed-source models, it may be that access to the model is limited in
+some way (e.g., to registered users), but it should be possible for other researchers
+to have some path to reproducing or verifying the results.
+5. Open access to data and code
+15
+
+
+--- PAGE 16 ---
+Question: Does the paper provide open access to the data and code, with sufﬁcient instruc-
+tions to faithfully reproduce the main experimental results, as described in supplemental
+material?
+Answer: [Y es]
+Justiﬁcation: We provide the data and code in supplementary material.
+Guidelines:
+• The answer NA means that paper does not include experiments requiring code.
+• Please see the NeurIPS code and data submission guidelines ( https://nips.cc/
+public/guides/CodeSubmissionPolicy) for more details.
+• While we encourage the release of code and data, we understand that this might not
+be possible, so No is an acceptable answer. Papers cannot be rejected simply for not
+including code, unless this is central to the contribution (e.g., for a new open-source
+benchmark).
+• The instructions should contain the exact command and environment needed to run to
+reproduce the results. See the NeurIPS code and data submission guidelines ( https:
+//nips.cc/public/guides/CodeSubmissionPolicy) for more details.
+• The authors should provide instructions on data access and preparation, including how
+to access the raw data, preprocessed data, intermediate data, and generated data, etc.
+• The authors should provide scripts to reproduce all experimental results for the new
+proposed method and baselines. If only a subset of experiments are reproducible, they
+should state which ones are omitted from the script and why.
+• At submission time, to preserve anonymity, the authors should release anonymized
+versions (if applicable).
+• Providing as much information as possible in supplemental material (appended to the
+paper) is recommended, but including URLs to data and code is permitted.
+6. Experimental setting/details
+Question: Does the paper specify all the training and test details (e.g., data splits, hyper-
+parameters, how they were chosen, type of optimizer, etc.) necessary to understand the
+results?
+Answer: [Y es]
+Justiﬁcation: We include implementation details of data and sampling in the experiment
+section of main paper and Appendix FD.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The experimental setting should be presented in the core of the paper to a level of
+detail that is necessary to appreciate the results and make sense of them.
+• The full details can be provided either with the code, in appendix, or as supplemental
+material.
+7. Experiment statistical signiﬁcance
+Question: Does the paper report error bars suitably and correctly deﬁned or other appropri-
+ate information about the statistical signiﬁcance of the experiments?
+Answer: [Y es]
+Justiﬁcation: We report the standard deviation of the results in experiment part of main
+paper.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The authors should answer "Y es" if the results are accompanied by error bars, conﬁ-
+dence intervals, or statistical signiﬁcance tests, at least for the experiments that support
+the main claims of the paper.
+• The factors of variability that the error bars are capturing should be clearly stated (for
+example, train/test split, initialization, random drawing of some parameter, or overall
+run with given experimental conditions).
+16
+
+
+--- PAGE 17 ---
+• The method for calculating the error bars should be explained (closed form formula,
+call to a library function, bootstrap, etc.)
+• The assumptions made should be given (e.g., Normally distributed errors).
+• It should be clear whether the error bar is the standard deviation or the standard error
+of the mean.
+• It is OK to report 1-sigma error bars, but one should state it. The authors should prefer-
+ably report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis of
+Normality of errors is not veriﬁed.
+• For asymmetric distributions, the authors should be careful not to show in tables or
+ﬁgures symmetric error bars that would yield results that are out of range (e.g. negative
+error rates).
+• If error bars are reported in tables or plots, The authors should explain in the text how
+they were calculated and reference the corresponding ﬁgures or tables in the text.
+8. Experiments compute resources
+Question: For each experiment, does the paper provide sufﬁcient information on the com-
+puter resources (type of compute workers, memory, time of execution) needed to reproduce
+the experiments?
+Answer: [Y es]
+Justiﬁcation: We talk about the compute resources in experiment part of the main paper.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The paper should indicate the type of compute workers CPU or GPU, internal cluster,
+or cloud provider, including relevant memory and storage.
+• The paper should provide the amount of compute required for each of the individual
+experimental runs as well as estimate the total compute.
+• The paper should disclose whether the full research project required more compute
+than the experiments reported in the paper (e.g., preliminary or failed experiments
+that didn’t make it into the paper).
+9. Code of ethics
+Question: Does the research conducted in the paper conform, in every respect, with the
+NeurIPS Code of Ethics https://neurips.cc/public/EthicsGuidelines?
+Answer: [Y es]
+Justiﬁcation: We follow the NeurIPS Code of Ethics in every respect.
+Guidelines:
+• The answer NA means that the authors have not reviewed the NeurIPS Code of Ethics.
+• If the authors answer No, they should explain the special circumstances that require a
+deviation from the Code of Ethics.
+• The authors should make sure to preserve anonymity (e.g., if there is a special consid-
+eration due to laws or regulations in their jurisdiction).
+10. Broader impacts
+Question: Does the paper discuss both potential positive societal impacts and negative
+societal impacts of the work performed?
+Answer: [Y es]
+Justiﬁcation: We have discussed the broader impacts of our paper in Appendix I.
+Guidelines:
+• The answer NA means that there is no societal impact of the work performed.
+• If the authors answer NA or No, they should explain why their work has no societal
+impact or why the paper does not address societal impact.
+• Examples of negative societal impacts include potential malicious or unintended uses
+(e.g., disinformation, generating fake proﬁles, surveillance), fairness considerations
+(e.g., deployment of technologies that could make decisions that unfairly impact spe-
+ciﬁc groups), privacy considerations, and security considerations.
+17
+
+
+--- PAGE 18 ---
+• The conference expects that many papers will be foundational research and not tied
+to particular applications, let alone deployments. However, if there is a direct path to
+any negative applications, the authors should point it out. For example, it is legitimate
+to point out that an improvement in the quality of generative models could be used to
+generate deepfakes for disinformation. On the other hand, it is not needed to point out
+that a generic algorithm for optimizing neural networks could enable people to train
+models that generate Deepfakes faster.
+• The authors should consider possible harms that could arise when the technology is
+being used as intended and functioning correctly, harms that could arise when the
+technology is being used as intended but gives incorrect results, and harms following
+from (intentional or unintentional) misuse of the technology.
+• If there are negative societal impacts, the authors could also discuss possible mitiga-
+tion strategies (e.g., gated release of models, providing defenses in addition to attacks,
+mechanisms for monitoring misuse, mechanisms to monitor how a system learns from
+feedback over time, improving the efﬁciency and accessibility of ML).
+11. Safeguards
+Question: Does the paper describe safeguards that have been put in place for responsible
+release of data or models that have a high risk for misuse (e.g., pretrained language models,
+image generators, or scraped datasets)?
+Answer: [NA]
+Justiﬁcation: The paper poses no such risks.
+Guidelines:
+• The answer NA means that the paper poses no such risks.
+• Released models that have a high risk for misuse or dual-use should be released with
+necessary safeguards to allow for controlled use of the model, for example by re-
+quiring that users adhere to usage guidelines or restrictions to access the model or
+implementing safety ﬁlters.
+• Datasets that have been scraped from the Internet could pose safety risks. The authors
+should describe how they avoided releasing unsafe images.
+• We recognize that providing effective safeguards is challenging, and many papers do
+not require this, but we encourage authors to take this into account and make a best
+faith effort.
+12. Licenses for existing assets
+Question: Are the creators or original owners of assets (e.g., code, data, models), used in
+the paper, properly credited and are the license and terms of use explicitly mentioned and
+properly respected?
+Answer: [NA]
+Justiﬁcation: The paper does not use existing assets.
+Guidelines:
+• The answer NA means that the paper does not use existing assets.
+• The authors should cite the original paper that produced the code package or dataset.
+• The authors should state which version of the asset is used and, if possible, include a
+URL.
+• The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+• For scraped data from a particular source (e.g., website), the copyright and terms of
+service of that source should be provided.
+• If assets are released, the license, copyright information, and terms of use in the pack-
+age should be provided. For popular datasets, paperswithcode.com/datasets has
+curated licenses for some datasets. Their licensing guide can help determine the li-
+cense of a dataset.
+• For existing datasets that are re-packaged, both the original license and the license of
+the derived asset (if it has changed) should be provided.
+18
+
+
+--- PAGE 19 ---
+• If this information is not available online, the authors are encouraged to reach out to
+the asset’s creators.
+13. New assets
+Question: Are new assets introduced in the paper well documented and is the documenta-
+tion provided alongside the assets?
+Answer: [NA]
+Justiﬁcation: The paper does not release new assets.
+Guidelines:
+• The answer NA means that the paper does not release new assets.
+• Researchers should communicate the details of the dataset/code/model as part of their
+submissions via structured templates. This includes details about training, license,
+limitations, etc.
+• The paper should discuss whether and how consent was obtained from people whose
+asset is used.
+• At submission time, remember to anonymize your assets (if applicable). Y ou can
+either create an anonymized URL or include an anonymized zip ﬁle.
+14. Crowdsourcing and research with human subjects
+Question: For crowdsourcing experiments and research with human subjects, does the pa-
+per include the full text of instructions given to participants and screenshots, if applicable,
+as well as details about compensation (if any)?
+Answer: [NA]
+Justiﬁcation: The paper does not involve crowdsourcing or research with human subjects.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research
+with human subjects.
+• Including this information in the supplemental material is ﬁne, but if the main contri-
+bution of the paper involves human subjects, then as much detail as possible should
+be included in the main paper.
+• According to the NeurIPS Code of Ethics, workers involved in data collection, cura-
+tion, or other labor should be paid at least the minimum wage in the country of the
+data collector.
+15. Institutional review board (IRB) approvals or equivalent for research with human
+subjects
+Question: Does the paper describe potential risks incurred by study participants, whether
+such risks were disclosed to the subjects, and whether Institutional Review Board (IRB)
+approvals (or an equivalent approval/review based on the requirements of your country or
+institution) were obtained?
+Answer: [NA]
+Justiﬁcation: The paper does not involve crowdsourcing nor research with human subjects.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research
+with human subjects.
+• Depending on the country in which research is conducted, IRB approval (or equiva-
+lent) may be required for any human subjects research. If you obtained IRB approval,
+you should clearly state this in the paper.
+• We recognize that the procedures for this may vary signiﬁcantly between institutions
+and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the
+guidelines for their institution.
+• For initial submissions, do not include any information that would break anonymity
+(if applicable), such as the institution conducting the review.
+16. Declaration of LLM usage
+19
+
+
+--- PAGE 20 ---
+Question: Does the paper describe the usage of LLMs if it is an important, original, or
+non-standard component of the core methods in this research? Note that if the LLM is used
+only for writing, editing, or formatting purposes and does not impact the core methodology,
+scientiﬁc rigorousness, or originality of the research, declaration is not required.
+Answer: [NA]
+Justiﬁcation: The core method development in this research does not involve LLMs as any
+important, original, or non-standard components.
+Guidelines:
+• The answer NA means that the core method development in this research does not
+involve LLMs as any important, original, or non-standard components.
+• Please refer to our LLM policy ( https://neurips.cc/Conferences/2025/LLM)
+for what should or should not be described.
+20
+
+
+--- PAGE 21 ---
+APPEXNDIX
+A Proof of Theorem 1
+Here we show the preliminary lemmas and proofs for Theorem 1. We consider the general tensor
+product between K Hilbert spaces.
+Deﬁnition 1. {vαi } is an orthonormal basis for Hilbert space Hi, ∀i.
+Lemma 1. {vα1 ⊗ vα2 } is an orthonormal basis for H1 ⊗ H2.
+Proof. See Lemma 2. in the Appendix A of [ 39].
+Lemma 2. {vα1 ⊗ · · · ⊗ vαK } is an orthonormal basis for H1 ⊗ · · · ⊗ HK.
+Proof. By repeatedly applying Lemma 2., we can show that {vα1 ⊗ · · · ⊗ vαK } is an orthonormal
+basis for H1 ⊗ · · · ⊗ HK.
+Theorem 1. (Universal Approximation Property) Let X1, · · · , XK be compact subsets of RK.
+Choose u ∈ L2(X1 × · · · × XK). Then, for arbitrary ϵ > 0, we can ﬁnd sufﬁciently large
+{R1 > 0, · · · , RK > 0}, coefﬁcients {ar1,··· ,rK }R1,··· ,RK
+r1,··· ,rK and neural networks {f 1
+r1 , · · · , f K
+rK }
+such that
+u −
+R1X
+r1
+· · ·
+RKX
+rK
+[ar1,··· ,rK
+KY
+k=1
+f k
+rk ]
+
+L2(X1×···×XK )
+< ϵ. (13)
+Proof. Let {ϕr1 }, · · · , {ϕrK } be an orthonormal basis for L2(X1), · · · , L2(XK), respectively. Ac-
+cording to Lemma 2, {ϕr1 · · · ϕrK } forms an orthonormal basis for L2(X1 × · · · ×XK). Therefore,
+we can ﬁnd sufﬁciently large set {R1 > 0, · · · , RK > 0} and arbitrary ϵ > 0 such that
+u −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+ϕk
+rk ]
+
+L2(X1×···×XK )
+< ϵ
+2 . (14)
+Here, cr1,··· ,cK is deﬁned as
+cr1,··· ,cK =
+Z
+u(i1, · · · , iK)
+KY
+k=1
+ϕk
+rk (ik)
+KY
+k=1
+dik. (15)
+Also, with the universal approximation theorem in [ 40], we can ﬁnd neural networks {f k
+rk }K
+k=1
+satisfy
+ϕk
+rk − f k
+rk
+
+L2(Xk) ≤ ϵ
+(1 + 4QK
+k=2 Rk)
+rk
+2 K ∥u∥L2(X1×···×XK )
+, ∀k. (16)
+21
+
+
+--- PAGE 22 ---
+First, we have
+u −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+f k
+rk ]
+
+L2(X1×···×XK )
+=
+u −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+ϕk
+rk ] +
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+ϕk
+rk ] −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+f k
+rk ]
+
+L2(X1×···×XK )
+≤
+u −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+ϕk
+rk ]
+
+L2(X1×···×XK )
+| {z }
+A1
++
+
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+ϕk
+rk ] −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+f k
+rk ]
+
+L2(X1×···×XK )
+| {z }
+A2
+.
+(17)
+The ﬁrst term A1 can be determined by Eq.( 14). We are to estimate the second term.
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+ϕk
+rk ] −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+f k
+rk ]
+=
+R1X
+r1
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=2
+ϕk
+rk )(ϕ1
+r1 − f 1
+r1 )
+| {z }
+B1
++
+R1X
+r1
+· · ·
+RKX
+rK
+cr1,··· ,rK (f 1
+r1
+KY
+k=3
+ϕk
+rk )(ϕ2
+r2 − f 2
+r2 )
+| {z }
+B2
++ · · · +
+R1X
+r1
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+K−1Y
+k=1
+f k
+rk )(ϕK
+rK − f K
+rK )
+| {z }
+BK
+.
+(18)
+Then, we have
+A2 = ∥B1 + · · · + Bk∥L2(X1×···×XK )
+≤ ∥B1∥L2(X1×···×XK ) + · · · + ∥BK∥L2(X1×···×XK )
+(19)
+Speciﬁcally, we have
+∥B1∥2
+L2(X1×···×XK ) =
+Z ( R1X
+r1
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=2
+ϕk
+rk )(ϕ1
+r1 − f 1
+r1 )
+)2 KY
+k=1
+dik
+=
+Z
+8
+>>>><
+>>>>:
+R1X
+r1
+" R2X
+r2
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=2
+ϕk
+rk )
+#
+| {z }
+C1
+(ϕ1
+r1 − f 1
+r1 )| {z }
+C2
+9
+>>>>=
+>>>>;
+2
+KY
+k=1
+dik.
+(20)
+By applying Cauchy-Scharwz inequality, we have
+∥B1∥2
+L2(X1×···×XK ) ≤
+Z  R1X
+r1
+|C1|2
+! R1X
+r1
+|C2|2
+! KY
+k=1
+dik
+=
+ Z R1X
+r1
+|C1|2
+KY
+k=2
+dik
+!
+| {z }
+D1
+ Z R1X
+r1
+|C2|2di1
+!
+| {z }
+D2
+.
+(21)
+22
+
+
+--- PAGE 23 ---
+Thereafter, we have
+D1 =
+Z R1X
+r1
+|C1|2
+KY
+k=2
+dik =
+R1X
+r1
+Z
+|C1|2
+KY
+k=2
+dik =
+R1X
+r1
+
+R2X
+r2
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=2
+ϕk
+rk )
+
+2
+L2(X2×···XK )(22)
+Since {ϕk
+rk }K
+k=1 are all orthonormal basis, we have
+
+R2X
+r2
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=2
+ϕk
+rk )
+
+L2(X2×···XK )
+=
+
+R2X
+r2
+" R3X
+r3
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=3
+ϕk
+rk )
+#
+ϕ2
+r2
+
+L2(X2×···XK )
+≤
+R2X
+r2
+
+R3X
+r3
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=3
+ϕk
+rk )
+
+L2(X2×···XK )
+ϕ2
+r2
+
+L2(X2)
+=
+R2X
+r2
+
+R3X
+r3
+· · ·
+RKX
+rK
+cr1,··· ,rK (
+KY
+k=3
+ϕk
+rk )
+
+L2(X2×···XK )
+≤ · · · ≤
+R2X
+r2
+· · ·
+KX
+rK
+|cr1,··· ,cK |.
+(23)
+Substituting Eq.(23) into Eq.(22) and we can get
+D1 =
+Z R1X
+r1
+|C1|2
+KY
+k=2
+dik =
+R1X
+r1
+Z
+|C1|2
+KY
+k=2
+dik
+≤
+R1X
+r1
+[
+R2X
+r2
+· · ·
+RKX
+rK
+|cr1,··· ,cK |]2 ≤ (
+KY
+k=2
+Rk)
+R1X
+r1
+R2X
+r2
+· · ·
+RKX
+rK
+|cr1,··· ,cK |2 < (
+KY
+k=2
+Rk) ∥u∥2
+L2(X1×···XK ) .(24)
+Next, we have
+D2 =
+Z R1X
+r1
+|C2|2di1 =
+R1X
+r1
+Z
+|ϕ1
+r1 − f 1
+r1 |2di1
+=
+R1X
+r1
+ϕ1
+r1 − f 1
+r1
+2
+L2(X1)
+≤
+R1X
+r1=1
+[ ϵ
+(1 + 4QK
+k=2 Rk)
+r1
+2 K ∥u∥L2(X1×···×XK )
+]2 < ϵ2
+(4QK
+k=2 Rk)K 2 ∥u∥2
+L2(X1×···×XK )
+.
+(25)
+Therefore, we have
+∥B1∥2
+L2(X1×···×XK ) < D 1D2 = (
+KY
+k=2
+Rk) ∥u∥2
+L2(X1×···XK )
+ϵ2
+(4QK
+k=2 Rk)K 2 ∥u∥2
+L2(X1×···×XK )
+= ϵ2
+4K 2 .
+(26)
+In the similar sense, we can also prove
+∥Bk∥2
+L2(X1×···×XK ) < ϵ2
+4K 2 . (27)
+Therefore,
+A2 < K ×
+r
+ϵ2
+4K 2 = ϵ
+2 . (28)
+23
+
+
+--- PAGE 24 ---
+Substituting Eq.(14) and Eq.(28) into Eq.(17), we can derive
+u −
+R1X
+r1
+· · ·
+RKX
+rK
+[cr1,··· ,rK
+KY
+k=1
+f k
+rk ]
+
+L2(X1×···×XK )
+≤ A1 + A2 < ϵ. (29)
+Since ar1,···, rk are random coefﬁcients that can take arbitrary values to approximate cr1,···, rk, we
+have u −
+R1X
+r1
+· · ·
+RKX
+rK
+[ar1,··· ,rK
+KY
+k=1
+f k
+rk ]
+
+L2(X1×···×XK )
+< ϵ. (30)
+Thus, we complete the proof.
+B Illustration of the architecture of the proposed temporally augmented
+U-Net
+t
+s
+…
+…
+Temporally 
+Augmented 
+U-Net
+1 1 1( , , , )BT C H W
+conv1d
+conv2d
+input size
+reshape to reshape to
+2 2 2( , , , )BT C H W
+2 2 2( , , )BH W C T
+2 2 2( , , , )BT C H W
+2 2 2( , , )BH W C T
+output size
+2 2 2( , , , )BT C H W
+Figure 5: Overview of the Temporally Augmented U-Net. We make a slight modiﬁcation by adding
+a Conv1D layer to capture temporal correlations among latent features (A special case of K = 3).
+We propose a temporally augmented U-Net by incorporating a lightweight temporal enhancement
+module. As illustrated in Fig. 5, we add Conv1D layers to capture temporal correlations among
+latent features without altering their original dimensionality. The proposed module requires only
+minor modiﬁcations and is straightforward to implement. Unlike video diffusion models that incur
+high computational costs by modeling full sequences [ 41], our approach circumvents this issue by
+enabling the modeling of frame sequences of arbitrary length and at any desired temporal resolution.
+C Derivation of guidance gradient of log-likelihood
+Here, we derive the guidance gradient of log-likelihood with respect to W s
+\tl :
+∇W
+s
+\tl
+log p(Otl |W s
+\tl ) = ∇W
+s
+\tl
+log
+Z
+p(Otl |W 0
+tl )| {z }
+term 1
+p(W 0
+tl |W s
+\tl )
+| {z }
+term 2
+dW 0
+tl , (31)
+where Gs
+tl,tm = ∇W
+s
+tm
+log p(Otl |W s
+\tl ) is the likelihood gradient of Otl respect to W s
+tm, W s
+\tl
+denotes perturbed W \tl at diffusion step s, ∇W
+s
+\tl
+is the operator to compute the gradient respect
+to each core in W s
+\tl , and W 0
+tl is the estimated clean target core. Note that in previous step, the
+latent functions of functional Tucker model are learned. Together with the observation index set
+speciﬁed at tl, the proposed functional Tucker model reduces to a linear model. Therefore, term 1
+which corresponding to the likelihood, can be directly expressed as:
+p(Otl |W 0
+tl ) ∼ N (ytl | Atl w0
+tl , ε2I), (32)
+24
+
+
+--- PAGE 25 ---
+where ytl ∈ RNtl is vector containing Ntl entries in Otl . We collect the indexes of Ntl entries
+in Otl and form the index matrix Itl ∈ RNtl ×K. Then, Atl ∈ RNtl ×∏K
+k=1 Rk is the factor matrix
+obtained by evaluating the index matrix Itl on the Kronecker product of the learned latent functions,
+f 1
+θ1 ⊗ · · · ⊗ f K
+θK . w0
+tl ∈ R
+∏K
+k=1 Rk is the vectorized form of W 0
+tl .
+To make the following derivation clearer, we vectorize each element in W s
+\tl and concatenate them
+into a matrix, denoted as Ws
+\tl
+∈ RM −1×∏K
+k=1 Rk . As for term 2, we have
+p(W 0
+tl |W s
+\tl ) = p(w0
+tl |W\tl
+s ) =
+Z
+p(w0
+tl |W0
+\tl )p(W0
+\tl |Ws
+\tl )dW0
+\tl
+= EW0
+\tl
+∼p(W0
+\tl
+|Ws
+\tl
+)[p(w0
+tl |W0
+\tl )].
+(33)
+We approximate the term 2 with
+EW0
+\tl
+∼p(W0
+\tl
+|Ws
+\tl
+)[p(w0
+tl |W0
+\tl )] ≈ p(w0
+tl |W0
+\tl = E[W0
+\tl |Ws
+\tl ]), (34)
+which closely related to the Jensen’s inequality. The approximation error can be quantiﬁed with the
+Jensen gap.
+Note that in EDM[ 2], the denoiser Dθ(·) can direct approximate the clean cores:
+ˆW0
+\tl = T (W s
+\tl ), (35)
+where T (W s
+\tl ) with shape of M − 1 ×QK
+k=1 Rk is the concatenation of vectorized estimated clean
+W 0
+tm ∈ W \tl from Dθ, which takes every W s
+tm ∈ W s
+\tl as input. Speciﬁcally, assume W s
+tm is
+the i-th element of W s
+\tl , then:
+T (W s
+\tl )(i, :) = vec(Dθ(W s
+tm; σ(s))) = vec( ˆW
+0
+tm). (36)
+The term 2 now can be estimated using
+p(w0
+tl |Ws
+\tl ) ≈ p(w0
+tl |T (Ws
+\tl )). (37)
+With similar rationale as in the training process of the GPSD, we impose an element-wise Gaussian
+process prior over the estimated clean cores ˆW\tl
+0 . Under this prior, the conditional distribution in
+(37) is given by:
+p(w0
+tl | ˆW0
+\tl ) ∼ N (µtl , Σtl ),
+µtl = kT
+tl,T
+\tl
+tar
+K−1
+T
+\tl
+tar ,T
+\tl
+tar
+ˆW\tl
+0 ,
+Σtl =
+
+ktl,tl − kT
+tl,T
+\tl
+tar
+K−1
+T
+\tl
+tar ,T
+\tl
+tar
+kT
+\tl
+tar ,tl
+
+I,
+(38)
+where T \t′
+l
+1 denotes the residual target time set, obtained by excluding tl from Ttar.
+Until now, we have
+∇W
+s
+\tl
+log p(Otl |W s
+\tl ) =
+Z
+p(ytl |w0
+tl ; σ(s))p(w0
+tl |Ws
+\tl )dw0
+tl
+≈
+Z
+p(ytl |w0
+tl ; σ(s))p(w0
+tl | ˆW0
+\tl )dw0
+tl = E.
+(39)
+By combining (32) and (38), E also has a closed-form distribution:
+E ∼ N (ytl |Atl µtl , ε2I + Atl Σtl AT
+tl ) = N (ytl |Btl T (W s
+\tl ), ˜Σtl ), (40)
+where Bt1 = Atl kT
+tl,T
+\tl
+tar
+K−1
+T
+\tl
+tar ,T
+\tl
+tar
+and ˜Σtl = ε2I + Atl Σtl AT
+tl for abbreviation.
+25
+
+
+--- PAGE 26 ---
+D Algorithm
+D.1 Training phase
+In our setting, the training data is irregular and sparse observations sampled from B batches of ho-
+mogeneous physical dynamics at arbitrary timesteps. Given batches of training data, we ﬁrst use the
+FTM model to map these irregular points into a shared set of K latent functions and corresponding
+core sequence batches. The K latent functions are then ﬁxed, and GPSD is used to learn the distri-
+bution of the core sequences. Our model is ﬂexible and well-suited for handling irregular physical
+ﬁeld data.
+E Detailed explaination of MPDPS
+The primary goal of MPDPS is to exploit the temporal continuity of the core sequence to smoothly
+propagate guidance from limited observations across the entire sequence. For simplicity, consider
+the setup in Fig. 2, where we aim to generate the core tensors at three target timesteps: tl, t′, and
+tl+1, denoted as W tl , W t′ , and W tl+1 , respectively. In this example, observations are only avail-
+able at tl and tl+1 (i.e., observation timesteps),denoted as Otl and Otl+1 . Standard DPS methods
+cannot provide gradient guidance for generating the intermediate core W t′ , due to the lack of direct
+observations at t′.
+MPDPS addresses this limitation by propagate the information of Otl to W tl , W t′ , W tl+1 and the
+information of Otl+1 to W tl , W t′ , W tl+1 , which means each observation set will contribute to the
+generation of all target core sequences. Next, we demonstrate how this can be achieved.
+Without loss of generality, we take Otl as an example. At diffusion step s, we use Otl twice to
+obtain gradient guidance for the three cores :
+i) Gradient for W s
+tl : This follows standard DPS. We directly compute the likelihood gradient with
+respect to W s
+tl as ∇W
+s
+tl
+log p(Otl |W s
+tl ), as illustrated by the green & red arrows at tl in Fig. 2(a).
+ii) Gradient for W s
+t′ and W s
+tl+1 :
+• Compute denoised cores at t′ and tl+1: we ﬁrst use W s
+t′ and W s
+tl+1 to estimate the
+corrsponding denoised cores ˆW
+0
+t′ = Dθ(W s
+t′ ) and ˆW
+0
+tl+1 = Dθ(W s
+t+1) via the pre-
+trained denoiser Dθ(·).
+• Estimate pseudo cores at tl via GPR: With the temporal continuity assumption, we
+use Gaussian Process Regression (GPR) to estimate the pseudo denoised core ˆW
+0
+tl =
+GPR( ˆW
+0
+t′ , ˆW
+0
+tl+1 ) = GPR(Dθ(W s
+t′ ), Dθ(W s
+t+1)), which can be viewed as a regression-
+based prediction using two denoised cores.
+• Gradient computation: With pseudo core ˆW
+0
+tl , we compute an additional likelihood of Otl .
+Then we can then compute the gradient of the likelihood respect to W s
+t′ and W s
+tl+1 , as
+they directly determine ˆW
+0
+tl via Dθ and GPR. We further derive a closed-form solution
+in Appendix C for gradients with respect to W s
+t′ and W s
+tl+1 (i.e., ∇W s
+\tl
+log p(Otl |W s
+\tl
+)
+), which can be efﬁciently computed. The results are shown in Eq. 1011.
+The process is illustrated by the green arrows pointing to Otl in Fig. 2(b).
+Similarly, information from Otl+1 is propagated to W tl , W t′ and W tl+1 in the same manner, and
+we sum the gradients from all observations to obtain the ﬁnal gradient guidance for each core, as
+shown in Eq. 12.
+In this way, each observation contributes to the generation of all target timesteps. In other words,
+every target coreregardless of whether it has a corresponding observationreceives information from
+all observed timesteps. To sample the entire core sequence, we simply add the gradients from all
+observations to the posterior, as shown in Eq. 12. This mechanism encourages smooth and coherent
+generation across the entire sequence.
+26
+
+
+--- PAGE 27 ---
+F Implementation details
+All the methods are implemented with PyTorch [42] and trained using Adam [ 43] optimizer with the
+learning rate tuned from {5e−4, 1e−3, 5e−3, 1e−2}.
+For DEMOTE, we used two hidden layers for both the reaction process and entry value prediction,
+with the layer width chosen from {128, 256, 512}. For LRTFR, we used two hidden layers with
+layer width chosen from {128, 256, 512} to parameterize the latent function of each mode. We
+varied R from {16, 32} for all baselines. For Senseiver, we used 128 channels in both the encoder
+and decoder, a sequence size of 256 for the Qin array, and set the size of the linear layers in the
+encoder and decoder to 128. For CoNFiLD, we used a Conditional Neural Field module with a latent
+dimension of 256 for the Ocean Sound Speed and Active Matter datasets, and 1024 for the Supernova
+Explosion dataset. The diffusion model module was conﬁgured with 100 sampling steps. For our
+method, we ﬁrst apply a functional Tucker model to decompose the tensor into factor functions and
+a core sequence. Each factor function is parameterized by a three-layer MLP , where each layer
+contains 1024 neurons and uses the sine activation function. The core sizes are set to 32 × 32 × 32,
+3×12×12, and 48×48 for the Supernova Explosion, Ocean Sound Speed, and Active Matter datasets,
+respectively. These hyperparameters are carefully selected to achieve optimal performance.
+F .1 Deﬁnation of Variance-scaled Root Mean Squared Error
+Let {ˆyi}N
+i=1 and {yi}N
+i=1 denote the predicted and ground-truth entry, respectively. Assume that
+there are N points in total. The V ariance-scaled Root Mean Squared Error (VRMSE) is deﬁned as
+VRMSE =
+vuut 1
+N
+NX
+i=1
+(ˆyi − yi)2
+vuut 1
+N
+NX
+i=1
+(yi − ¯y)2
+, (41)
+where ¯y is the mean of all points.
+F .2 Guided Sampling Details
+Supernova Explosion Ocean Sound Speed Active Matter
+ζSDIFT 1 × 10−2 3 × 10−2 1 × 10−2
+ζCoNFiLD 1 × 10−1 1 × 10−1 1.2 × 10−1
+Table 3: Weights assigned to posterior guidance by CoNFiLD and SDIFT.
+For experiments conducted on three datasets with sparse observations, we use the weights ζ in Tab.3.
+G Additional experiment results
+G.1 Unconditional generation
+In this subsection, we present unconditional generation results on three datasets of SDIFT, demon-
+strating its ability to generate physical ﬁelds from irregular and sparse training data. The uncondi-
+tional generation results on Supernova Explosion are shown in Fig. 6; The unconditional generation
+results on Ocean Sound Speed are shown in Fig. 7; The unconditional generation results on Active
+Matter are shown in Fig. 8. One can see that the unconditional generations are of high quality
+and smooth across frames, demonstrating the effectiveness of SDIFT in generating full-ﬁeld
+physical dynamics from irregular sparse observations.
+27
+
+
+--- PAGE 28 ---
+Figure 6: Unconditional generation results on Supernova Explosion by SDIFT.
+28
+
+
+--- PAGE 29 ---
+Figure 7: Unconditional generation results on Ocean Sound Speed by SDIFT.
+G.2 More reconstruction results
+More visual results of three datasets conducted on observation setting 1 are illustrated in Fig. 91011.
+More visual results of three datasets conducted on observation setting 2 are illustrated in Fig. 121314.
+29
+
+
+--- PAGE 30 ---
+Figure 8: Unconditional generation results on Activate Matter by SDIFT.
+30
+
+
+--- PAGE 31 ---
+Figure 9: Visual reconstruction results of Supernova Explosion dynamics under observation setting
+1 with ρ = 1%.
+Figure 10: Visual reconstruction results of Ocean Sound Speed dynamics under observation setting
+1 with ρ = 3%.
+31
+
+
+--- PAGE 32 ---
+Figure 11: Visual reconstruction results of Active Matter dynamics under observation setting 1
+with ρ = 1%.
+Figure 12: Visual reconstruction results of Supernova Explosion dynamics under observation set-
+ting 2 with ρ = 3%.
+32
+
+
+--- PAGE 33 ---
+Figure 13: Visual reconstruction results of Ocean Sound Speed dynamics under observation setting
+2 with ρ = 3%.
+33
+
+
+--- PAGE 34 ---
+Figure 14: Visual reconstruction results of Active Matter dynamics under observation setting 2
+with ρ = 3% . Since DPS does not provide guidance at timesteps without observations ( i.e., frame
+# 3,9,15,21), SDIFT generates the corresponding physical ﬁelds randomly. In contrast, MPDPS
+effectively overcomes this limitation and produces smooth reconstructions. This phenomenon high-
+lights the signiﬁcance of the proposed MPDPS.
+34
+
+
+--- PAGE 35 ---
+G.3 Analysis on the results of CoNFiLD
+CoNFiLD [5] is closely related to our approach. It ﬁrst uses conditional neural ﬁelds to learn latent
+vectors for off-grid physical ﬁeld data over time. Next, it simple concatenates the T latent vectors
+extracted from a record into a latent matrix and treats this matrix as an image, applying a standard
+diffusion model to learn its distribution. We present dimensionality reduction visualizations of the
+latent vectors and core tensors extracted from Active Matter dataset using CNF and our FTM, re-
+spectively, in Fig. 15(a)(b). We use points with the same color hue to represent representations from
+the same record, and vary the color intensity to indicate different timesteps. We plot 9 records, with
+each records containing 24 timesteps. One can see that both kinds of representation show strong
+time continuity.
+CoNFiLD use traditional UNet to learn the distribution of latent matrices (i.e., the sequence of scatter
+points in Fig. 15(a)), which is hard to capture complex temporal dynamics (due to the inductive bias
+of CNN[44]). Our experiments demonstrate that, although CNF produces accurate reconstructions
+from its latent representations, the resulting latent matrices are difﬁcult to model with standard
+diffusion approachesespecially when the physical ﬁeld changes rapidly, as in the Active Matter
+datasetleading to poor posterior sampling performance. On the Ocean Sound Speed dataset,
+where the ﬁeld varies much more slowly and smoothly, the diffusion model performs signiﬁcantly
+better.
+In contrast, we propose a temporally augmented U-Net that learns the distribution of each core
+point (i.e., the individual points in Fig. 15(b)) while capturing temporal correlations through the
+Conv1D module. This approach signiﬁcantly simpliﬁes modeling the full latent distribution, whether
+it changes rapidly or slowly. Furthermore, our approach can ﬂexibly generate sequences of arbitrary
+length with arbitrary time intervals, whereas CoNFiLD cannot.
+(a) Latents from CNF.
+ (b) Cores from FTM.
+Figure 15: Illustration of dimensionality reduction of the latent vectors and core tensors extracted
+from Active Matter using CNF and our FTM, receptively.
+G.4 Robustness against noise
+We demonstrate the robustness of our method against different levels and different types of noise in
+Table 4.
+G.5 Ablation study on using GP noise as the diffusion source
+We conduct an ablation study on the use of GP noise as the diffusion source by replacing it with i.i.d.
+Gaussian noise, using the Active Matter dataset as an example.
+Fig. 16 shows unconditional generations from our method when i.i.d. Gaussian noise is used as the
+diffusion source. Compared to Fig. 8, this replacement signiﬁcantly disrupts temporal continuity
+and degrades generation quality.
+35
+
+
+--- PAGE 36 ---
+SDIFT w/ DPS SDIFT w/ MPDPS
+Noise conﬁgurations ρ = 1% ρ = 1%
+Gaussian noise (σ = 0.1) 0.207 ± 0.066 0.156 ± 0.052
+Gaussian noise (σ = 0.3) 0.210 ± 0.069 0.164 ± 0.049
+Laplacian noise (σ = 0.1) 0.200 ± 0.075 0.170 ± 0.054
+Laplacian noise (σ = 0.3) 0.224 ± 0.054 0.177 ± 0.051
+Poisson noise (σ = 0.1) 0.186 ± 0.081 0.168 ± 0.048
+Poisson noise (σ = 0.3) 0.214 ± 0.070 0.171 ± 0.053
+Table 4: VRMSE of reconstruction of our proposed method on Ocean Sound Speed datasets over varying noise
+with observation setting 1 and ρ = 1%.
+observation setting 1 observation setting 2
+VRMSE ρ = 1% ρ = 1%
+GP noise(γ = 50) 0.215 ± 0.068 0.296 ± 0.096
+GP noise(γ = 100) 0.222 ± 0.077 0.304 ± 0.104
+GP noise(γ = 200) 0.219 ± 0.084 0.298 ± 0.084
+i.i.d Gaussian noise 0.257 ± 0.079 0.393 ± 0.109
+Table 5: VRMSE on Active Matter dataset over different noise source using SDIFT guided by MPDPS.
+We also report the VRMSE of reconstruction results in Table 5. Replacing GP noise with i.i.d.
+Gaussian noise as the diffusion source markedly worsens performance. In contrast, GP noise yields
+consistently low VRMSE and is robust to variations in the kernel hyperparameter γ, further demon-
+strating its suitability as a diffusion source in our settings.
+H Limitations
+A current limitation of our work is the lack of explicit incorporation of physical laws into the mod-
+eling process. In addition, the introduced Gaussian Process prior relies on the choice of kernel
+functions; in this work, we only use the simple RBF kernel as an example and do not explore other
+options in detail.
+In future work, we plan to integrate SDIFT with domain-speciﬁc physical knowledge to enable more
+accurate long-range and wide-area reconstructions of physical ﬁelds. We also intend to investigate
+a broader range of kernel functions to enhance modeling ﬂexibility and performance.
+I Impact Statement
+This paper focuses on advancing generative modeling techniques for physical ﬁelds. We are mindful
+of the broader ethical implications associated with technological progress in this ﬁeld. Although
+immediate societal impacts may not be evident, we recognize the importance of maintaining ongoing
+vigilance regarding the ethical use of these advancements. It is crucial to continuously evaluate
+and address potential implications to ensure responsible development and application in diverse
+scenarios.
+36
+
+
+--- PAGE 37 ---
+Figure 16: Ablation study: Unconditional generation results on Activate Matter by SDIFT using i.i.d
+Gaussian noise as the diffusion source. Note that this replacement signiﬁcantly disrupts temporal
+continuity and degrades generation quality.
+37

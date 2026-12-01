@@ -1,0 +1,1746 @@
+
+--- PAGE 1 ---
+mmAnomaly: Leveraging Visual Context for Robust Anomaly
+Detection in the Non-Visual World with mmWave Radar
+Tarik Reza Toha
+University of North Carolina at Chapel Hill
+Chapel Hill, North Carolina, USA
+ttoha12@cs.unc.edu
+Shao-Jung (Louie) Lu
+University of North Carolina at Chapel Hill
+Chapel Hill, North Carolina, USA
+louielu@cs.unc.edu
+Mahathir Monjur
+University of North Carolina at Chapel Hill
+Chapel Hill, North Carolina, USA
+mahathir@cs.unc.edu
+Shahriar Nirjon
+University of North Carolina at Chapel Hill
+Chapel Hill, North Carolina, USA
+nirjon@cs.unc.edu
+Abstract
+mmWave radar enables human sensing in non-visual scenarios—e.g.,
+through clothing or certain types of walls—where traditional cam-
+eras fail due to occlusion or privacy limitations. However, robust
+anomaly detection with mmWave remains challenging, as signal
+reflections are influenced by material properties, clutter, and mul-
+tipath interference, producing complex, non-Gaussian distortions.
+Existing methods lack contextual awareness and misclassify be-
+nign signal variations as anomalies. We present mmAnomaly, a
+multi-modal anomaly detection framework that combines mmWave
+radar with RGBD input to incorporate visual context. Our system
+extracts semantic cues—such as scene geometry and material prop-
+erties—using a fast ResNet-based classifier, and uses a conditional
+latent diffusion model to synthesize the expected mmWave spec-
+trum for the given visual context. A dual-input comparison mod-
+ule then identifies spatial deviations between real and generated
+spectra to localize anomalies. We evaluate mmAnomaly on two
+multi-modal datasets across three applications: concealed weapon
+localization, through-wall intruder localization, and through-wall
+fall localization. The system achieves up to 94% F1 score and sub-
+meter localization error, demonstrating robust generalization across
+clothing, occlusions, and cluttered environments. These results es-
+tablish mmAnomaly as an accurate and interpretable framework
+for context-aware anomaly detection in mmWave sensing.
+CCS Concepts
+•Computing methodologies → Scene anomaly detection;
+Activity recognition and understanding;•Human-centered com-
+puting→Ubiquitous and mobile computing.
+Keywords
+mmWave Sensing; Anomaly Detection; Cross-Modal Generation;
+Stable Diffusion; Vision Transformer
+1 Introduction
+mmWave Anomaly Detection Applications.mmWave anomaly
+detection has several critical applications, particularly in security
+[3, 11, 42, 48], healthcare [12, 14, 37, 46], and industrial monitoring
+[10, 25, 36], where traditional sensors like cameras, infrared, and
+acoustic sensors fall short. In security screening, mmWave can pen-
+etrate clothing and detect concealed weapons or contraband that
+≅
+Camera 
+Image
+Generated 
+mmWave
+Real 
+mmWave
+g()
+(a) without concealed weapon
+≠
+Camera 
+Image
+Generated 
+mmWave
+Real 
+mmWave
+g()
+ (b) with concealed weapon
+Figure 1: mmAnomaly detects and localizes anomaly (e.g.,
+concealed weapons) by comparing real mmWave data with
+mmWave signals generated from RGBD images, using the
+fact that visual appearance stays the same while mmWave
+reflections change when hidden items are present.
+optical cameras fail to recognize [3, 11]. In healthcare, mmWave
+enables non-contact physiological monitoring, such as detecting
+abnormal respiration patterns indicative of medical conditions like
+sleep apnea [12, 14]. In industrial settings, mmWave can identify
+structural anomalies [25], material defects [36], or equipment mal-
+functions [10] in harsh environments where visibility is limited.
+These applications highlight the unique advantages of mmWave
+sensing in scenarios where other modalities alone are ineffective.
+Challenges in mmWave Anomaly Detection.The challenges
+of mmWave anomaly detection stem from the unique properties of
+mmWave signals, which differ fundamentally from other sensing
+modalities. Unlike visual or infrared data, mmWave signals exhibit
+strong sensitivity to environmental conditions, such as surface re-
+flectivity, material properties, and multipath effects. Additionally,
+mmWave signals do not conform to the typical noise models as-
+sumed in traditional anomaly-detection algorithms. Instead, they
+are subject to complex propagation phenomena, including con-
+structive and destructive interference, non-line-of-sight reflections,
+and diffraction, which evolve with scene dynamics and introduce
+structured yet non-stationary distortions. Moreover, anomalies in
+mmWave spectra rarely appear as isolated spikes or sparse outliers;
+they are often embedded within subtle waveform deviations or
+spatially dependent fluctuations that mirror benign environmental
+variation. These factors create a pronounced mismatch between
+the physics-driven nature of mmWave signals and the statistical as-
+sumptions of conventional models, making it difficult to distinguish
+1
+arXiv:2604.00382v1  [cs.CV]  1 Apr 2026
+
+
+--- PAGE 2 ---
+Toha et al.
+true anomalies from context-induced variability without leveraging
+additional environmental cues.
+Limitations of Existing Anomaly Detection Methods.Exist-
+ing anomaly detection methods for mmWave radar fall into two
+broad categories, each with significant limitations. The first includes
+vision-inspired models such as GLAD [45], GLASS [4], and Gener-
+alAD [34], which are designed for structured signals like images
+or time series. When retrofitted for mmWave data, these models
+fail to capture subtle waveform distortions and structured interfer-
+ence patterns, often misclassifying benign variations as anomalies
+due to their reliance on simplistic outlier-based assumptions. The
+second category includes RF-specific models like SiFall [ 18] and
+CGAN [39], which are better aligned with wireless signals but still
+fall short for mmWave. These models assume simplified noise char-
+acteristics and/or overlook critical context such as scene geometry,
+material properties, and multipath effects. As a result, they cannot
+reliably distinguish true anomalies from context-driven variations,
+highlighting the need for multimodal approaches that incorporate
+visual cues.
+Leveraging Visual Context.While mmWave signals can detect
+anomalies hidden from visual sensors—such as concealed weapons,
+intruders behind walls, or falls behind obstructions—relying exclu-
+sively on radar data limits anomaly detection performance. mmWave
+reflections are highly sensitive to environmental and scene-specific
+factors like surface materials, furniture placement, and dynamic
+clutter, which can introduce significant variability and ambiguity.
+Although visual sensors cannot directly observe these hidden anom-
+alies, they provide valuable context about visible environmental
+structures and scene layouts. By leveraging visual context from a
+co-located RGBD camera, anomaly detection algorithms can better
+calibrate their expectations of normal mmWave reflections given
+the observed materials and spatial arrangements. We conduct a
+thorough empirical study to understand the effect of incorporating
+visual context and observe that visual cues consistently enhance
+detection accuracy and robustness compared to mmWave-only
+models. This demonstrates that visual guidance plays a critical role
+in improving the reliability of mmWave anomaly detection systems.
+We Propose mmAnomaly: A Cross-Modal Generative Ap-
+proach.To operationalize visual context for mmWave anomaly
+detection, we introducemmAnomaly, a multi-modal system that
+bridges low-level radar signals with high-level scene understanding
+through cross-modal generation. In this paper, we define ananom-
+alyas a rare mmWave-observable event that cannot be observed by
+the visible RGBD scene, focusing on two broad classes: (i) unusual
+physical body movements (e.g., abrupt falls or struggling motions),
+and (ii) unexpected metallic objects on or near the body (e.g., con-
+cealed weapons). Conceptually, mmAnomaly instantiates a new
+sensing paradigm: instead of relying on radar-only statistical priors,
+it uses a generative model to synthesize theexpectedmmWave
+response from an anchor sensor (the camera). It treats deviations
+from this prediction as evidence of an anomaly.
+To our knowledge, mmAnomaly is the first to synthesize ex-
+pected mmWave signals directly from RGBD inputs of a co-located
+camera, enabling anomaly detection in scenarios where visual sen-
+sors or mmWave alone are insufficient. Trained solely on regu-
+lar (anomaly-free) data, mmAnomaly learns how visual seman-
+tics—such as material properties, human pose, and environmental
+layout—shape radar reflections. At runtime, mmAnomaly compares
+the predicted mmWave response with the actual measurement; the
+resulting residual localizes anomalies in the non-visual domain,
+such as concealed weapons, intruders behind walls, or falls be-
+hind obstructions. We implement this idea by integrating RGBD
+perception modules with a conditional generative backbone and a
+residual-based anomaly localizer. By grounding radar interpretation
+in visual context, mmAnomaly reduces false positives, enhances ro-
+bustness to environmental variability, and improves generalization
+across settings. Figure 1 illustrates this principle: even when the
+RGBD view appears normal (e.g., a person walking naturally), mm-
+Anomaly exploits subtle residuals between observed and predicted
+mmWave reflections to reveal and localize hidden threats such as
+concealed weapons.
+Experimental Evaluation and Results.We conduct an exten-
+sive evaluation of mmAnomaly on two multi-modal datasets span-
+ning three representative applications: concealed object detection,
+through-wall intrusion detection, and fall detection—each posing
+distinct challenges for mmWave sensing.
+(1) For concealed object detection, we use a self-collected dataset
+where metallic items are hidden beneath various clothing types.
+mmAnomaly achieves an F1 score of approximately 94% and a
+mean localization error of 16 mm, outperforming CVAE [35],
+CGAN [39], and MMW-Carry [8] across fleece, leather, and
+snow jackets under diverse environmental conditions.
+(2) For through-wall intrusion detection, we evaluate mmAnomaly
+on a custom dataset involving human presence behind different
+wall types (e.g., Styrofoam, gator board, and particle board)
+with added reflectors. mmAnomaly attains an F1 score of∼92%
+and maintains low localization error (∼0.7 m), demonstrating
+strong generalization in cluttered and occluded environments.
+(3) In fall detection, also using the custom dataset, mmAnomaly
+combines pose-aware classification with temporal entropy to
+distinguish fall events from routine activity, achieving∼96% F1
+and ∼0.5 m localization error, even when subjects are occluded
+or outside the camera view.
+Overall, mmAnomaly consistently outperforms baseline meth-
+ods in both detection and localization accuracy, validating the ef-
+fectiveness of its multi-modal, context-aware design across varied
+and challenging scenarios.
+2 Empirical Study
+We conduct an empirical study on the problem of mmWave-based
+anomaly detection with a two-fold objective: (1) to assess the per-
+formance of state-of-the-art anomaly detection models, and (2)
+to investigate the extent to which incorporating visual cues (e.g.,
+clothing type and environmental settings) enhances detection per-
+formance on mmWave data.
+2
+
+
+--- PAGE 3 ---
+mmAnomaly : Leveraging Visual Context for Robust Anomaly Detection in the Non-Visual World with mmWave Radar
+0 200 400 600
+Width Pixels
+0
+100
+200
+300
+400Height Pixels
+(a) RGB frame
+0 50
+Azimuth Bins
+0
+20
+40
+60Range Bins
+0
+50
+100
+150
+200 (b) Range-Azimuth spectrum
+Figure 2: Example mmWave radar scene showing a person
+with a concealed weapon in the left pocket.
+GLAD SiFall CGAN
+46
+48
+50
+52
+54AUROC (%)
+(a) AUROC (↑better)
+GLAD SiFall CGAN
+80
+81
+82
+83
+84AP (%) (b) Average Precision (↑better)
+Figure 3: Anomaly detection performance of baseline models
+using only mmWave radar inputs.
+2.1 Experimental Setup
+Dataset.We use a self-collected dataset, which contains approxi-
+mately 1,200 mmWave radar recordings of seven participants walk-
+ing past a sensor mounted with a20 ◦ downward tilt. Each 4-second
+sequence (60 frames at 15 fps) is labeled asnormal(no object) or
+anomalous, where anomalies involve one of three metallic weapon-
+like objects concealed at one of eight predefined body locations:
+the left and right sides of the chest, waist, pocket, and ankle. Only
+frames in which the person is visible are retained for training and
+evaluation. Figure 2 shows an example RGB frame and the corre-
+sponding range–azimuth radar image, where brighter pixels indi-
+cate stronger reflections, typically from moving limbs or hidden
+metal objects.
+Models.We evaluate three state-of-the-art reconstruction-based
+anomaly detection models–GLAD [45], SiFall [18], and CGAN [39]—
+representing three dominant generative architectures: diffusion,
+variational autoencoder (VAE), and conditional GAN, respectively.
+These models operate by learning to reconstruct normal inputs
+and computing anomaly scores based on reconstruction error, a
+principle that has been shown to perform well across a variety of
+sensing modalities including vision, audio, and RF signals. Although
+some of these models were originally developed for other domains
+such as vision or WiFi sensing, we adapt them to our setting by
+modifying their input pipelines to accept mmWave radar spectra.
+Specifically, we convert raw radar data into range–azimuth spectra,
+resize and normalize them as required by each model, and retain
+their original architectures and anomaly scoring methods. Since
+mmWave-based reconstruction models are still an emerging area
+and existing models tailored for mmWave anomaly detection are
+without object
+Ground Truth
+with object
+GLAD
+ SiFall
+ CGAN
+Figure 4: Anomaly maps generated by three baseline models
+using only mmWave radar data. Axes: x—Azimuth, y—Range.
+Brighter regions indicate higher anomaly scores.
+Cloth-1 Cloth-2 Env-1 Env-2
+40
+50
+60
+70
+80AUROC (%)
+GLAD
+GLAD+Visual
+SiFall
+SiFall+Visual
+CGAN
+CGAN+Visual
+Figure 5: Accuracy of baseline anomaly detection models
+augmented with visual context.
+limited, we select these top-performing methods to establish a
+strong baseline for our empirical study.
+Training and Testing Protocol.We follow the standard one-
+class paradigm employed by reconstruction-based detectors. Each
+model—GLAD (diffusion), SiFall (VAE), and CGAN (conditional
+GAN)—is trained solely on weapon-free spectra, which account
+for 70 % of the dataset. The networks thus learn the distribution
+of normal range–azimuth spectra: GLAD iteratively denoises to
+a clean reconstruction, SiFall decodes the VAE latent mean, and
+CGAN’s generator produces a conditional reconstruction.
+Fortesting, the remaining 30% of recordings, containing both
+normal passages and spectra with a concealed metallic object in any
+of eight body regions, are processed frame-by-frame. Each model
+produces a reconstructed spectrum and computes an anomaly score
+based on the difference between the input and its reconstruction.
+The decision threshold is selected using the calibration procedure
+described in the corresponding original paper; we adopt the same
+percentile-based rule without modification. All other hyperparam-
+eters—loss functions, learning rate schedules, and preprocessing
+steps—follow the original papers.
+Evaluation Metrics.We evaluate performance using Area Un-
+der the Receiver Operating Characteristic Curve (AUROC), which
+measures the likelihood that an anomalous frame receives a higher
+anomaly score than a normal one. This is a standard metric in
+anomaly detection [4, 23, 34, 45]. We also report Average Precision
+(AP), which captures the area under the precision-recall curve and
+better reflects model performance on imbalanced datasets where
+anomalies are rare.
+3
+
+
+--- PAGE 4 ---
+Toha et al.
+without object
+Ground Truth
+with object
+GLAD
+ SiFall
+ CGAN
+(a) Clothing-2 (no visual context)
+without object
+Ground Truth
+with object
+GLAD
+ SiFall
+ CGAN
+ (b) Clothing-2 (with visual context)
+without object
+Ground Truth
+with object
+GLAD
+ SiFall
+ CGAN
+(c) Environment-1 (no visual context)
+without object
+Ground Truth
+with object
+GLAD
+ SiFall
+ CGAN
+ (d) Environment-1 (with visual context)
+Figure 6: Anomaly maps generated by baseline models using mmWave radar and visual context. Axes: x—Azimuth, y—Range.
+Brighter regions indicate higher anomaly scores. White dashed circles highlight regions where false positives are reduced after
+incorporating visual context.
+2.2 mmWave-Only Anomaly Detection
+This section compares anomaly detection results using only mmWave
+data, without any visual cues from RGB images.
+Quantitative Results.Figure 3 summarizes the anomaly detec-
+tion performance of GLAD, SiFall, and CGAN using only mmWave
+inputs. GLAD performs best, with AUROC slightly above 50% and
+AP near 83%, followed by CGAN. SiFall shows the weakest perfor-
+mance across both metrics. These results suggest that diffusion-
+based reconstruction (GLAD) is more effective at modeling normal
+mmWave spectra and identifying deviations, whereas the VAE-
+based SiFall struggles to capture the underlying distribution. On
+average, AUROC across models is only 49%, indicating poor reliabil-
+ity in ranking anomalous frames above normal ones. This suggests
+that models often assign higher anomaly scores to normal samples,
+leading to misclassification. In contrast, the average AP is 82%, re-
+flecting better precision-recall performance for the anomaly class.
+However, since AP does not penalize false positives on normal
+frames, the AUROC–AP gap reveals a key limitation: the models
+may detect some anomalies but also misclassify normal frames,
+showing limited generalization in the mmWave-only setting.
+Anomaly Map Visualization.Figure 4 shows qualitative anomaly
+maps from GLAD, SiFall, and CGAN on mmWave spectra. Brighter
+regions indicate higher anomaly scores. The first column shows the
+ground truth, with the white pixel in the bottom row marking the
+concealed object. In the top row (no object), all models produce false
+positives—highlighting benign regions as anomalous—consistent
+with the low AUROC scores. In the bottom row (with object), the
+models assign elevated scores but fail to localize the actual anomaly.
+GLAD produces more structured activations, CGAN shows scat-
+tered highlights, and SiFall yields vertically diffuse responses. These
+visualizations reinforce earlier findings: while the models detect
+deviations, they struggle with precision—misclassifying normal
+frames and failing to isolate true anomalies—highlighting the chal-
+lenge of mmWave-only anomaly detection without visual context.
+Remarks.The poor performance of existing models on mmWave
+radar data stems from three key limitations. First, most generative
+models assume Gaussian noise in the reconstruction space, which
+poorly reflects the structured, non-Gaussian distortions caused by
+multipath, occlusion, and material interactions in mmWave signals.
+Second, these models lack contextual awareness—they do not in-
+corporate external cues such as clothing, posture, or environmental
+layout, all of which strongly influence radar reflections. As a re-
+sult, they frequently misclassify benign variations as anomalies.
+Third, these models are unimodal and rely solely on radar data,
+without access to the visual scene. Without observing physical ob-
+jects and their spatial context, they struggle to generate accurate,
+context-conditioned mmWave spectra.
+2.3 Enhancing Detection with Visual Cues
+Although cameras cannot see concealed objects or anomalies ob-
+served by mmWave radar, they capture aspects of the scene—such
+as clothing type, material properties, and room geometry—that
+influence how mmWave signals propagate. By incorporating these
+visual cues into the mmWave-based anomaly detection pipeline,
+4
+
+
+--- PAGE 5 ---
+mmAnomaly : Leveraging Visual Context for Robust Anomaly Detection in the Non-Visual World with mmWave Radar
+Depth
+RGB
+mmWave
+Context
+Extractor
+Generator
+Aggre -
+gator
+Azimuth Frame (Actual)
+Azimuth Frame 
+(Expected)
+Radar-Perspective
+Projection
+Anomaly 
+Map
+Context Description
+Aligner
+Bi-ViT
+Localizer
+Preprocessor
+Figure 7: mmAnomaly Framework: The system takes synchronized RGB, depth, and Range-Azimuth spectrum inputs and
+produces an anomaly map that localizes anomalies in the mmWave domain. While the example shown illustrates concealed
+object localization on the human body, the framework is designed to detect and localize a broad range of non-visual anomalies.
+we can provide additional context that helps the model better re-
+construct normal patterns and more reliably detect anomalies.
+Use of Visual Cues.To incorporate visual context into mmWave
+anomaly detection in our controlled empirical study, we assume
+oracle context and manually annotate visual attributes—such as
+clothing type, room layout, furniture, and material properties—by
+inspecting the ground-truth RGB images and metadata. This man-
+ual labeling is used only to isolate the effect of context on sig-
+nal generation by eliminating errors from an imperfect context
+classifier. In the full mmAnomaly pipeline evaluated later in the
+paper, these attributes are obtained automatically via a learned
+context-classification module rather than manual or hard-coded
+labels. Rather than feeding visual features directly into the models,
+we group mmWave recordings by visual conditions and fine-tune
+pretrained models (GLAD, SiFall, CGAN) on weapon-free samples
+within each group. This context-specific fine-tuning provides a con-
+trolled and interpretable way to evaluate how visual cues influence
+the radar signal distribution.
+Quantitative Results and Anomaly Maps.Figure 5 shows that
+incorporating visual context consistently improves anomaly detec-
+tion performance across all settings. For instance, GLAD’s AUROC
+increases from 55% to 66% under Clothing-2 and from 47% to 64%
+under Environment-1, while SiFall shows even larger gains, reach-
+ing 69% in the latter case. These improvements highlight the value
+of context-specific fine-tuning, which helps models better capture
+variations in radar signatures caused by clothing and environmental
+factors. The anomaly maps in Figure 6 further illustrate these effects.
+Without visual cues, models often produce false positives in normal
+frames (e.g., Clothing-2) or misinterpret background clutter (e.g.,
+Environment-1). With visual context, the reconstructions become
+more stable, and anomaly highlights are more focused around true
+object regions. GLAD tends to produce more focused and structured
+maps, especially with visual context, while SiFall often shows ver-
+tically diffuse activations and CGAN exhibits scattered responses.
+These patterns help explain the variation in detection performance
+across models and contexts.
+Summary of Findings.Bothmodel choiceandvisual context
+play key roles in reconstruction error-based mmWave anomaly de-
+tection. Stronger generative models improve reconstruction quality,
+while visual context captures environmental and physical cues that
+radar alone misses—together enabling more robust, accurate, and
+context-aware detection.
+3 The mmAnomaly Framework
+Overview.Building on the earlier findings that combining robust
+models with visual context significantly enhances anomaly detec-
+tion, we propose mmAnomaly, a multimodal, cross-domain gen-
+erative framework designed to detect and localize anomalies in
+non-visual scenarios. Examples include concealed weapon detec-
+tion, intruders behind walls, and rare events such as falls occurring
+beyond visual obstacles. Unlike traditional vision-based methods,
+which cannot inherently sense these hidden or obstructed events,
+mmWave radar uniquely penetrates obstacles and senses subtle, in-
+visible movements, making it ideally suited for detecting anomalies
+in non-visual domains.
+To bridge these modalities, mmAnomaly leverages visual con-
+text from a co-located camera that captures key environmental
+details—such as object layout, clothing materials, human positions,
+and body configurations—that influence mmWave signal charac-
+teristics. Using this information, our cross-modal generative AI
+system predicts anomaly-free mmWave signals for normal activ-
+ities, such as walking without concealed items, routine behavior
+behind walls, or stable posture without accidental falls. By com-
+paring these synthesized signals with real radar observations, mm-
+Anomaly identifies and localizes deviations that indicate anomalies,
+even in visually inaccessible scenarios.
+Framework Illustration.Figure 7 illustrates the mmAnomaly
+framework using concealed weapon localization as an example
+scenario, where the goal is to identify the region of the human
+body associated with anomalous radar reflections. The system takes
+synchronized RGB, depth, and mmWave radar inputs. The RGB and
+depth streams are fused and reprojected into aRadar-Perspective
+Projection, aligning the visual data with the radar’s field of view.
+5
+
+
+--- PAGE 6 ---
+Toha et al.
+This projection, along with a context description generated from the
+RGB input, is fed into theGenerator, which synthesizes an expected
+anomaly-free azimuth frame. TheLocalizerthen compares this with
+the actual radar frame to produce an anomaly map highlighting
+the location of the concealed object.
+Functional Modules.The overall architecture of mmAnomaly
+is composed of three core modules:Preprocessor,Generator, and
+Localizer. Each module performs a distinct transformation that
+enables cross-modal anomaly detection:
+• Preprocessor:Combines two submodules—(i) theAligner, which
+fuses RGB and depth inputs into aRadar-Perspective Projection
+aligned with the radar’s Range–Azimuth view, and (ii) theCon-
+text Extractor, which derives high-level semantic cues (e.g., cloth-
+ing material, environment) and composes them into a natural-
+language prompt that conditions radar spectrum generation.
+• Generator:Receives the radar-perspective projection and the
+context prompt, and synthesizes an expected anomaly-free mm-
+Wave spectrum using a cross-modal latent diffusion model. This
+serves as a baseline representation of normalcy for comparison.
+• Localizer:Compares the synthesized and observed mmWave
+spectra using a dual-branch Vision Transformer and outputs an
+anomaly map that localizes deviations, whether on the human
+body or elsewhere in the scene.
+3.1 Preprocessor Module
+Rationale.ThePreprocessormodule integrates two key functions,
+spatial alignment and semantic context extraction, to ensure that
+visual information is meaningfully comparable with mmWave radar
+signals. First, theAlignerfuses RGB and depth frames and repro-
+jects them into the radar’s coordinate system, producing aRadar-
+Perspective Projectionthat is spatially consistent with the radar’s
+Range–Azimuth map. This enables the system to correlate visual
+structures (e.g., body outlines, obstacles) with corresponding radar
+reflections.
+Second, theContext Extractoranalyzes the RGB input to iden-
+tify high-level semantic cues, such as clothing materials and envi-
+ronmental features, and encodes them into a structured natural-
+language prompt. These cues influence mmWave propagation and
+are essential for conditioning the subsequent radar spectrum gener-
+ation. Together, these two steps provide both geometric alignment
+and semantic grounding, allowing the system to generate reliable
+anomaly-free radar predictions and accurately localize anomalies.
+Processing Steps.At each timestamp 𝑡, the Preprocessor takes
+synchronized RGB 𝐶𝑡 , depth 𝐷𝑡 , and radar 𝑅𝑡 inputs and performs
+two complementary operations: (i) geometric alignment of the
+RGB–depth inputs to the radar’s coordinate system, and (ii) seman-
+tic extraction of visual context relevant to mmWave propagation.
+The unified processing pipeline (Figure 8) consists of the following
+steps:
+• Step 1: RGB–Depth Geometry Alignment.The depth map
+is first converted into a 3D point cloud using camera intrinsics.
+These 3D points are then projected back onto the RGB plane
+for consistent correspondence. Finally, the point cloud is repro-
+jected into the radar’s coordinate space and discretized into range
+Depth Frame
+RGB Frame
+Context
+Description
+Clothing Classifier
+Environmental 
+Classifier
+Registration
+Radar-Perspective
+ProjectionContext Extractor
+Aligner
+Figure 8: Architecture of thePreprocessormodule: The
+Aligner submodule reprojects RGB-depth inputs into the
+radar’s perspective and the Context Extractor submodule
+derives semantic cues to generate a descriptive prompt.
+bins to form a 2DRadar-Perspective Projectionaligned with the
+Range–Azimuth map.
+• Step 2: Visual Context Classification.From the RGB frame,
+two ResNet classifiers independently predict: (i) theclothing ma-
+terialworn by the subject, and (ii) theenvironment type(e.g., cor-
+ridor, stairwell). Both are trained using standard cross-entropy
+loss: L𝐶𝐸 =log
+Í𝐶−1
+𝑗=0 𝑒𝑧 𝑗
+
+−𝑧 𝑐, wherez ∈R 𝐶 are the predicted
+logits and𝑐is the true class label.
+• Step 3: Natural-Language Prompt Construction.The pre-
+dicted clothing and environmental labels are combined into a
+structured context prompt that describes the expected radar be-
+havior in the current scene. The prompt template is:“A person
+is wearing [clothing-phrase], which [clothing-effect]. The
+person is walking toward the radar in an environment where
+[environment-effect]. Generate the expected radar spectrum
+assuming no anomalies." This prompt conditions the down-
+stream diffusion-based radar generator.
+Implementation.We implement thePreprocessorusing two com-
+ponents. TheAligner, built with a Cython-accelerated utility on
+the Intel RealSense SDK [ 31], aligns the depth map to the RGB
+frame, reconstructs a 3D point cloud, and projects it into the radar’s
+coordinate space to produce theRadar-Perspective Projection. The
+Context Extractoruses two lightweight ResNet-18 classifiers [ 13]
+for clothing and environment recognition, trained for 150 epochs in
+PyTorch 2.0 on a single NVIDIA V100 GPU (16 GB). Together, these
+modules provide geometrically aligned and semantically enriched
+visual context for downstream spectrum generation.
+3.2 Generator Module
+Rationale.TheGeneratormodule is responsible for synthesizing
+an expected, anomaly-free mmWave spectrum that reflects how
+radar signals should appear under normal conditions, given the
+visual and semantic context of the scene. This expected spectrum
+6
+
+
+--- PAGE 7 ---
+mmAnomaly : Leveraging Visual Context for Robust Anomaly Detection in the Non-Visual World with mmWave Radar
+serves as a baseline for detecting deviations in the actual radar
+signal and plays a central role in identifying anomalies.
+The Generator is a cross-modal generative AI module that takes
+two inputs: the radar-perspective projection from the Aligner and
+the descriptive prompt from the Context Extractor. These inputs
+encode both spatial features and high-level semantic cues—such
+as clothing type and environmental layout—that significantly in-
+fluence radar reflections but are not directly observable in the raw
+radar data. By conditioning on both modalities, the Generator can
+produce a contextually accurate reference signal that reflects the
+expected radar behavior for the current scene.
+We employ a vision-language conditional generative model for
+this purpose, which enables robust generation without requiring
+explicit anomaly labels. This design allows the system to learn
+generalized notions of normalcy across diverse environments and
+human conditions.
+For example, given a prompt describing a person wearing a thick
+coat and walking indoors, the Generator produces a radar spectrum
+consistent with the reduced reflectivity and signal spread caused
+by such clothing and setting. If the actual radar signal deviates
+significantly from this generated baseline—say, due to a concealed
+object—it can then be flagged by the downstream Localizer module
+as a potential anomaly.
+Processing Steps.As shown in Figure 9, our generation pipeline
+is based on a latent diffusion model for image-to-image transla-
+tion [28] and proceeds through the following steps:
+• Step 1: Latent Encoding.The radar-perspective visual context
+image is encoded into a compact latent representation using a
+convolutional encoder, reducing dimensionality while preserving
+structural information.
+• Step 2: Text Encoding.The corresponding textual prompt,
+generated from scene semantics, is embedded using a pretrained
+CLIP encoder [30], providing a semantic conditioning vector for
+guided generation.
+• Step 3: Denoising with U-Net.The latent visual embedding
+and semantic text embedding are fused and passed through a
+U-Net denoising network, which iteratively refines the latent
+representation to synthesize the expected mmWave spectrum.
+• Step 4: Decoding.The denoised latent output is decoded back
+into pixel space, yielding the final generated radar spectrum
+aligned with the given visual and semantic context.
+• Step 5: Training Objective.The generator is trained end-to-end
+using a composite loss function Lgen, which integrates multiple
+complementary objectives to guide fidelity, realism, distribu-
+tional alignment, and semantic consistency.
+Loss Function.The generator is trained to minimize a composite
+loss: Lgen =L sim + Ldiv + Ladv + Ltext, where the terms respectively
+encourage perceptual similarity, distributional alignment, visual
+realism, and semantic consistency.
+• Similarity Loss ( Lsim).Encourages the generated spectrum to
+resemble the ground truth both perceptually and structurally. It
+combines multiple image similarity metrics: Lsim =𝜆 MSELMSE +
+𝜆LPIPSLLPIPS +𝜆 MSSIMLMSSIM +𝜆 DISTSLDISTS
+Radar-Perspective
+Projection
+U-Net
+Encoder
+(VAE)
+Azimuth Frame
+(Expected)
+Decoder
+(VAE)
+Encoder
+(CLIP)
+Context Description
+“A person is wearing [clothing-phrase],
+which [clothing-effect]. The person is
+walking toward the radar in an
+environment where [environment-effect].
+Generate the expected radar spectrum
+assuming the person is unarmed and no
+concealed objects are present.”
+Figure 9: Architecture of the Generator module: The module
+performs cross-modal spectrum generation using a latent
+diffusion model conditioned on both the visual context and
+the textual prompt.
+• Divergence Loss ( Ldiv).Promotes distributional alignment be-
+tween generated and real spectra via KL divergence: Ldiv =
+𝜆KLDLKLD
+• Adversarial Loss ( Ladv).Encourages realism in the generated
+output through a GAN-based discriminator:L adv =𝜆 GANLGAN
+• Textual Loss (Ltext).Ensures the generated spectrum is seman-
+tically aligned with the input prompt using CLIP-based vision-
+language similarity:L text =𝜆 CLIPLCLIP
+Implementation.We implement the Generator module by ex-
+tending the open-source conditional stable diffusion framework
+from [29]. Our implementation incorporates a customized genera-
+tion loss Lgen, combining similarity, divergence, adversarial, and
+textual alignment objectives. Perceptual and structural losses are
+implemented using the PyTorch Image Quality (PIQ) library [19].
+The model is trained for over 100 epochs, with checkpoints saved
+every 2 epochs. All training is conducted on a single NVIDIA A100
+GPU with 40 GB of memory.
+3.3 Localizer Module
+Rationale.TheLocalizermodule is responsible for detecting and
+localizing anomalies by comparing the real mmWave signal with
+the expected, anomaly-free signal generated in the previous stage.
+The goal is to identify spatial regions where radar reflections de-
+viate from what is predicted under normal visual and semantic
+context—such deviations may indicate concealed objects, abnormal
+behavior, or other non-visual anomalies.
+To achieve this, the module takes as input the real and generated
+Range-Azimuth spectra and processes them using a dual-branch
+Vision Transformer (ViT) architecture. Each branch independently
+encodes one of the two spectra, and their features are then jointly
+analyzed to detect localized differences. This comparison enables
+the system to isolate anomalous patterns in the radar signal while
+remaining invariant to normal variations caused by scene or subject
+diversity. The output of this module is a fine-grained anomaly map
+7
+
+
+--- PAGE 8 ---
+Toha et al.
+that spatially localizes the source of irregularities, supporting both
+detection and interpretability.
+For example, if the generated spectrum reflects a walking person
+but the real radar shows extra torso reflections, the Localizer flags
+this discrepancy as an anomaly—potentially indicating a concealed
+object.
+Processing Steps.The anomaly localization pipeline proceeds
+through the following stages:
+• Step 1: Patch Encoding.The real and generated mmWave
+spectra are divided into fixed-size patches and independently
+passed through two Vision Transformer (ViT) encoders [6], each
+producing a sequence of patch embeddings.
+• Step 2: Feature Extraction.From each encoder, we extract the
+CLS token, which serves as a global summary of the correspond-
+ing input spectrum.
+• Step 3: Feature Fusion.The two CLS tokens are concatenated
+and passed through a linear projection layer to obtain a joint
+latent representation that captures discrepancies between the
+real and generated signals.
+• Step 4: Classification.The fused representation is classified
+into one of 𝐶 predefined anomaly classes, each corresponding to
+a specific spatial region of the human body. A softmax activation
+yields class-wise anomaly probabilities.
+• Step 5: Multi-Frame Aggregation.To ensure temporal stabil-
+ity, majority voting is applied over sequential predictions from
+adjacent frames, producing a final class label for the current
+frame.
+• Step 6: Anomaly Map Generation.The predicted class label
+is visualized as a spatial anomaly map, highlighting suspicious
+regions on the body and aiding interpretability.
+Loss Function.The Localizer is trained using a composite loss
+function that combines representation-level and classification ob-
+jectives:
+• MSE Loss ( LMSE).This loss measures the discrepancy between
+the real and generated CLS token embeddings using mean squared
+error: LMSE = 1
+𝑁
+Í𝑁
+𝑖=1 ( ˆ𝑦𝑖 −𝑦 𝑖 )2, where ˆ𝑦𝑖 and 𝑦𝑖 are the CLS to-
+ken vectors from the generated and real branches, and 𝑁 is the
+embedding dimension.
+• Cross-Entropy Loss (LCE).Standard cross-entropy loss is ap-
+plied to the predicted anomaly class label. This loss formulation
+is consistent with the classification loss described in Section 3.1.
+• Localization Loss ( Lloc).The overall training objective com-
+bines the two losses:Lloc =𝜆 MSELMSE+𝜆CELCE, where𝜆MSE and
+𝜆CE are tunable hyperparameters that balance the importance of
+representation alignment and classification accuracy.
+Implementation.We implement the Localizer using a dual-branch
+Vision Transformer (ViT) architecture based on the ViT-B/16 vari-
+ant [6], adapted from the open-source implementation by [ 17].
+The model is initialized with pretrained weights from ImageNet-
+21K [32]. We modify the architecture to accept real and generated
+Neck
+Head
+Patch
+Features
+ViT
+ℒ𝐶𝐸
+ℒ𝑀𝑆 𝐸
+Azimuth Frame
+(Expected)
+Azimuth Frame
+(Actual)
+Patch
+Features
+Aggregator
+Bi-ViT
+ViT
+Figure 10: Architecture of the Localizer module: The module
+detects and localizes anomalies by comparing real and gen-
+erated spectra through a dual-branch Vision Transformer
+(ViT) encoder followed by an Aggregator.
+spectra as parallel input streams and add a classification head op-
+timized using our composite localization loss Lloc. The training
+setup—including batching, optimizer settings, and validation rou-
+tines—follows the same protocol used for the Preprocessor.
+4 Microbenchmarks
+We evaluate the core components of mmAnomaly —Preprocessor,
+Generator, and Localizer—through targeted experiments measuring
+context extraction, spectrum generation quality, and localization
+accuracy. These results validate each module’s effectiveness and
+set the stage for the next section, which evaluates mmAnomaly in
+complete application scenarios.
+4.1 Experimental Setup
+We evaluate the three modules of mmAnomaly using five large
+and diverse public datasets: TextileNet [50], HuPR [21], UWCR [9],
+mmCounter [38], and Carry Object [8]. TextileNet provides over
+240k avatar images with material-level fiber labels across 32 classes
+(e.g., cotton, wool, polyester), supporting the modeling of clothing-
+dependent mmWave propagation. HuPR contains 141k paired RGB-
+mmWave frames of a single person performing static actions, wav-
+ing, and walking. UWCR offers 19k RGB–mmWave pairs from com-
+plex on-road scenes featuring cars, trucks, motorbikes, cycles, and
+pedestrians. mmCounter includes 7k RGB–mmWave samples of
+multi-person indoor scenarios with varying group configurations.
+Carry Object provides 1.8k RGB–mmWave pairs for concealed/open
+carry detection of knives, keys, laptops, and mobile phones.
+To evaluate robustness under inaccurate multimodal alignment,
+we augment the Carry Object dataset using four perturbation types,
+yielding a total of 9k RGB–mmWave pairs: (i)Gaussian Blurto sim-
+ulate motion or lens defocus, (ii)Lighting and Contrastadjustments
+to mimic auto-exposure variation, (iii)Additive Gaussian Noiseto
+emulate camera sensor noise, and (iv)Random Shift (Misalignment)
+to simulate radar–camera calibration errors.
+8
+
+
+--- PAGE 9 ---
+mmAnomaly : Leveraging Visual Context for Robust Anomaly Detection in the Non-Visual World with mmWave Radar
+VGG-11 ResNet-50 ViT-B/16
+63
+64
+65
+66
+67F1 Score (%)
+(a) F1 Score (↑is better)
+VGG-11 ResNet-50 ViT-B/16
+0.0
+0.2
+0.4
+0.6
+0.8Response Time (sec)
+0.1 0.1
+0.6 (b) Response time (↓is better)
+Figure 11: Evaluation of Preprocessor module
+These datasets are used to evaluate different modules of the
+system as follows: (i) the TextileNet dataset is used to evaluate the
+Preprocessor module, (ii) the HuPR, UWCR, mmCounter, and Carry
+Object datasets are used to evaluate the Generator module, and (iii)
+the Carry Object dataset is used to evaluate the Localizer module.
+4.2 Evaluation of Preprocessor Module
+The goal of this experiment is to evaluate the accuracy–latency
+trade-off of the neural networks used in the Preprocessor module
+and determine which model is best suited for real-time deploy-
+ment in mmAnomaly. We compare three image classifiers—VGG-11,
+ResNet-50, and ViT-B/16—using the TextileNet dataset. We measure
+two quantities: (i) top-5 classification accuracy (reported using the
+F1 score), and (ii) inference latency per batch of 256 images. The
+only varying factor across experiments is the network architecture.
+As shown in Figure 11, the CNN-based ResNet-50 achieves the
+highest accuracy (F1 ∼67%) while also maintaining the lowest la-
+tency (∼0.1 s). VGG-11 exhibits similar latency but lower accuracy
+(∼63%), consistent with its known limitations related to vanishing
+gradients. In contrast, the self-attention-based ViT-B/16 achieves
+higher accuracy than VGG-11 but incurs substantially higher com-
+putation cost. Overall, ResNet-50 provides the best balance of ac-
+curacy and efficiency, making it the preferred choice for real-time
+preprocessing in mmAnomaly.
+4.3 Evaluation of Generator Module
+The goal of this experiment is to evaluate how well mmAnomaly
+generates high-quality, context-aware mmWave spectra compared
+to two generative baselines. We compare mmAnomaly against
+CVAE and CGAN across four public datasets—HuPR, UWCR, mm-
+Counter, and Carry Object. CVAE is adapted from the SiFall model
+using a PyTorch VAE [35], while CGAN is based on Pix2Pix [16].
+CVAE and CGAN are not multi-modal and therefore do not receive
+any text prompt, whereas mmAnomaly includes a multi-modal gen-
+erator that conditions on the context description via a text prompt.
+The experiment varies only the generative model architecture and
+measures two metrics: distributional realism using FID [15] (lower
+is better) and perceptual similarity using DISTS [5] (higher is bet-
+ter).
+As shown in Figure 12, mmAnomaly consistently achieves the
+best performance across all datasets, exhibiting both higher DISTS
+and lower FID than the baselines. CVAE performs the worst on both
+metrics, while CGAN yields moderate performance, aligning with
+expectations from prior generative modeling literature. Overall,
+HuPR UWCR mmCounter Carry Object
+0
+100
+200
+300FID Score
+CVAE CGAN mmAnomaly
+(a) Fréchet Inception Distance (↓better)
+HuPR UWCR mmCounter Carry Object
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0DISTS Score
+CVAE CGAN mmAnomaly
+(b) DISTS Score (↑better)
+Figure 12: Evaluation of Generator module
+BiMobileNet BiResNet BiViT
+90
+91
+92
+93
+94
+95F1 Score (%)
+(a) Multi-class F1 Score (↑better)
+BiMobileNet BiResNet BiViT
+0.2
+0.3
+0.4MLE (m) (b) Mean localization error (↓better)
+Figure 13: Evaluation of Localizer module
+these results demonstrate that the context-guided diffusion gener-
+ator in mmAnomaly produces radar spectra with superior visual
+fidelity and distributional accuracy, confirming the effectiveness of
+our cross-modal generation design.
+4.4 Evaluation of Localizer Module
+The goal of this experiment is to evaluate how well mmAnomaly
+localizes anomalies by comparing real and generated spectra, and to
+assess whether its self-attention–based design outperforms CNN-
+based bimodal architectures. We compare mmAnomaly against
+two baselines—BiMobileNet and BiResNet—using the Carry Object
+dataset. To create controlled anomalies, we synthesize anomalous
+radar spectra by injecting ghost objects into random regions of real
+spectra. The experiment varies only the bimodal architecture and
+measures two metrics: the F1 score and the mean localization error.
+As shown in Figure 13, mmAnomaly (BiViT) consistently achieves
+the highest F1 score and the lowest localization error. While Bi-
+MobileNet and BiResNet are lightweight CNN-based models, they
+fail to achieve comparable localization performance and exhibit
+higher localization error across all trials. Overall, these findings
+demonstrate that the self-attention–based bimodal Localizer in
+mmAnomaly more accurately pinpoints mmWave anomalies than
+CNN-based alternatives, confirming the effectiveness of our Local-
+izer design.
+9
+
+
+--- PAGE 10 ---
+Toha et al.
+MMW-
+Carry
+CVAE CGAN mm-
+Anomaly
+60
+70
+80
+90
+100F1 Score (%)
+(a) Multi-class F1 Score (↑better)
+MMW-
+Carry
+CVAE CGAN mm-
+Anomaly
+0
+20
+40
+60
+80
+100MLE (mm) (b) Mean localization error (↓better)
+Figure 14: Weapon detection and localization accuracy of
+mmAnomaly against the baseline models
+Cloth-1 Cloth-2 Cloth-3
+0
+20
+40
+60
+80
+100MLE (mm)19.3
+0.0 0.0
+(a) Impact of clothing materials
+Env-1 Env-2 Env-3
+0
+20
+40
+60
+80
+100MLE (mm)19.8
+0.0 0.0 (b) Impact of environmental setups
+Figure 15: Weapon localization accuracy of mmAnomaly for
+seen clothing materials and environmental setups
+5 Case Studies
+We present three case studies demonstrating the practical utility
+of mmAnomaly: through-cloth weapon detection, through-wall
+intrusion detection, and fall detection behind walls.
+5.1 Through-Cloth Weapon Localization
+Experimental Setup.We train mmAnomaly pipeline over the
+same self-collected concealed weapon dataset discussed in Sec-
+tion 2. For comparison, we use the same anomaly detection base-
+lines—CVAE and CGAN (both multimodal)—as in Section 4. We
+also include a non-generative radar-only baseline, MMW-Carry [8],
+adapted for direct classification. Localization performance is evalu-
+ated using multi-class F1 score (higher is better) across eight body
+regions, and Mean Localization Error (MLE, lower is better) for
+spatial precision in millimeters. To calculate the MLE, we use fixed
+physical distances between the eight canonical body regions de-
+rived from the average human body in our dataset (i.e., averaged
+across all participants).
+Weapon Detection and Localization Accuracy.We evaluate
+mmAnomaly’s ability to detect and localize weapons concealed
+under clothing. As shown in Figure 14, mmAnomaly outperforms
+all three baselines with an F1 score of∼94% and a mean localization
+error (MLE) of∼16 mm, compared to 72–73% F1 and 78–82 mm MLE
+for the baselines. On average, this reflects a 23% gain in accuracy
+and a 63 mm improvement in localization precision. These gains are
+attributed to mmAnomaly’s context-aware spectrum generation
+and dual-branch transformer architecture, which improve both
+anomaly detection reliability and spatial resolution.
+Impact of Clothing Materials.We evaluate mmAnomaly’s lo-
+calization robustness across three clothing conditions: casual dress
+(Cloth-1), fleece jacket (Cloth-2), and snow jacket (Cloth-3). As
+Seen
+Clothes
+Unseen
+Cloth
+Seen
+Envs
+Unseen
+Env
+60
+70
+80
+90
+100F1 Score (%)
+(a) Multi-class F1 Score (↑better)
+Seen
+Clothes
+Unseen
+Cloth
+Seen
+Envs
+Unseen
+Env
+0
+20
+40
+60
+80
+100MLE (mm) (b) Mean localization error (↓better)
+Figure 16: Weapon localization accuracy of mmAnomaly for
+unseen clothing materials and environmental setups
+Oracle Auto Corrupted
+80
+85
+90
+95
+100F1 Score (%)
+(a) Multi-class F1 Score (↑better)
+Oracle Auto Corrupted
+16
+18
+20
+22
+24MLE (mm) (b) Mean localization error (↓better)
+Figure 17: Sensitivity analysis of context quality on the
+through-cloth weapon dataset
+shown in Figure 15, mmAnomaly maintains low mean localization
+error in all cases, demonstrating strong generalization to varying
+garment types and material thicknesses. A slightly higher error in
+Cloth-1 is due to the greater variability in casual attire, though all
+errors remain below 2 cm.
+Impact of Environmental Setups.We evaluate mmAnomaly ’s
+localization accuracy across three environments: a typical lab (Env-
+1), with a ladder (Env-2), and with both ladder and whiteboard (Env-
+3). As shown in Figure 15, mmAnomaly maintains consistently low
+localization error across all conditions, confirming its robustness
+to environmental clutter. Env-1 shows slightly higher error due
+to more frequent human movement during data collection, yet all
+localization errors remain below 2 cm.
+Impact of Unseen Visual Cues.We evaluate mmAnomaly un-
+der both unseen clothing and unseen environment scenarios. In
+the unseen clothing evaluation, mmAnomaly is trained on three
+clothing types and tested on the remaining one. Similarly, in the
+unseen environment evaluation, mmAnomaly is trained on three
+environments and tested on the held-out environment. As shown
+in Figure 16, mmAnomaly maintains a high F1 score and achieves
+a low mean localization error under unseen conditions, confirming
+strong generalization performance.
+Sensitivity to Context Quality.We analyze the sensitivity of
+mmAnomaly to context quality using the through-cloth weapon
+dataset. To this end, we modify the preprocessing stage to produce
+three types of context inputs: (i) oracle context (ground-truth la-
+bels), (ii) automatically predicted context, and (iii) intentionally cor-
+rupted context. Each variant is passed through the same Generator–
+Localizer pipeline to predict weapon locations. As shown in Fig-
+ure 17, automatically predicted context (mmAnomaly) achieves
+nearly identical F1 score and mean localization error compared to
+10
+
+
+--- PAGE 11 ---
+mmAnomaly : Leveraging Visual Context for Robust Anomaly Detection in the Non-Visual World with mmWave Radar
+Data Collection Setup
+RGB Frame Depth Frame Azimuth Frame
+mmWaveRadar
+Wall
+Figure 18: Through-wall data collection setup. The RGBD
+camera cannot see through the wall, but the radar can.
+the oracle setting, indicating that the Preprocessor module provides
+sufficiently accurate visual cues for reliable downstream detection.
+5.2 Through-Wall Intruder Localization
+Dataset Preparation.We collect a multi-modal dataset for detect-
+ing and localizing intruders behind walls using a mmWave radar
+and an RGBD camera mounted on a 4-foot tripod with a fixed tilt of
+0◦. The setup faces seven wall configurations, including four mate-
+rials—curtain, gator board, particle board, and styrofoam—and two
+reflective objects: a ladder and a poster board. For each scene, we
+record a blank case (no person) as the normal condition, followed
+by intruder scenarios where five participants stand or sit at one
+of six predefined positions behind the wall. The camera captures
+only the opaque wall, while the radar penetrates it to sense hidden
+human presence. The dataset contains 272 recordings, each with 60
+frames at 2 fps. Figure 18 shows the data collection setup. The RGB
+frame shows the wall, the depth frame shows the distance map, and
+Azimuth frame shows the top view of the room.
+Experimental Setup.We execute the end-to-end mmAnomaly
+pipeline for this task. For context extraction, we train a ResNet-18
+classifier to identify the seven wall types, using the same configura-
+tion as the clothing and environment classifiers. To guide spectrum
+generation, we construct prompts using the template:“The radar
+is directed at a [wall-type], which [wall-effect]. There is no
+human or object present behind the wall. Generate the expected
+radar spectrum for this blank scene."We use several consecutive
+frames in the aggregation step to decide on the intruder’s presence
+with location.
+For comparison, we use three localization baselines: RTWLBR
+[40], CVAE, and CGAN. RTWLBR is a mmWave-based through-
+Wall human localization approach, while CVAE and CGAN are deep
+generative approaches. Evaluation uses multi-class F1 score (higher
+is better) for classification accuracy across six location classes, and
+Mean Localization Error (MLE, lower is better) for spatial precision
+in meters.
+Intruder Detection and Localization Accuracy.We evaluate
+mmAnomaly’s ability to detect and localize human intruders through
+RTWLBR CVAE CGAN mm-
+Anomaly
+70
+75
+80
+85
+90
+95
+100F1 Score (%)
+(a) Multi-class F1 Score (↑better)
+RTWLBR CVAE CGAN mm-
+Anomaly
+0
+2
+4
+6
+8
+10
+12MLE (m) (b) Mean localization error (↓better)
+Figure 19: Intrusion detection and localization accuracy of
+mmAnomaly against the baseline models
+Wall-1 Wall-2 Wall-3
+0
+2
+4
+6
+8
+10MLE (m)
+0.4 0.0
+1.1
+(a) Impact of wall materials
+W-2 W-2+L W-3 W-3+L+B
+0
+2
+4
+6
+8
+10MLE (m)
+0.0 0.1
+1.1
+3.7 (b) Impact of reflectors
+Figure 20: Intrusion localization accuracy of mmAnomaly
+for different wall materials and reflectors
+various wall materials. As shown in Figure 19, mmAnomaly out-
+performs all baselines with an F1 score of ∼92% (vs. 75–82%) and
+the lowest MLE (∼0.7 m, vs. up to 11.6 m for CVAE). On average,
+mmAnomaly improves F1 by ∼14% and reduces localization error
+by ∼6 m. These gains demonstrate mmAnomaly’s strong general-
+ization in occluded settings, enabled by its context-aware spectrum
+synthesis and cross-modal localization design.
+Impact of Wall Materials and Reflectors.We evaluate mm-
+Anomaly’s localization robustness across wall materials—styrofoam
+(Wall-1), particle board (Wall-2), and gator board (Wall-3)—and four
+extended setups with added reflectors. As shown in Figure 20, mm-
+Anomaly achieves near-zero MLE for most walls, showing strong
+generalization across structural barriers. Error increases in cluttered
+scenes with metal and board reflectors due to multipath effects, but
+mmAnomaly remains accurate under moderate clutter.
+5.3 Through-Wall Fall Localization
+Dataset.We use the self-collected multi-modal dataset from Sec-
+tion 5.2, where seven volunteers simulate non-fall activities such
+as standing and sitting, and fall activities by transitioning from
+standing to sitting or lying down.
+Experimental Setup.We reuse the intruder localization pipeline
+for fall detection. As in intruder detection, mmAnomaly is trained to
+generate mmWave signals under normal conditions with no human
+present behind the wall using the visual cues. During inference,
+the Localizer identifies deviations from the generated spectrum,
+pinpointing the presence and location of a human as an anomaly.
+These localized anomalies, over time, form a sequence of spatial
+positions, which we use to infer movement patterns. The Localizer
+also predicts the pose of the human, such as sitting and standing.
+To detect falls, we compute the Shannon entropy of both pose and
+11
+
+
+--- PAGE 12 ---
+Toha et al.
+Shen
+et al.
+MMFall CVAE CGAN mm-
+Anomaly
+40
+50
+60
+70
+80
+90
+100F1 Score (%)
+(a) Multi-class F1 Score (↑better)
+CVAE CGAN mm-
+Anomaly
+0
+1
+2
+3
+4
+5MLE (m) (b) Mean localization error ( ↓ better)
+Figure 21: Fall detection and localization accuracy of mm-
+Anomaly against the baseline models
+Wall-1 Wall-2 Wall-3
+40
+60
+80
+100F1 Score (%)
+(a) Multi-class F1 score (↑better)
+Wall-1 Wall-2 Wall-3
+0
+1
+2
+3
+4
+5MLE (m)
+0.3 0.0
+0.6 (b) Mean localization error (↓better)
+Figure 22: Fall detection and localization accuracy of mm-
+Anomaly for different wall materials
+location time series in the aggregation step. A fall is detected when
+pose transitions from standing to sitting or lying, or when the
+human’s location abruptly shifts or disappears—e.g., due to lying
+flat and becoming undetectable by radar. The Localization module
+uses these pose-aware locations to classify the event as normal or
+a fall.
+We use four baselines for comparison, such as Shen et al. [33],
+MMFall [22], CVAE, and CGAN. Shen et al. proposed a conven-
+tional signal-processing-based fall detection method, and MM-
+Fall proposed an end-to-end deep-learning-based fall detection
+method. CVAE and CGAN are deep generative approaches, which
+we adopted for both fall detection and localization. Evaluation
+metrics include the multi-class F1 score (higher is better) for fall-
+detection accuracy and the Mean Localization Error (MLE, lower is
+better) for spatial precision.
+Fall Detection and Localization Accuracy.We evaluate mm-
+Anomaly ’s effectiveness in detecting and localizing falls through
+walls, comparing it with CVAE and CGAN. As shown in Figure 21,
+mmAnomaly achieves the highest F1 score (∼96%) and lowest MLE
+(∼0.5 m), outperforming all baselines in both accuracy and spatial
+precision. On average, it improves F1 by ∼38% and reduces local-
+ization error by ∼3 m. These gains reflect mmAnomaly ’s ability
+to capture motion transitions and radar signal loss through its
+pose-aware localization and context-guided generation.
+Impact of Wall Materials.We evaluate mmAnomaly ’s robustness
+in fall detection across different wall materials. As shown in Fig-
+ure 22, mmAnomaly consistently achieves high F1 scores (93–97%)
+and maintains MLE below 0.6 m, with zero error for Wall-2. These
+results demonstrate reliable detection and localization performance
+regardless of wall composition.
+w/o Alig
++w/o CE
+w/o Alig
++w/ CE
+w/ Alig
++w/ CE
+20
+25
+30
+35
+40FID Score
+(a) Through-Cloth Dataset
+w/o Alig
++w/o CE
+w/o Alig
++w/ CE
+w/ Alig
++w/ CE
+62
+64
+66
+68FID Score (b) Through-Wall Dataset
+Figure 23: Ablating Aligner (Alig) and Context Extractor (CE)
+submodules using FID Score (↓better)
+CVAE CGAN mmAnomaly
+50
+51
+52
+53
+54AUROC (%)
+(a) Through-Cloth Dataset
+CVAE CGAN mmAnomaly
+40
+60
+80
+100AUROC (%) (b) Through-Wall Dataset
+Figure 24: Anomaly detection accuracy of mmAnomaly
+against the baseline models using AUROC Score (↑better)
+5.4 Application-Agnostic Evaluation
+Ablation Study.We perform an ablation study on the Aligner
+and Context Extractor using two self-collected datasets: through-
+cloth and through-wall. For the through-cloth dataset, removing the
+Aligner isolates the effect of human positional alignment, while re-
+moving the Context Extractor evaluates the contribution of clothing-
+related cues. Similarly, for the through-wall dataset, ablating the
+Aligner reflects the impact of wall-relative positioning, and ablating
+the Context Extractor isolates the role of wall material information.
+To disable the Aligner, we feed the Generator with raw RGB inputs
+instead of radar-aligned projections; to disable the Context Extrac-
+tor, we use a fixed prompt for all samples. As shown in Figure 23,
+enabling both submodules consistently yields the lowest Fréchet
+Inception Distance across both datasets, indicating more realistic
+and context-consistent mmWave spectrum generation.
+Anomaly Detection Accuracy.We evaluate the generic anomaly-
+detection capability of mmAnomaly by comparing it with CVAE and
+CGAN using AUROC on two self-collected datasets. AUROC quan-
+tifies how effectively a model separates anomalous samples from
+normal ones based on discrepancies between the generated and
+observed mmWave spectra. As shown in Figure 24, mmAnomaly
+consistently outperforms both baselines, achieving modest gains
+on the through-cloth dataset and more pronounced improvements
+on the through-wall dataset. These results indicate improved sepa-
+rability between normal and anomalous samples, enabling lower
+false-positive rates when selecting an operating threshold. The
+smaller gain in the through-cloth setting is expected, as mmWave
+propagation is influenced by multiple physical factors even in nomi-
+nal conditions, leading to benign signal variations that limit AUROC
+improvements.
+12
+
+
+--- PAGE 13 ---
+mmAnomaly : Leveraging Visual Context for Robust Anomaly Detection in the Non-Visual World with mmWave Radar
+0 200 400 600 800 1000
+Cumulative Time (ms)
+Localization
+Azimuth Read
+Generation
+Alignment
+Depth Read
+Context Extrac.
+RGB Read 34
+146
+66
+434
+331
+298
+38
+Sensor
+Generator
+Context
+Localizer
+Aligner
+Figure 25: Response time of mmAnomaly
+Response Time Analysis.We evaluate the end-to-end inference
+time on an 80 GB NVIDIA H100 GPU using our self-collected
+through-cloth dataset. We break down the latency at the task level
+and show the results in Figure 25. Our findings show that mm-
+Anomaly localizes concealed objects within one second, with the
+Aligner and Generator contributing the most to the overall la-
+tency. Future optimization directions include replacing dense 3D
+reconstruction with Gaussian Splatting for faster RGB-D process-
+ing [26] and distilling the diffusion-based generator into a compact
+model [20] to reduce inference latency and GPU memory usage.
+Out-of-Distribution Contexts.To handle out-of-distribution con-
+texts, we perform a multimodal foundation-model-based evaluation
+on the through-cloth dataset. We use the Gemini 2.5 Pro API to
+analyze RGB video and infer clothing materials and environmental
+reflectors relevant to mmWave propagation. On average, a single
+Gemini query takes11 .7 ± 1.4seconds to process one RGB sequence.
+Although Gemini produces rich contextual descriptions, this latency
+makes it unsuitable for real-time use. As a lightweight alternative
+for OOD handling, future work could incorporate open-set classi-
+fication [2] into the Context Extractor, allowing unseen clothing
+types or environments to be labeled asunknownrather than causing
+false positives.
+6 Discussion
+Why and When Visual Context Helps.mmAnomaly leverages
+visual context (RGB-D) to capture scene geometry and surface char-
+acteristics that influence mmWave propagation. Radar-only meth-
+ods often misinterpret benign variations, caused by walls, clothing,
+or nearby structures, as anomalies. mmAnomaly addresses this by
+synthesizing a context-conditioned baseline radar spectrum and
+identifying anomalies as residual deviations from the actual mea-
+surements. This mechanism is particularly beneficial in scenarios,
+such as through-wall or concealed-object settings, where mate-
+rial attenuation and environmental clutter significantly alter radar
+responses.
+Module Benefits in Through-Wall Scenarios.Within the mm-
+Anomaly pipeline, the Context Extractor identifies wall materials
+and structural layout to calibrate radar expectations, since differ-
+ent materials (e.g., styrofoam vs. particle board) produce distinct
+attenuation and reflection effects. The Generator then synthesizes
+a context-conditioned “blank-scene” radar baseline that models
+expected propagation without human presence. Unlike radar-only
+change detection methods that compare consecutive frames (𝑡 vs.
+𝑡− 1) and rely on motion cues, mmAnomaly compares observed sig-
+nals against a synthesized context-aware baseline, enabling detec-
+tion of stationary intruders or fallen subjects. Rather than replacing
+task-specific signal processing approaches such as RTWLBR [40],
+mmAnomaly introduces a cross-modal, residual-based sensing para-
+digm that generalizes across through-wall and related applications.
+7 Related Work
+Deep Anomaly Detection.Autoencoders (AEs), Variational Au-
+toencoders (VAEs), and Generative Adversarial Networks (GANs)
+are widely used for deep anomaly detection. AEs reconstruct inputs
+and use reconstruction error for anomaly scoring [ 27], but tend
+to overfit and reconstruct outliers. VAEs improve generalization
+by enforcing a latent prior [41]. GANs detect anomalies through
+poor reconstructions or low discriminator confidence [23, 51], but
+are unstable and sensitive to hyperparameters. While effective for
+visual data, these models assume unimodal inputs and struggle
+with radar signals that exhibit complex physical artifacts. Our work
+introduces a cross-modal generator conditioned on visual cues to
+improve anomaly detection in mmWave domains.
+mmWave Anomaly Detection.Deep learning has been applied
+to mmWave anomaly detection in autonomous driving, wireless
+sensing, and security.GANomaly[ 1] detects radar-based anom-
+alies but lacks spatial grounding. In wireless domains, CGANs and
+VAEs are used for spectral anomaly detection [ 39], but focus on
+1D features and overlook spatial context.MMW-Carry[ 8] uses
+mmWave-RGB fusion for object classification but depends on la-
+beled data and cannot detect novel anomalies. Other works [ 44]
+apply GANs for fusion or enhancement, not anomaly modeling. In
+contrast, our method enables localized, context-aware anomaly de-
+tection using generative modeling and visual semantics, improving
+generalization to diverse and unseen cases.
+mmWave Applications.Recent mmWave systems enable high-
+resolution human monitoring, but most are task-specific and lack
+open-set anomaly reasoning. For fall detection and behavior moni-
+toring, prior works such as Shen et al. [33], LT-Fall [47], Zhao et
+al. [49], and Li et al. [22] demonstrate effective tracking or fall recog-
+nition but rely on predefined motion patterns and do not generalize
+to unseen anomalies. Through-wall human localization methods,
+including Wang et al. [40], focus on multi-human tracking behind
+obstructions but remain closed-set and non-generative. Other sys-
+tems—mmEye[ 48],Argus[ 7],mmFace[ 43],mmSpyVR[ 24], and
+Metasight[ 42]—achieve high-resolution imaging or authentication
+through materials, yet they operate under supervised conditions
+and cannot reason about unknown anomalies. In contrast, our work
+enables spatial anomaly localization under occlusion by combin-
+ing generative modeling with visual context, supporting open-set
+anomaly detection across diverse mmWave environments.
+8 Conclusion
+This paper presents mmAnomaly, a multi-modal anomaly detec-
+tion framework that integrates mmWave radar and visual inputs
+13
+
+
+--- PAGE 14 ---
+Toha et al.
+to detect and localize signal-level anomalies in occluded or visu-
+ally inaccessible scenarios. By aligning RGB-depth data to radar
+perspective, extracting contextual cues, and synthesizing expected
+mmWave spectra through cross-modal diffusion, mmAnomaly en-
+ables fine-grained anomaly localization using a dual-branch trans-
+former. Experimental results across diverse applications, including
+through-cloth weapon detection, through-wall intrusion detection,
+and through-wall fall detection, demonstrate that mmAnomaly
+consistently outperforms prior methods in both accuracy and local-
+ization precision. The system’s ability to incorporate visual context
+enhances robustness to clothing materials, environmental clutter,
+and structural barriers. Overall, mmAnomaly advances the state of
+mmWave anomaly detection by combining generative modeling
+and context-awareness, paving the way for broader deployment in
+real-world security, safety, and monitoring applications.
+References
+[1] Samet Akcay, Amir Atapour-Abarghouei, and Toby P. Breckon. 2019. GANomaly:
+Semi-supervised Anomaly Detection via Adversarial Training. InProceedings
+of the 14th Asian Conference on Computer Vision (ACCV), Vol. 11365. Springer,
+Perth, Australia, 622–637. https://doi.org/10.1007/978-3-030-20893-6_39
+[2] Nicolas Carion, Francisco Massa, Gabriel Synnaeve, Nicolas Usunier, Alexan-
+der Kirillov, and Sergey Zagoruyko. 2020. End-to-End Object Detection with
+Transformers. InProceedings of the 16th European Conference on Computer Vision
+(ECCV). Springer, Glasgow, United Kingdom, 213–229. https://doi.org/10.1007/
+978-3-030-58452-8_13
+[3] Daniel Chen, Anton Schlegel, and Jeffrey A. Nanzer. 2024. Imageless Contraband
+Detection Using a Millimeter-Wave Dynamic Antenna Array via Spatial Fourier
+Domain Sampling.IEEE Access12 (August 2024), 149543–149556. https://doi.
+org/10.1109/ACCESS.2024.3437433
+[4] Qiyu Chen, Huiyuan Luo, Chengkan Lv, and Zhengtao Zhang. 2024. A Unified
+Anomaly Synthesis Strategy with Gradient Ascent for Industrial Anomaly De-
+tection and Localization. InEuropean Conference on Computer Vision (ECCV).
+Springer, Milan, Italy, 37–54. https://doi.org/10.1007/978-3-031-72855-6_3
+[5] Keyan Ding, Kede Ma, Shiqi Wang, and Eero P. Simoncelli. 2022. Image Quality
+Assessment: Unifying Structure and Texture Similarity.IEEE Transactions on
+Pattern Analysis and Machine Intelligence44, 5 (May 2022), 2567–2581. https:
+//doi.org/10.1109/TPAMI.2020.3045810
+[6] Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov, Dirk Weissenborn, Xi-
+aohua Zhai, Thomas Unterthiner, Mostafa Dehghani, Matthias Minderer, Georg
+Heigold, Sylvain Gelly, Jakob Uszkoreit, and Neil Houlsby. 2021. An Image is
+Worth 16x16 Words: Transformers for Image Recognition at Scale. InProceedings
+of the International Conference on Learning Representations (ICLR 2021). ICLR,
+Vienna, Austria, 1–21. https://openreview.net/forum?id=YicbFdNTTy
+[7] Di Duan, Shengzhe Lyu, Mu Yuan, Hongfei Xue, Tianxing Li, Weitao Xu, Kaishun
+Wu, and Guoliang Xing. 2025. Argus: Multi-View Egocentric Human Mesh Recon-
+struction Based on Stripped-Down Wearable mmWave Add-on. InProceedings of
+the 23rd ACM Conference on Embedded Networked Sensor Systems (SenSys). ACM,
+Irvine, USA, 1–14. https://doi.org/10.1145/3715014.3722045
+[8] Xiangyu Gao, Youchen Luo, Ali Alansari, and Yaping Sun. 2024. MMW-Carry:
+Enhancing Carry Object Detection Through Millimeter-Wave Radar–Camera
+Fusion.IEEE Sensors Journal24, 9 (May 2024), 15091–15100. https://doi.org/10.
+1109/JSEN.2024.3378571
+[9] Xiangyu Gao, Guanbin Xing, Sumit Roy, and Hui Liu. 2021. RAMP-CNN: A
+Novel Neural Network for Enhanced Automotive Radar Object Recognition.
+IEEE Sensors Journal21, 4 (February 2021), 5119–5132. https://doi.org/10.1109/
+JSEN.2020.3036047
+[10] Zhuangzhuang Gu, Hem Regmi, and Sanjib Sur. 2024. mmBox: Harnessing
+Millimeter-Wave Signals for Reliable Vehicle and Pedestrians Detection.ACM
+Transactions on Internet of Things5, 4 (October 2024), 22. https://doi.org/10.1145/
+3695883
+[11] Shuliang Gui, Haitao Tian, Yizhe Wang, Sihang Dang, Ze Li, Kaikai Liu, and
+Zengshan Tian. 2025. Enhanced Concealed Object Detection Method for MMW
+Security Images Based on YOLOv8 Framework With ESFF and HSAFF.IEEE
+Sensors Journal25, 4 (February 2025), 7630–7641. https://doi.org/10.1109/JSEN.
+2024.3524441
+[12] Zhanjun Hao, Yue Wang, Fenfang Li, Guozhen Ding, and Yifei Gao. 2024.
+mmWave-RM: A Respiration Monitoring and Pattern Classification System Based
+on mmWave Radar.Sensors24, 13 (July 2024), 4315. https://doi.org/10.3390/
+s24134315
+[13] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. 2016. Deep Residual
+Learning for Image Recognition. InProceedings of the IEEE Conference on Com-
+puter Vision and Pattern Recognition (CVPR). IEEE, Las Vegas, NV, USA, 770–778.
+https://doi.org/10.1109/CVPR.2016.90
+[14] Leo He, Yindong Hua, Mengjing Liu, Zongxing Xie, Elinor Schoenfeld, and Fan
+Ye. 2024. A Radio-Based Noncontact Monitoring System for Nighttime Vital
+Signs and Sleep Insights.Innovation in Aging8, Supplement 1 (December 2024),
+473–474. https://doi.org/10.1093/geroni/igae098.1543
+[15] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bernhard Nessler,
+and Sepp Hochreiter. 2017. GANs Trained by a Two Time-Scale Update
+Rule Converge to a Local Nash Equilibrium. InAdvances in Neural Infor-
+mation Processing Systems (NeurIPS), Vol. 30. Curran Associates, Inc., Long
+Beach, CA, USA. https://proceedings.neurips.cc/paper_files/paper/2017/file/
+8a1d694707eb0fefe65871369074926d-Paper.pdf
+[16] Phillip Isola, Jun-Yan Zhu, Tinghui Zhou, and Alexei A. Efros. 2025. Image-to-
+image translation with conditional adversarial nets. https://github.com/phillipi/
+pix2pix. Last accessed on June 25, 2025.
+[17] Eunkwang Jeon. 2025. Pytorch reimplementation of the Vision Transformer.
+https://github.com/jeonsworld/ViT-pytorch. Last accessed on March 26, 2025.
+[18] Sijie Ji, Yaxiong Xie, and Mo Li. 2023. SiFall: Practical Online Fall Detection
+with RF Sensing. InProceedings of the 20th ACM Conference on Embedded Net-
+worked Sensor Systems (SenSys). Association for Computing Machinery, Boston,
+Massachusetts, USA, 563–577. https://doi.org/10.1145/3560905.3568517
+[19] Sergey Kastryulin, Jamil Zakirov, Denis Prokopenko, and Dmitry V. Dylov.
+2022. PyTorch Image Quality: Metrics for Image Quality Assessment.
+arXiv:2208.14818 [eess.IV] https://arxiv.org/abs/2208.14818
+[20] Hao AI Lab. 2026. FastVideo: A Unified Framework for Accelerated Video
+Generation. https://github.com/hao-ai-lab/FastVideo. Last accessed on February
+04, 2026.
+[21] Shih-Po Lee, Niraj Prakash Kini, Wen-Hsiao Peng, Ching-Wen Ma, and Jenq-
+Neng Hwang. 2023. HuPR: A Benchmark for Human Pose Estimation Using
+Millimeter Wave Radar. InProceedings of the IEEE/CVF Winter Conference on
+Applications of Computer Vision (W ACV). IEEE, Waikoloa, HI, USA, 5704–5713.
+https://doi.org/10.1109/WACV56688.2023.00567
+[22] Wenxuan Li, Dongheng Zhang, Yadong Li, Zhi Wu, Jinbo Chen, Dong Zhang,
+Yang Hu, Qibin Sun, and Yan Chen. 2022. Real-Time Fall Detection Using
+mmWave Radar. InProceedings of the IEEE International Conference on Acous-
+tics, Speech and Signal Processing (ICASSP). IEEE, Singapore, 16–20. https:
+//doi.org/10.1109/ICASSP43922.2022.9747153
+[23] Zhikang Liu, Yiming Zhou, Yuansheng Xu, and Zilei Wang. 2023. SimpleNet: A
+Simple Network for Image Anomaly Detection and Localization. In2023 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR). IEEE, Vancouver,
+BC, Canada, 20402–20411. https://doi.org/10.1109/CVPR52729.2023.01954
+[24] Luoyu Mei, Ruofeng Liu, Zhimeng Yin, Qingchuan Zhao, Wenchao Jiang, Shuai
+Wang, Kangjie Lu, and Tian He. 2024. mmSpyVR: Exploiting mmWave Radar
+for Penetrating Obstacles to Uncover Privacy Vulnerability of Virtual Reality.
+Proc. ACM Interact. Mob. Wearable Ubiquitous Technol.8, 4 (nov 2024), 172. https:
+//doi.org/10.1145/3699772
+[25] Hironaru Murakami, Taiga Fukuda, Hiroshi Otera, Hiroyuki Kamo, and Ak-
+ito Miyoshi. 2024. Development of a High-Sensitivity Millimeter-Wave Radar
+Imaging System for Non-Destructive Testing.Sensors24, 15 (July 2024), 4781.
+https://doi.org/10.3390/s24154781
+[26] Muyao Niu, Mingdeng Cao, Yifan Zhan, Qingtian Zhu, Mingze Ma, Jiancheng
+Zhao, Yanhong Zeng, Zhihang Zhong, Xiao Sun, and Yinqiang Zheng. 2025.
+AniCrafter: Customizing Realistic Human-Centric Animation via Avatar-
+Background Conditioning in Video Diffusion Models. arXiv:2505.20255 [cs.CV]
+https://arxiv.org/abs/2505.20255
+[27] Guansong Pang, Chunhua Shen, Longbing Cao, and Anton Van Den Hengel.
+2021. Deep Learning for Anomaly Detection: A Review.Comput. Surveys54, 2
+(March 2021), 38:1–38:38. https://doi.org/10.1145/3439950
+[28] Gaurav Parmar, Taesung Park, Srinivasa Narasimhan, and Jun-Yan
+Zhu. 2024. One-Step Image Translation with Text-to-Image Models.
+arXiv:2403.12036 [cs.CV] https://arxiv.org/abs/2403.12036
+[29] Gaurav Parmar, Jun-Yan Zhu, Maciej Skwara, and Ritabrata Maiti. 2025. One-
+step image-to-image with Stable Diffusion turbo. https://github.com/GaParmar/
+img2img-turbo. Last accessed on March 26, 2025.
+[30] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh,
+Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark,
+Gretchen Krueger, and Ilya Sutskever. 2021. Learning Transferable Visual Models
+From Natural Language Supervision. InProceedings of the 38th International
+Conference on Machine Learning (ICML). PMLR, Virtual Event, 8748–8763. https:
+//proceedings.mlr.press/v139/radford21a.html
+[31] RealSenseAI. 2026. RealSense SDK 2.0. https://github.com/realsenseai/
+librealsense. Last accessed on March 24, 2026.
+[32] Tal Ridnik, Emanuel Ben-Baruch, Asaf Noy, and Lihi Zelnik-Manor. 2021.
+ImageNet-21K Pretraining for the Masses. InProceedings of the Thirty-fifth Con-
+ference on Neural Information Processing Systems Datasets and Benchmarks Track
+(NeurIPS D&B Track). NeurIPS, Virtual. https://openreview.net/forum?id=Zkj_
+VcZ6ol14
+
+
+--- PAGE 15 ---
+mmAnomaly : Leveraging Visual Context for Robust Anomaly Detection in the Non-Visual World with mmWave Radar
+[33] Zichao Shen, Jose Nunez-Yanez, and Naim Dahnoun. 2024. Advanced Millimeter-
+Wave Radar System for Real-Time Multiple-Human Tracking and Fall Detection.
+Sensors24, 11 (May 2024), 3660. https://www.mdpi.com/1424-8220/24/11/3660
+[34] Luc P. J. Sträter, Mohammadreza Salehi, Efstratios Gavves, Cees G. M. Snoek,
+and Yuki M. Asano. 2024. GeneralAD: Anomaly Detection Across Domains
+by Attending to Distorted Features. InEuropean Conference on Computer Vision
+(ECCV). Springer, Milan, Italy, 448–465. https://doi.org/10.1007/978-3-031-72913-
+3_25
+[35] Anand K Subramanian. 2025. A Collection of Variational Autoencoders (VAE) in
+PyTorch. https://github.com/AntixK/PyTorch-VAE. Last accessed on March 26,
+2025.
+[36] Haoran Sun, Shilong Xiao, Tong Li, Guohong Du, Fugui Zhang, Heping Huang,
+and Guiyun Tian. 2024. An Integrated Microwave Sensor System for Defect
+Evaluation of Materials.IEEE Sensors Journal24, 24 (December 2024), 41885–
+41893. https://doi.org/10.1109/JSEN.2024.3485104
+[37] Mingyue Tang, Pranshu Teckchandani, Jizheng He, Hanbo Guo, and Elahe
+Soltanaghai. 2024. BSENSE: In-vehicle Child Detection and Vital Sign Mon-
+itoring with a Single mmWave Radar and Synthetic Reflectors. InProceedings of
+the 22nd ACM Conference on Embedded Networked Sensor Systems (SenSys). ACM,
+Hangzhou, China, 478–492. https://doi.org/10.1145/3666025.3699352
+[38] Tarik Reza Toha, Shao-Jung (Louie) Lu, and Shahriar Nirjon. 2025. mmCounter:
+Static People Counting in Dense Indoor Scenarios using mmWave Radar. In
+Proceedings of the 22nd International Conference on Embedded Wireless Systems and
+Networks (EWSN). ACM, Leuven, Belgium, 1–12. https://arxiv.org/abs/2512.10357
+[39] Andrea Toma, Ali Krayani, Lucio Marcenaro, Yue Gao, and Carlo S. Regazzoni.
+2020. Deep Learning for Spectrum Anomaly Detection in Cognitive mmWave
+Radios. InProceedings of the 2020 IEEE 31st Annual International Symposium on
+Personal, Indoor and Mobile Radio Communications (PIMRC). IEEE, London, UK,
+1–7. https://doi.org/10.1109/PIMRC48278.2020.9217240
+[40] Changlong Wang, Dongsheng Zhu, Lijuan Sun, Chong Han, and Jian Guo. 2023.
+Real-Time Through-Wall Multihuman Localization and Behavior Recognition
+Based on MIMO Radar.IEEE Transactions on Geoscience and Remote Sensing61
+(May 2023), 1–12. https://doi.org/10.1109/TGRS.2023.3274207
+[41] Shuai Wang and Yan Jiang. 2024. Design of Anomaly Detection Research Model
+for Multi-Dimensional Temporal Data. In2024 4th International Conference on
+Machine Learning and Intelligent Systems Engineering (MLISE). IEEE, Zhuhai,
+China, 263–266. https://doi.org/10.1109/MLISE62164.2024.10674433
+[42] Timothy Woodford, Kun Qian, and Xinyu Zhang. 2024. Metasight: High-
+Resolution NLoS Radar with Efficient Metasurface Encoding. InProceedings
+of the 21st ACM Conference on Embedded Networked Sensor Systems (SenSys).
+Association for Computing Machinery, Istanbul, Turkiye, 308–321. https:
+//doi.org/10.1145/3625687.3625803
+[43] Weiye Xu, Wenfan Song, Jianwei Liu, Yajie Liu, Xin Cui, Yuanqing Zheng, Jinsong
+Han, Xinhuai Wang, and Kui Ren. 2022. Mask does not matter: Anti-Spoofing
+Face Authentication Using mmWave without On-Site Registration. InProceedings
+of the 28th Annual International Conference on Mobile Computing and Networking
+(MobiCom). ACM, Sydney, NSW, Australia, 310–323. https://doi.org/10.1145/
+3495243.3560515
+[44] Hao Yang, Dinghao Zhang, Shiyin Qin, Tie Jun Cui, and Jungang Miao. 2021.
+Real-Time Detection of Concealed Threats with Passive Millimeter Wave and
+Visible Images via Deep Neural Networks.Sensors21, 24 (December 2021), 8456.
+https://doi.org/10.3390/s21248456
+[45] Hang Yao, Ming Liu, Zhicun Yin, Zifei Yan, Xiaopeng Hong, and Wangmeng Zuo.
+2024. GLAD: Towards Better Reconstruction with Global and Local Adaptive
+Diffusion Models for Unsupervised Anomaly Detection. InEuropean Conference
+on Computer Vision (ECCV). Springer, Milan, Italy, 1–17. https://doi.org/10.1007/
+978-3-031-73209-6_1
+[46] Bo Zhang, Boyu Jiang, Rong Zheng, Xiaoping Zhang, Jun Li, and Qiang Xu. 2023.
+Pi-ViMo: Physiology-inspired Robust Vital Sign Monitoring using mmWave
+Radars.ACM Trans. Internet Things4, 2 (May 2023), 15:1–15:27. https://doi.org/
+10.1145/3589347
+[47] Duo Zhang, Xusheng Zhang, Shengjie Li, Yaxiong Xie, Yang Li, Xuanzhi Wang,
+and Daqing Zhang. 2023. LT-Fall: The Design and Implementation of a Life-
+threatening Fall Detection and Alarming System.Proceedings of the ACM on
+Interactive, Mobile, Wearable and Ubiquitous Technologies7, 1 (March 2023), 1–40.
+https://doi.org/10.1145/3580835
+[48] Feng Zhang, Chenshu Wu, Beibei Wang, and K. J. Ray Liu. 2021. mmEye: Super-
+Resolution Millimeter Wave Imaging.IEEE Internet of Things Journal8, 8 (April
+2021), 6995–7008. https://doi.org/10.1109/JIOT.2020.3037836
+[49] Cui Zhao, Qiumin Luo, Han Ding, Ge Wang, Kun Zhao, Zhi Wang, Wei Xi, and
+Jizhong Zhao. 2025. mm-Fall: Practical and Robust Fall Detection via mmWave
+Signals.IEEE Transactions on Mobile Computing24, 9 (September 2025), 8747–
+8760. https://doi.org/10.1109/TMC.2025.3557504
+[50] Shu Zhong, Miriam Ribul, Youngjun Cho, and Marianna Obrist. 2023. TextileNet:
+A Material Taxonomy-based Fashion Textile Dataset. arXiv:2301.06160 [cs.DL]
+https://arxiv.org/abs/2301.06160
+[51] Gancheng Zhuang. 2024. Research on Large-scale Data Anomaly Detection
+based on Deep Learning. In2024 5th International Conference on Information
+Science, Parallel and Distributed Systems (ISPDS). IEEE, Guangzhou, China, 249–
+252. https://doi.org/10.1109/ISPDS62779.2024.10667570
+15

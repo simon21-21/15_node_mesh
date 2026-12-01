@@ -21,7 +21,7 @@
 #define RF_TX_POWER_DBM 13
 #endif
 
-// WTVB01 V260508 / WTVB02 V260406: velocity 0.01 mm/s, frequency 0.1 Hz.
+// All deployed vibration devices are WTVB02 V260406: 0.01 mm/s and 0.1 Hz.
 // Override ONLY for an individually verified old sensor with integer units.
 #ifndef WTVB_LEGACY_UNITS
 #define WTVB_LEGACY_UNITS 0
@@ -130,7 +130,7 @@ constexpr bool RS485_AUTO_DIRECTION = true;
 // Each sensor node has its own local RS485 bus, so these addresses may be reused
 // on different nodes. They only need to be unique within one node.
 constexpr uint8_t WTVB_ADDRESS = 0x50;
-// WXF water nodes use WTVB02. Its configured Modbus address is also 0x50,
+// All 15 sensor nodes use WTVB02. Its Modbus address is 0x50,
 // but the separate name makes the hardware mapping explicit.
 constexpr uint8_t WTVB02_ADDRESS = 0x50;
 constexpr uint8_t SGF_ADDRESS = 0x01;

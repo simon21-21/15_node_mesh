@@ -1,0 +1,1322 @@
+
+--- PAGE 1 ---
+LightLLM: A Versatile Large Language Model for
+Predictive Light Sensing
+Jiawei Hu
+University of New South Wales
+CSIRO
+Australia
+jiawei.hu@unsw.edu.au
+Hong Jia
+University of Melbourne
+Australia
+hong.jia@unimelb.edu.au
+Mahbub Hassan
+University of New South Wales
+Australia
+mahbub.hassan@unsw.edu.au
+Lina Yao
+CSIRO
+Australia
+lina.yao@data61.csiro.au
+Brano Kusy
+CSIRO
+Australia
+brano.kusy@data61.csiro.au
+Wen Hu
+University of New South Wales
+Australia
+wen.hu@unsw.edu.au
+ABSTRACT
+We propose LightLLM, a model that fine tunes pre-trained
+large language models (LLMs) for light-based sensing tasks.
+It integrates a sensor data encoder to extract key features,
+a contextual prompt to provide environmental information,
+and a fusion layer to combine these inputs into a unified
+representation. This combined input is then processed by
+the pre-trained LLM, which remains frozen while being fine-
+tuned through the addition of lightweight, trainable com-
+ponents, allowing the model to adapt to new tasks without
+altering its original parameters. This approach enables flex-
+ible adaptation of LLM to specialized light sensing tasks
+with minimal computational overhead and retraining ef-
+fort. We have implemented LightLLM for three light sens-
+ing tasks: light-based localization, outdoor solar forecasting,
+and indoor solar estimation. Using real-world experimental
+datasets, we demonstrate that LightLLM significantly outper-
+forms state-of-the-art methods, achieving 4.4x improvement
+in localization accuracy and 3.4x improvement in indoor
+solar estimation when tested in previously unseen environ-
+ments. We further demonstrate that LightLLM outperforms
+ChatGPT-4 with direct prompting, highlighting the advan-
+tages of LightLLM’s specialized architecture for sensor data
+fusion with textual prompts.
+1 INTRODUCTION
+Predictive light sensing (PLS) is becoming increasingly signif-
+icant as the demand for intelligent and sustainable systems
+grows. For example, by leveraging light sensor signatures,
+PLS can accurately infer the location of individuals in in-
+door spaces, enabling seamless indoor positioning using
+light spectral information (LSI) where GPS signals are unre-
+liable [18] in smart buildings (see Figure 1 Left). Moreover,
+outdoor solar forecasting [20] for predicting future power
+generation of solar panels on rooftops based on weather
+Figure 1: Illustration of PLS tasks in the smart build-
+ing system (left) [ 44], and vertical farming system
+(right) [6]: they are equipped with outdoor solar panels
+to harness natural energy, self-sustaining sensors is
+deployed for localization task and powered by indoor
+decorative solar cells.
+conditions and sunlight availability and indoor solar esti-
+mation for predicting the potential solar output at different
+locations within an indoor space [7], such as a vertical farm
+(see Figure 1 Right) [6], are becoming critical as buildings
+and smart devices shift towards sustainability.
+Traditional approaches to solving PLS tasks rely on task-
+specific deep learning models tailored to each individual ap-
+plication [56]. These models require separate training, man-
+ual tuning, and frequent retraining to adapt to changing data
+distributions, leading to significant engineering overhead.
+Furthermore, they often struggle to generalize to unseen
+data or new environments [36], which is particularly prob-
+lematic in real-world scenarios where domain shifts due to
+changing conditions are common. Techniques like data aug-
+mentation [15] and transfer learning [57] are often employed
+to mitigate this issue. However, generating high-quality syn-
+thetic data is resource-intensive, and transfer learning is
+limited when the target task diverges significantly from the
+source domain. Consequently, these models remain both
+arXiv:2411.15211v1  [cs.LG]  20 Nov 2024
+
+
+--- PAGE 2 ---
+Hu, et al.
+computationally expensive and inflexible, restricting their
+scalability across diverse PLS tasks.
+Large Language Models (LLMs), with their vast pre-trained
+knowledge and cross-domain generalization capabilities,
+present new opportunities to address the challenges outlined
+above. Inspired by the success of models like ChatGPT [33],
+which have demonstrated exceptional performance in rea-
+soning and answering complex questions across diverse con-
+texts in natural language processing, LLMs show promise for
+offering a unified solution across various IoT applications,
+including light sensing tasks.
+However, simply using LLMs with textual prompts, as
+explored in recent studies [22, 52], is insufficient for these
+tasks. LLMs are not inherently designed to process sensor
+data, such as light spectral information or time-series so-
+lar output, nor can they generate non-text outputs required
+for specialized applications like location classification or en-
+ergy prediction. While recent efforts have extended LLMs
+beyond traditional language tasks—such as NetLLM [ 49] for
+networking and MentalLLM [51] for mental health assess-
+ment—these approaches still lack the ability to capture the
+domain-specific spatial, spectral, and environmental nuances
+critical for effective PLS sensing across different scenarios
+and environments.
+We propose LightLLM, an innovative model designed to
+tackle light-based sensing tasks by leveraging the strengths
+of a pre-trained LLM. It integrates three key components:
+a task-specific sensor data encoder that extracts meaning-
+ful features from sensor inputs, a task-specific natural lan-
+guage prompt that provides contextual information about
+the environment, and a fusion layer that combines both sen-
+sor features and contextual prompts into a unified feature
+vector. This fused representation is then processed by the
+pre-trained LLM, which remains entirely frozen but fine-
+tuned using the LoRA (Low-Rank Adaptation) method. This
+unique architecture allows LightLLM to efficiently utilize the
+pre-existing general knowledge of LLMs while seamlessly
+integrating domain-specific sensor data, enabling it to han-
+dle specialized light sensing tasks with high adaptability and
+minimal retraining effort.
+Key contributions of this paper can be summarized as
+follows:
+• We present LightLLM, a general-purpose framework
+for adapting LLM to a wide range of light-based tasks
+with minimal effort. To our knowledge, this is the
+first attempt to use LLM for PLS.
+• We conduct comprehensive real-world experiments
+to validate the effectiveness of LightLLM for three
+distinct PLS tasks, light-based indoor localization,
+outdoor solar forecasting, and indoor solar estima-
+tion. Our results show the superior performance of
+Figure 2: Architecture of LightLLM.
+LightLLM in terms of accuracy and genralization
+compared to state-of-the-art methods.
+• We provide an extensive ablation study to evaluate
+the impact of each component within LightLLM, of-
+fering insights into its adaptability and performance
+across different tasks.
+2 Methodology
+2.1 System Overview
+Our proposed framework, LightLLM, integrates advanced
+encoders for various data modalities with the capabilities of
+LLMs to address the challenges of diverse tasks. The frame-
+work, as illustrated in Figure 2, comprises five key compo-
+nents as followed.
+• Task-Specific Encoders: Tailored to individual tasks,
+such as Graph Neural Networks (GNNs) [ 50] for local-
+ization, Temporal Convolutional Networks (TCNs) [25]
+for forecasting, and Convolutional Neural Networks
+(CNNs) [27] for energy estimation. For tasks like indoor
+localization, a custom Knowledge Graph (KG) is integrated
+to represent a richer context, enabling improved interpre-
+tation of sensor data.
+• Task-Specific Knowledge Prompts: To provide struc-
+tured contextual information, LightLLM employs task-
+specific prompts that encode domain knowledge essential
+to each task. These prompts are embedded as textual in-
+puts, aligning sensor data properties and environmental
+factors with the LLM’s knowledge base.
+• Latent Fusion Layer (LFL) : A specialized component
+that integrates the encoded data with latent representa-
+tions from the LLM. Task-specific prompts are leveraged
+to enhance the knowledge representation of sensor data.
+• LoRA: An efficient fine-tuning mechanism that adapts
+the LLM to specific tasks with minimal computational
+overhead.
+
+
+--- PAGE 3 ---
+LightLLM: A Versatile Large Language Model for Predictive Light Sensing
+• Output Projection Layer: The final layer that projects
+the combined representations into the desired output for-
+mat, ensuring compatibility with task-specific require-
+ments.
+2.2 Knowledge Graph for Enhanced Data
+Representation
+In LightLLM, the custom KG is designed to capture complex,
+spatially dependent relationships that are critical for tasks
+such as LSI indoor localization. By focusing on relevant sen-
+sor interactions, the KG enhances the interpretability and
+efficiency of GNN-based encoders by concentrating on task-
+specific correlations.
+KGs have demonstrated their effectiveness in represent-
+ing structured data across various domains. Recent research
+highlights their ability to improve task performance by orga-
+nizing information into a structured, relational format [8]. In
+the context of smart building systems, standard ontologies
+like Brick [5] provide a schema for smart building metadata
+but fall short in addressing the specific needs of tasks such
+as LSI indoor localization. For example, such tasks require
+detailed spatial relationships informed by sensor orienta-
+tion, light angles, and the presence of obstacles. To bridge
+this gap, we design a custom KG that captures these unique
+dependencies, enabling enhanced task performance.
+The KG consists of nodes representing sensors and light
+sources, each with properties such as coordinates (𝑥, 𝑦, 𝑧),
+orientation, and detection range. The detailed Node Connec-
+tion Algorithm is outlined in Algorithm 1, which constructs
+a KG by identifying meaningful connections between sen-
+sors and light sources based on spatial criteria. It consists of
+two phases as follows. In phase 1, for each pair of sensors
+(𝑠𝑖, 𝑠𝑗 ) (Line 2), the Euclidean distance is computed (Line 3).
+If the distance is within 𝑑𝑖𝑠𝑡𝑎𝑛𝑐𝑒 _𝑡ℎ𝑟𝑒𝑠ℎ𝑜𝑙𝑑 , their fields of
+view (FOVs) are calculated (Lines 5–6). A “correlated” edge
+is added if their FOVs overlap (Line 7) and no obstacles block
+the path (Line 8). In phase 2, for each sensor 𝑠𝑖 and light
+source 𝑙𝑘 (Line 10), the horizontal distance (𝑑ℎ) and vertical
+difference (𝑑𝑣) are calculated (Lines 11–12). An edge is cre-
+ated if 𝑑ℎ and 𝑑𝑣 are less than or equal to the thresholds (Line
+13) and no obstacles exist (Line 14).
+Figure 3 illustrates an example KG: Sensor 3 is influenced
+by both Light Sources 1 and 2, while Sensors 1 and 2 are
+influenced solely by Light source 1. Since Sensors 2 and 3
+are spatially correlated, any change in illumination—such
+as movement by occupants—is likely to affect readings from
+both sensors. An obstacle positioned between Sensor 1 and
+Sensors 2/3 blocks any direct correlation between them.
+Our KG includes obstacle-free connections only, and fo-
+cuses on meaningful connections to reduce complexity. Fur-
+thermore, it enables dynamic interactions based on FOV and
+Figure 3: Example of a KG illustrating sensor and light
+source interactions.
+spatial criteria to ensure realistic modeling. This approach
+ensures the KG effectively captures relationships critical for
+enhancing LightLLM’s interpretation of sensor data.
+Algorithm 1: Node Connection Algorithm
+Data: Set of sensors 𝑆 = {𝑠1, 𝑠2, ..., 𝑠𝑛 }, set of light sources
+𝐿 = {𝑙1, 𝑙2, ..., 𝑙𝑚 }, set of obstacles 𝑂, field of view
+angle 𝑎𝑛𝑔𝑙𝑒, distance threshold 𝑑𝑖𝑠𝑡𝑎𝑛𝑐𝑒 _𝑡ℎ𝑟𝑒𝑠ℎ𝑜𝑙𝑑 ,
+detection range 𝑟𝑎𝑛𝑔𝑒, vertical threshold
+𝑣𝑒𝑟𝑡𝑖𝑐𝑎𝑙 _𝑡ℎ𝑟𝑒𝑠ℎ𝑜𝑙𝑑
+Result: Set of connections between sensors and light
+sources
+1 𝑐𝑜𝑛𝑛𝑒𝑐𝑡𝑖𝑜𝑛𝑠 ← {} ;
+2 for each pair of sensors (𝑠𝑖, 𝑠𝑗 ) where 𝑖 ≠ 𝑗 do
+3 𝑑 ← Distance(𝑠𝑖, 𝑠 𝑗 ) ;
+4 if 𝑑 ≤ 𝑑𝑖𝑠𝑡𝑎𝑛𝑐𝑒 _𝑡ℎ𝑟𝑒𝑠ℎ𝑜𝑙𝑑 then
+5 𝑓 𝑜𝑣𝑖 ← CalculateFOV(𝑠𝑖, 𝑎𝑛𝑔𝑙𝑒, 𝑟𝑎𝑛𝑔𝑒) ;
+6 𝑓 𝑜𝑣 𝑗 ← CalculateFOV(𝑠 𝑗 , 𝑎𝑛𝑔𝑙𝑒, 𝑟𝑎𝑛𝑔𝑒) ;
+7 if FOVOverlap(𝑓 𝑜𝑣𝑖 , 𝑓 𝑜𝑣 𝑗 ) then
+8 if NoObstacle(𝑠𝑖 , 𝑠 𝑗 , 𝑂) then
+9 Append (𝑠𝑖, 𝑠𝑗 , CORRELATED) to
+𝑐𝑜𝑛𝑛𝑒𝑐𝑡𝑖𝑜𝑛𝑠 ;
+10 for each sensor 𝑠𝑖 and light source 𝑙𝑘 do
+11 𝑑ℎ ← HorizontalDistance(𝑠𝑖, 𝑙𝑘) ;
+12 𝑑𝑣 ← VerticalDifference(𝑠𝑖, 𝑙𝑘) ;
+13 if 𝑑ℎ ≤ 𝑑𝑖𝑠𝑡𝑎𝑛𝑐𝑒 _𝑡ℎ𝑟𝑒𝑠ℎ𝑜𝑙𝑑 and
+𝑑𝑣 ≤ 𝑣𝑒𝑟𝑡𝑖𝑐𝑎𝑙 _𝑡ℎ𝑟𝑒𝑠ℎ𝑜𝑙𝑑 then
+14 if NoObstacle(𝑠𝑖 , 𝑙𝑘 , 𝑂) then
+15 Append (𝑠𝑖, 𝑙𝑘, LIGHT_AFFECTS) to
+𝑐𝑜𝑛𝑛𝑒𝑐𝑡𝑖𝑜𝑛𝑠 ;
+16 return 𝑐𝑜𝑛𝑛𝑒𝑐𝑡𝑖𝑜𝑛𝑠 ;
+2.3 Task-Specific Encoders
+The task-specific encoders in LightLLM are designed to ex-
+tract meaningful representations from diverse types of input
+data, ensuring that the most appropriate encoding techniques
+are applied.
+2.3.1 Localization Encoder: Graph Neural Network For in-
+door localization, we employ a GNN to interpret spatial re-
+lationships among light sensors. The GNN leverages a graph
+
+
+--- PAGE 4 ---
+Hu, et al.
+structure where nodes represent sensor readings, and edges
+represent spatial relationships, as detailed in Section 2.2.
+By aggregating information from neighboring nodes, the
+GNN captures inter-sensor dependencies, enhancing spatial
+awareness and improving localization accuracy.
+2.3.2 Forecasting Encoder: Temporal Convolutional Network
+For the task of solar energy forecasting , we employ a
+TCN to handle the time-series data from outdoor solar cells.
+TCNs are ideal for capturing long-range dependencies in
+time-series data due to their architecture, which combines
+causal convolutions and dilation.
+2.3.3 Energy Estimation Encoder: Convolutional Neural Net-
+work To estimate indoor solar energy output , we use a
+CNN to analyze spectral sensor data. The CNN extracts hier-
+archical features across different wavelengths, helping iden-
+tify both low-level and high-level patterns in the spectral
+data. This capability is critical for modeling the complex in-
+teractions between light spectra and solar cell energy output.
+2.4 Task-Specific Knowledge Prompts
+For each task, a task-specific prompt is generated to pro-
+vide additional contextual knowledge. These prompts embed
+domain-specific features such as spatial information for lo-
+calization or environmental conditions for solar forecasting.
+This added context helps guide the model in understanding
+the relationship between input features.
+As shown in Figure 4, each task-specific prompt follows a
+structured template, which includes:
+• Dataset Description: This section outlines the key charac-
+teristics of the dataset being used, such as the type of data
+(e.g., spectral wavelengths) and any relevant factors.
+• Task Description: A brief explanation of the task.
+• Data Organization: Details on how the data is structured,
+which helps the model understand the format of inputs.
+• Key Input Characteristics: This includes important statis-
+tical properties or patterns in the data, such as temporal
+dependencies or spatial information, that are essential for
+the task.
+It ensures that LightLLM leverages domain knowledge tai-
+lored to the unique challenges of each task. For example, in
+unseen environments where sensor layouts or lighting condi-
+tions might differ from the training set, the pre-trained LLM
+already possesses generalized knowledge about spatial rela-
+tionships and environmental patterns. When combined with
+the specific spatial configurations provided in the prompt,
+LightLLM can better understand how a sensor’s position or
+a light source’s distribution influences the readings, helping
+the inference of model.
+These prompts are then embedded using the LLM’s text
+embedding mechanism, and the resulting embedding objects
+are integrated into the Latent Fusion Layer.
+<Dataset Description>: The Power Output Measurements
+dataset contains data from a 30-kW rooftop photovoltaic ar-
+ray, with power output logged every 1 minute. The dataset
+captures the power generation patterns under varying sun-
+light and weather conditions.
+<Task Description>: Forecast the next {𝑇 } steps using the
+previous {𝑃} steps of historical data, accounting for varia-
+tions in sunlight intensity and environmental factors.
+<Data Organization>: {𝑃𝑉 _𝑜𝑢𝑡𝑝𝑢𝑡 }.
+<Key Input Characteristics>:
+• Sunlight intensity over the past period, {𝑚𝑖𝑛_𝑣𝑎𝑙𝑢𝑒𝑠 } to
+{𝑚𝑎𝑥_𝑣𝑎𝑙𝑢𝑒𝑠 },
+• Cloud cover and weather variability, impacting solar out-
+put trends,
+• Temporal patterns such as day-night cycles,
+• Geographic influence from location-specific sunlight ex-
+posure at {𝑙𝑎𝑡𝑖𝑡𝑢𝑑𝑒 }, {𝑙𝑜𝑛𝑔𝑖𝑡𝑢𝑑𝑒 }.
+The focus is on modeling how geographic and environmen-
+tal factors drive solar output variability for more accurate
+predictions.
+Figure 4: Task-Specific Knowledge Prompt Example:
+Solar Energy Forecasting Prompt.
+2.5 Adaptive Latent Fusion Layer
+The LFL in LightLLM is a key component designed to in-
+tegrate encoded features from task-specific encoders with
+prompt embeddings generated from task-specific knowledge
+prompts. This integration is achieved through an multi-head
+attention mechanism [42], allowing the model to leverage
+the strengths of both the feature encoders and the LLM, the
+structure is shown in Figure 5. The LFL ensures that the en-
+coded data is aligned with the LLM’s latent space, facilitating
+effective fusion of multimodal information.
+The encoded features 𝐹enc from the task-specific encoder
+and the embedded prompt 𝑃embed are fused using a multi-
+head attention mechanism within the LFL. Specifically, the
+query 𝑄, key 𝐾, and value 𝑉 matrices are computed from
+the encoded features and the prompt embeddings as follows:
+𝑄 = 𝑊𝑄 𝐹enc, 𝐾 = 𝑊𝐾 𝑃embed, 𝑉 = 𝑊𝑉 𝑃embed.
+Here, the prompt embeddings 𝑃embed encapsulate struc-
+tured, task-specific knowledge that complements the en-
+coded sensor features. By assigning 𝑃embed as both the key
+and value, the attention mechanism identifies relevant knowl-
+edge and integrates it into the encoded features 𝐹enc. The
+
+
+--- PAGE 5 ---
+LightLLM: A Versatile Large Language Model for Predictive Light Sensing
+Figure 5: Overview of Latent Fusion Layer.
+key (𝐾) assesses relevance, while the value (𝑉 ) provides the
+information to enhance the final representation.
+Each head in the multi-head attention mechanism works
+with different learned weight matrices 𝑊𝑄,𝑊𝐾 and 𝑊𝑉 . It
+splits the matrices into 𝑛ℎ𝑒𝑎𝑑𝑠 parallel subspace, computes
+attention separately for each head, and then concatenates
+the results.
+In addition to the standard attention mechanism, the LFL
+incorporates a weight adjustment mechanism to control the
+contribution of the encoded data and the text embeddings.
+This is achieved through learnable parameters𝛼 and 𝛽, which
+adjust the weights of the target and source embeddings, re-
+spectively. The target embedding 𝑇 and source embedding 𝑆
+are projected and scaled as follows:
+𝑇 ′ = 𝛼 ·𝑄, 𝑆 ′ = 𝛽 ·𝐾, (1)
+where 𝑇 ′ and 𝑆 ′ are the weighted target and source em-
+beddings. The attention scores are then computed using the
+scaled dot-product of the weighted embeddings:
+Scores = softmax
+𝑇 ′𝑆 ′𝑇
+√𝑑𝑘
+
+, (2)
+where 𝑑𝑘 is the dimension of the key vectors. Once the
+fusion process is completed, the resulting representation is
+passed into the LLM to generate the reprogrammed latent
+representation. The resulting latent representation combines
+the strengths of the encoded sensor data and the prompt
+knowledge, providing a task-specific feature that is well-
+suited for downstream tasks in PLS.
+The LFL also includes normalization and dropout layers to
+ensure stable training and prevent overfitting. LFL effectively
+leverages both pre-trained knowledge and task-specific in-
+formation, allowing LightLLM to produce highly accurate,
+adaptable outputs across various PLS applications.
+2.6 Low-Rank Adaptation
+To efficiently adapt the pre-trained language model for our
+specific downstream tasks, we utilize LoRA [17], which in-
+troduces low-rank matrices around the original pre-trained
+LLM, allowing for dimensionality reduction and expansion,
+effectively performing a rank adaptation. During training,
+the parameters of the LLM remain frozen, while only the
+low-rank matrices 𝐴 and 𝐵 are trained. This significantly re-
+duces the number of trainable parameters while preserving
+the model’s capacity to adapt to new tasks.
+Initially, the reduction matrix 𝐴 is randomly initialized
+using a Gaussian distribution, while the expansion matrix 𝐵
+is initialized as a zero matrix. This setup ensures that the pre-
+trained behavior of the LLM is maintained at the beginning
+of training, with the adaptation gradually introduced as the
+matrices are trained.
+The modified weight matrix 𝑊 ′ is computed as follows:
+𝑊 ′ = 𝑊 + 𝛼𝐴𝐵, (3)
+where 𝑊 is the pre-trained weight matrix (e.g., a frozen
+LLM). The dimensions of low-rank matrices 𝐴 ∈ R𝑑 ×𝑟 and
+𝐵 ∈ R𝑟 ×𝑑 are significantly smaller than the full weight matrix
+𝑊 ∈ R𝑑 ×𝑑, significantly reducing the number of parameters
+being fine-tuned.
+During the forward pass, the input 𝑥 is computed as fol-
+lows:
+𝑊 ′𝑥 = 𝑊 𝑥 + 𝛼 (𝐴𝐵)𝑥 . (4)
+This approach is analogous to a residual connection, where
+the low-rank updates simulate the full fine-tuning process
+by introducing an adaptable layer on top of the pre-trained
+LLM. When the rank 𝑟 equals the dimension of 𝑊 , LoRA
+effectively performs full fine-tuning, but with 𝑟 ≪ 𝑑, LoRA
+provides a more computationally efficient way to adapt the
+model. In the inference phase, LoRA introduces minimal
+additional latency, with parallel computations for 𝑊 𝑥 and
+(𝐴𝐵)𝑥.
+In our model, we emperically chose the settings 𝑟 = 64,
+𝛼 = 64, and dropout of 0.1, to achieve an optimal balance
+between task-specific adaptation and preserving the pre-
+trained knowledge of the LLM, while maintaining computa-
+tional efficiency.
+2.7 Task-Specific Output Layer
+The output layer of LightLLM is designed to handle the
+specific requirements of different tasks by employing task-
+specific heads. This ensures that the final model outputs are
+appropriate for each application.
+For example, for the localization task, the output layer is
+configured as a probability classification head [14]. This head
+
+
+--- PAGE 6 ---
+Hu, et al.
+(a) Apartment
+ (b) Office
+Figure 6: Localization error under seen scenarios.
+outputs a probability distribution over possible locations, al-
+lowing the model to predict the most likely position based on
+the input data. The classification head uses a softmax activa-
+tion function to convert the model’s logits into probabilities,
+thereby facilitating accurate location predictions.
+The flexible design of this task-specific head allows
+LightLLM to be easily adapted to different tasks. By incorpo-
+rating the appropriate headers, the model is able to provide
+accurate, task-relevant output, whether it involves classi-
+fication, regression, or other output formats. This module
+ensures that the model’s predictions are not only accurate
+but also customized to the unique characteristics of each PLS
+task.
+3 EV ALUATION
+3.1 Light Spectral Localization
+Indoor localization using light spectral information has
+proven to be a highly effective technique for achieving pas-
+sive Visible Light Positioning (VLP) in indoor environments.
+This method leverages the unique properties of light in dif-
+ferent spaces to estimate the location of users. One of the
+leading systems for spectral-based localization is 𝐼𝑟𝑖𝑠 [18],
+which employs a conditional Generative Adversarial Net-
+work (cGAN) for data augmentation to enhance its perfor-
+mance.
+To evaluate the performance of LightLLM in indoor local-
+ization, we collected data from two distinct indoor environ-
+ments: a large office and a apartment. In the office environ-
+ment, we deployed 27 spectral sensors placed strategically
+throughout the 108 square meter area. In the apartment en-
+vironment, we deployed 17 spectral sensors across the 25
+square meter space. Each environment was carefully config-
+ured to capture spectral data over multiple sessions.
+In the seen environment tests, where both training
+and testing data are collected from the same indoor room,
+LightLLM shows comparable or slightly better performance
+than 𝐼𝑟𝑖𝑠 (see Figure 6). For example, in the 90th percentile
+error, where LightLLM achieves 0.608m vs 0.705m for𝐼𝑟𝑖𝑠 in
+the apartment environment, and LightLLM achieves 0.89m,
+(a) Apartment
+ (b) Office
+Figure 7: Localization error under unseen scenarios.
+while Iris performs slightly worse at 0.60m of 90th percentile
+error in the office environment.
+In the unseen environment , where the training data
+does not include the environment used in the test set (e.g.,
+train with apartment’s dataset and test with office’s dataset).
+This setting could evalute how well the system generalizes
+to new environments, which is a significant challenge for
+traditional models like 𝐼𝑟𝑖𝑠 .
+The results in Figure 7 show that 𝐼𝑟𝑖𝑠 sees a dramatic in-
+crease in error in both environments, with a median error of
+3.93m and 4.35m, respectively, a significant degradation from
+its seen performance. In contrast, LightLLM maintains far
+better generalization with a median error of only 0.98m in
+office and 1.19m in apartment, achieving 4.4x improvement.
+Similarly, 75th percentile and 90th percentile error further
+emphasize this difference, for example, LightLLM achieves
+1.99m and 3.46m compared to 5.05m and 5.61m for𝐼𝑟𝑖𝑠 in the
+office. This demonstrates LightLLM’s superior ability to han-
+dle difficult and unseen localization tasks, where traditional
+method failed to work.
+In summary, LightLLM exhibits competitive performance
+in seen environments but shows superior generalization ca-
+pabilities in unseen environments. The ability of LightLLM
+to adapt to new environments with minimal degradation in
+performance highlights its advantage over traditional sys-
+tems like 𝐼𝑟𝑖𝑠 , which almost impossible to work in a com-
+pletely new environment with unfamiliar data. This makes
+LightLLM a more robust and scalable solution for light spec-
+tral indoor localization, especially in real-world applications
+where environments are diverse and complex.
+3.2 Outdoor Solar Energy Forecasting
+Solar forecasting plays a crucial role in optimizing energy
+management systems and improving the reliability of renew-
+able energy sources. Accurate forecasts of photovoltaic (PV)
+generation help ensure energy grid stability and enable more
+efficient integration of solar energy into the energy mix. To
+achieve these predictions, solar forecasting models typically
+rely on a variety of data models, including historical PV gen-
+eration and environmental data, such as images of the sky
+that capture cloud movement.
+
+
+--- PAGE 7 ---
+LightLLM: A Versatile Large Language Model for Predictive Light Sensing
+The dataset used in this evaluation, SKIPP’D [31] includes
+over three years of PV power generation data. It covers a
+diverse range of weather conditions, providing an excellent
+opportunity to assess the performance of solar forecasting
+models across various scenarios. The dataset includes PV
+output data recorded at high temporal resolution, offering
+rich insights into power generation patterns over time.
+To evaluate the performance of LightLLM, we employ
+several commonly used metrics in solar forecasting [13]:
+• Continuous Ranked Probability Score (CRPS) : A
+lower CRPS indicates more accurate probabilistic predic-
+tions.
+• Forecast Skill (FS): This metric reflects the percentage
+improvement over a baseline method (e.g., smart persis-
+tence [9]), with higher FS values representing better im-
+provements.
+• Winkler Score (WS) : This metric evaluates the width
+of the prediction intervals at a given probability level,
+typically aiming for narrow intervals that still capture the
+true value. The lower WS indicates a better probabilistic
+forecast.
+These metrics enable a thorough assessment of how well dif-
+ferent forecasting models predict solar energy output under
+various conditions.
+We compared LightLLM against several state-of-the-art
+methods, including traditional method ConvLSTM [39], and
+SkyGPT [32], a leading model that employs sky images in
+combination with U-Net for solar energy forecasting, and
+TimeLLM [23], which also utilizes LLM for time-series pre-
+dictions. All of them are comparing with a commonly used
+baseline method, smart persistence model [9]. The results in
+the seen environment are shown in the Table 1. LightLLM
+outperforms SkyGPT in several key metrics, obtaining a
+CRPS of 1.92 kW, representing a 33.7% improvement in FS,
+which is significantly higher than SkyGPT’s performance.
+Furthermore, LightLLM records a WS of 20.80, demonstrat-
+ing superior accuracy in matching the predicted solar output
+distribution to the actual data. Additionally, while TimeLLM
+offers solid performance, LightLLM consistently delivers bet-
+ter results across all metrics, highlighting the advantage of
+integrating task-specific encoders and the LFL in LightLLM.
+In the unseen scenario, LightLLM is evaluated on a com-
+pletely separate time period of data that the model has not
+encountered during training, specifically, we trained by us-
+ing the data from 2017 Mar to 2019 Oct and tested by using
+data from 2019 Nov to 2019 Dec. It is intended to simulate
+real-world conditions to evaluate the final performance of
+the model. By looking at the results shown in Table 1 and
+Figure 8, LightLLM maintains its edge with a CRPS of 2.52
+kW and a FS improvement of 31.4%, outperforming SkyGPT
+(CRPS: 2.81 kW, FS: 23.4%) and TimeLLM (CRPS: 2.67 kW, FS:
+Figure 8: Prediction curve of LightLLM and ground
+truth with prediction intervals (5-95%) under unseen
+scenarios.
+27.3%). Furthermore, LightLLM records a WS of 22.56, again
+lower than SkyGPT’s 26.70 and TimeLLM’s 24.30, demon-
+strating its robustness. This indicates that LightLLM not only
+excels in seen conditions but also generalizes well in unseen
+settings.
+The comparison clearly shows that LightLLM offers better
+performance across both seen and unseen environments, pro-
+viding superior accuracy and generalization capabilities com-
+pared to other leading models such as SkyGPT and TimeLLM.
+3.3 Indoor Solar Energy Estimation
+3.3.1 Challenges in Real-World Solar Energy Estimation.
+With the increasing deployment of solar cells for indoor
+energy harvesting applications, such as those used in low-
+power IoT devices [1] or used as interactive surfaces [ 30],
+presents an opportunity to harness light more effectively
+for energy generation in indoor spaces. Given that different
+types of solar cells exhibit unique responses to varying light
+conditions, optimizing their placement and understanding
+their energy output in real-world environments becomes
+critical. This optimization can greatly enhance the efficiency
+of solar energy systems in indoor settings.
+Fortunately, existing technology allows us to simulate and
+collect spectral sensor data [19]. However, the challenge lies
+in accurately translating this spectral data into solar energy
+output for each unique solar cell. While mathematical models
+exist to predict this conversion under idealized conditions,
+their accuracy diminishes in complex, real-world scenarios
+due to various discrepancies between theory and practice.
+In theory, the short-circuit current density 𝐽𝑠𝑐 is a parame-
+ter in assessing the performance of a solar cell. As described
+in [48], this value depends on the external quantum effi-
+ciency (𝐸𝑄𝐸 ), which is the proportion of photo-generated
+electrons to incident photons, and the intensity of photons
+at each wavelength 𝑃𝑖𝑛 (𝜆). Following the approach in [29],
+the total current generated by a solar cell can be expressed
+as:
+Current = 𝐴 ·
+∫ 𝜆𝑚𝑎𝑥
+𝜆𝑚𝑖𝑛
+𝑎(𝜆) · 𝐼 (𝜆) · 𝜆 ·𝑑𝜆, (5)
+
+
+--- PAGE 8 ---
+Hu, et al.
+Table 1: LightLLM vs. state-of-the-art for outdoor solar forecasting, with Smart Persistence as the baseline.
+Method Seen Unseen
+CRPS[kW]↓ FS[%]↑ WS↓ CRPS[kW]↓ FS[%]↑ WS↓
+Smart Persistence 2.89 0 - 3.67 0 -
+ConvLSTM 2.70 6.6 41.12 3.09 15.8 43.82
+SkyGPT 2.49 13.8 26.72 2.81 23.4 26.70
+TimeLLM 2.27 21.6 21.30 2.67 27.3 24.30
+LightLLM 1.92 33.7 20.80 2.52 31.4 22.56
+Figure 9: Environment for deploying spectral sensors
+and semi-transparent solar cells with different absorp-
+tion rates.
+given the spectral absorption rate𝑎(𝜆), the incident spectrum
+𝐼 (𝜆), and the surface area 𝐴 of the solar cell.
+Table 2: Actual vs. predicted photocurrent (mA) for
+solar cells at various indoor locations.
+Location Blue Solar Cell Green Solar Cell
+Actual Predicted Actual Predicted
+1 0.596 0.335 0.459 0.249
+2 0.547 0.306 0.523 0.242
+3 0.097 0.141 0.348 0.517
+Avg MAPE[%] 44.31 49.34
+However, our real-world experiments revealed significant
+discrepancies between theoretical predictions and actual so-
+lar cell performance. In these tests, we deployed both spectral
+sensors (AS7265x) with 18 wavelength channels and solar
+cells with different absorption rates in an indoor room setup,
+as shown in Figure 9. Each solar cell’s and spectral sensor’s
+output was measured using the same Arduino device and
+synchronized to ensure consistency. We compared the mea-
+sured outputs with predicted values from Eq. (5) and used
+Mean Absolute Percentage Error (MAPE) and Mean Squared
+Error (MSE) as the evaluation metrics, calculated as follows:
+MAPE = 1
+𝑛
+𝑛∑︁
+𝑖=1
+
+Actual𝑖 − Predicted𝑖
+Actual𝑖
+ × 100, (6)
+Figure 10: Experiment results show the difference be-
+tween the solar cell and light sensor readings when the
+light hits them from different angles.
+MSE = 1
+𝑛
+𝑛∑︁
+𝑖=1
+(Actual𝑖 − Predicted𝑖 )2 , (7)
+where 𝑛 represents the total number of data samples, with
+𝑛 = 1, 035 in our experiments.
+From the results of Table 2, we observed an average MAPE
+of 46.83% across different room configurations, while the
+individual MAPE values for each solar cell are as follows:
+Solar Cell Blue 44.31% and Solar Cell Green 49.34%. This
+high error rate underscores the limitations of the equation-
+based approach.
+One of the fundamental reasons we found during our
+experiments was the discrepancy between the behavior of
+spectral sensors and solar cells. Spectral sensors [4] are de-
+signed with a defined FOV. In contrast, solar cells are not
+optimized for measuring light at specific angles but aim to
+maximize overall absorption across their surface area [35].
+Solar cells perform most efficiently when light is incident
+perpendicular to the surface. However, as the angle of inci-
+dence deviates from the vertical axis, the efficiency of light
+absorption may decrease. To investigate this, we conducted
+experiments where both spectral sensors and solar cells were
+deployed at the same location and under different angles of
+light incidence, the result is shown in Figure 10.
+Additionally, we observed several other factors that con-
+tributed to inaccuracies when applying the mathematical
+models to real-world scenarios. These factors include varia-
+tions in the packaging of solar cells, which can affect the way
+light interacts with the cell surface, as well as manufacturing
+inconsistencies in the absorption curve data provided by the
+
+
+--- PAGE 9 ---
+LightLLM: A Versatile Large Language Model for Predictive Light Sensing
+Table 3: Comparison of different machine learning
+methods vs. LightLLM for indoor solar estimation.
+Method Seen Unseen
+MSE MAPE[%] MSE MAPE[%]
+Linear Regression 19.40 6.15 3592.97 168.26
+Random Forest 5.76 2.58 2438.28 140.91
+Gradient Boosting 5.50 2.62 2465.54 141.64
+Decision Tree 10.29 2.70 2934.94 154.20
+SVR 15.96 5.41 2013.49 128.54
+MLP 6.11 2.68 819.63 83.02
+CNN 5.98 2.60 959.81 89.61
+LightLLM 5.72 2.59 263.21 26.33
+solar cell manufacturers. These discrepancies make it clear
+that relying purely on physical equations to estimate indoor
+solar energy is not feasible in complex environments.
+Given the limitations of theoretical models in predicting
+solar cell performance under real-world conditions, we turn
+to data-driven approaches.
+3.3.2 Performance Evaluation Results Under Seen Envi-
+ronment. We then tested several machine learning methods
+under a seen environment, where the training set contained
+data from the same environment as the test set. As sum-
+marized in Table 3. In this controlled setting, data-driven
+methods significantly outperformed the physical equation-
+based approach. Among the data-driven methods, Random
+Forest achieved the lowest MAPE of 2.58%, while LightLLM
+closely followed with a MAPE of 2.59%. In terms of MSE,
+LightLLM achieved the best performance 5.72. This demon-
+strates that, given sufficient training data from the same
+environment, the data-driven models can effectively capture
+the relationship between spectral data and solar cell energy
+output.
+Results Under Unseen Environment. To further test
+the generalization of the models, we evaluated them on un-
+seen environments, where the test set was drawn from en-
+vironments not present in the training set. We specifically
+altered the lighting and spatial configuration within the room.
+For example, we introduced two diffused standing lamps, and
+rearranged the room layout by changing the furniture. The
+results for this setting are shown in Table 3. Most machine
+learning models suffered a significant performance drop.
+For example, Linear Regression and Random Forest showed
+MAPE values exceeding 140%, illustrating their tendency to
+overfit and their lack of generalization capability. In contrast,
+LightLLM demonstrated remarkable robustness, achieving
+a MAPE of 26.33% and MSE of 263.21, the best among the
+compared methods. We note that LightLLM consistently out-
+performs the traditional equation-based approach in both
+seen and unseen environments.
+3.4 Ablation Study
+3.4.1 LightLLM vs. Direct Prompting To evaluate the ef-
+fectiveness of LightLLM against a simpler method of di-
+rectly prompting an LLM (e.g., ChatGPT-4), we firstly con-
+ducted an experiment using the indoor localization task as a
+representative. We compared both zero-shot and few-shot
+prompting approaches using models like GPT-4, GPT-3.5 [33],
+Llama 3 [41], and Mistral Large 2 [3]. Our goal was to deter-
+mine whether carefully crafted prompts, including chain-of-
+thought (CoT) [45] prompting strategy, could compete with
+the task-specific design of LightLLM.
+Prompting Setup. The ability of LLMs to understand
+and reason across a wide range of tasks makes them power-
+ful, particularly when paired with well-constructed prompts.
+Recent studies [28] have demonstrated that proper prompt
+engineering can significantly improve LLM performance
+on domain-specific tasks. Therefore, for the direct prompt-
+ing method, we created a detailed prompt, leveraging CoT
+reasoning to improve its ability to process the sensor data
+step by step. A prompt example design is shown as in Fig-
+ure 11. First, the Instruction gives a detailed description of
+the room setup, including the locations and orientations of
+spectral sensors, which is essential for the model to under-
+stand the spatial relationships in the environment. The Data
+section introduces the sensor readings and the changes in
+wavelength due to movement. The Question then prompts
+the LLM to determine the person’s location based on the
+given data, while the inclusion of a step-by-step analysis
+encourages logical reasoning, following the CoT prompting
+strategy.
+Instruction: In an indoor room, illuminated by overhead
+lights, we have placed spectral sensors all around, facing
+inside the room.
+The location of spectral sensors are as follows: { 𝑠𝑒𝑛𝑠𝑜𝑟
+𝑙𝑜𝑐𝑎𝑡𝑖𝑜𝑛𝑠 (𝑥, 𝑦, 𝑧)}. Their orientation are as following:
+{𝑠𝑒𝑛𝑠𝑜𝑟 𝑜𝑟𝑖𝑒𝑛𝑡𝑎𝑡𝑖𝑜𝑛𝑠 (𝑥, 𝑦, 𝑧)}.
+When someone passes by, the light changes, hence the read-
+ings on each wavelength of the spectral sensors also change.
+When the room is empty, the sensors’ readings are as fol-
+lows: {𝑟𝑒𝑎𝑑𝑖𝑛𝑔𝑠 }.
+Data: The sensor data given in the room has 18 wavelengths.
+The change of 18 wavelengths’ reading comparing with the
+empty room for each sensor are given below: {𝑐ℎ𝑎𝑛𝑔𝑒𝑠}.
+Question: The person’s location belongs to one of the fol-
+lowing categories: {𝑙𝑜𝑐𝑎𝑡𝑖𝑜𝑛𝑠 (𝑥, 𝑦)}. Please tell me where
+the person is based on the given information. Make an anal-
+ysis step by step.
+Response: {𝑎𝑛𝑠𝑤𝑒𝑟 }
+Figure 11: Prompt example for LSI-based localization.
+
+
+--- PAGE 10 ---
+Hu, et al.
+Table 4: Performance comparison of direct prompting vs. LightLLM across models and tasks.
+Method Model Outdoor Solar Forecasting Indoor Localization Indoor Solar Estimation
+CRPS[kW]↓ Median Error[m]↓ MAPE[%]↓
+Zero-shot Prompting
+𝐺𝑃𝑇 -4 2.57 1.77 48.72
+𝐺𝑃𝑇 -3.5 2.96 2.03 45.35
+𝐿𝑙𝑎𝑚𝑎 3 3.37 3.84 45.44
+𝑀𝑖𝑠𝑡𝑟𝑎𝑙 𝐿𝑎𝑟𝑔𝑒 2 2.69 2.36 56.38
+Few-shot Prompting
+𝐺𝑃𝑇 -4 2.42 1.70 50.43
+𝐺𝑃𝑇 -3.5 2.87 1.92 45.04
+𝐿𝑙𝑎𝑚𝑎 3 3.20 3.12 44.80
+𝑀𝑖𝑠𝑡𝑟𝑎𝑙 𝐿𝑎𝑟𝑔𝑒 2 2.55 2.30 49.06
+LightLLM - 1.64 0.98 26.33
+Zero-shot prompting. As shown in Table 4, GPT-4
+achieved the best performance among different models, a
+median error of 1.77m for the LSI localization task. This error
+is considerably larger than the result achieved by LightLLM
+in the same scenario, where the median error was 0.98m.
+From the responses given by ChatGPT-4, we also found that,
+despite the detailed instruction and CoT prompt, ChatGPT-4
+primarily used a very basic heuristic approach: it attempted
+to estimate the person’s location by selecting the coordi-
+nates closest to the sensors that detected the largest change
+in spectral readings.
+To inject domain-specific context without additional train-
+ing, researchers have explored Few-shot prompting by em-
+bedding a few examples directly within the prompt (e.g., [2])
+while the LLM parameters without tuning. From the results
+in Table 4 we can obsereve, while this did improve the per-
+formance slightly (e.g., median error from 1.77m to 1.70m),
+the results still fell short compared to LightLLM.
+Furthermore, we observed that certain models, such as
+Gemini 1.5 [ 38], refused to provide specific answers to
+queries about location coordinates. Instead, it offered approx-
+imate descriptions, such as “The estimated location based on
+the given sensor data is near the bottom-center of the room, ”
+or stated, “I cannot provide a specific coordinate. ”
+The limitations of direct prompting were not confined to
+localization. We have also conducted the experiment for the
+other two tasks. We used a smaller scale of the dataset to
+evaluate the performance of solar energy forecasting. The
+forecasting results by direct prompting were poor, leading to
+high CRPS values (e.g., GPT-4 zero-shot at 2.57 kW, compared
+to LightLLM’s 1.64 kW). Similarly, for indoor solar energy es-
+timation, the prompt-based estimates deviated significantly
+from actual measurements, as the LLMs failed to model the
+complexities of spectral data conversion (e.g., Llama 3 at
+45.44% vs LightLLM’s 26.33%). Interestingly, when we used
+few-shot prompting by providing some examples, the perfor-
+mance of certain models decreased slightly in indoor solar
+estimation task. This decline can be attributed to the fact that
+these examples may have misled the LLM models, causing
+them to overfit to specific patterns.
+This ablation study shows that, LightLLM was able to han-
+dle the complexity of the sensor data much more effectively,
+demonstrating that for tasks requiring complex multimodal
+data interpretation, it is not sufficient to simply use LLM
+with direct prompting methods.
+3.4.2 Impact of Prompt Knowledge and LFL The inclusion
+of prompt knowledge and the LFL plays a important role in
+enhancing LightLLM’s performance, particularly in unseen
+scenarios where the system must generalize to new environ-
+ments not encountered during training. To demonstrate the
+importance of these components, we compare the perfor-
+mance of LightLLM with and without the prompt knowledge
+and LFL.
+Among the tasks evaluated, localization shows the most
+notable improvement with prompt knowledge and LFL, in the
+unseen scenario, LightLLM with these components achieves
+a 90th percentile error of 3.46 meters, a considerable improve-
+ment over the 5.41 meters when they are removed. Table 5
+also present the results for other two tasks. For indoor so-
+lar estimation, a similar trend can be observed. The system
+with prompt knowledge, which includes detailed descrip-
+tions of solar cell placement and light conditions, reduces
+the prediction error, achieving a MAPE of 26.33%, compared
+to 35.42% without those. Similarly, we could also observe an
+improvement in the solar forecasting task, CRPS decrease
+from 2.80kW to 2.52kW.
+3.4.3 Impact of Task-specific Encoder and Low-Rank Adapta-
+tion Both task-specific encoders (TSE) and LoRA are essen-
+tial in affecting the performance of LightLLM across various
+tasks. To assess their impact, we evaluated the model’s per-
+formance with and without these components.
+The results are shown in Table 5. For example, for the task
+of solar energy estimation, in unseen scenario, LightLLM
+
+
+--- PAGE 11 ---
+LightLLM: A Versatile Large Language Model for Predictive Light Sensing
+Table 5: Impact of LFL, TSE, and LoRA.
+Task Metric Configuration
+Normal w/o LFL w/o TSE w/o LoRA
+Outdoor Solar Forecasting CRPS[kW] ↓ 2.52 2.80 2.83 2.57
+Indoor Localization 90th Percentile Error[m] ↓ 3.46 5.41 3.73 3.79
+Indoor Solar Estimation MAPE[%] ↓ 26.33 35.42 30.10 28.45
+Figure 12: Three ablation versions of LightLLM.
+with LoRA reduces the average MAPE from 28.45% to 26.33%.
+Moreover, for the solar energy forecasting task, the inclu-
+sion of a task-specific encoder brings a 12% improvement
+in the CRPS metric, demonstrating its ability to capture the
+temporal dependencies in time-series data.
+In summary, both LoRA and task-specific encoders provide
+considerable performance enhancement, with LoRA ensur-
+ing efficient fine-tuning for task-specific adjustments and
+task-specific encoders capturing the unique characteristics
+of each task. Together, these components make LightLLM
+highly accurate, flexible, and scalable across diverse applica-
+tions and environments.
+3.4.4 Impact of Knowledge Graph In this section, we evalu-
+ate the contribution of the KG mentioned in Section 2.2. In
+the ablation setting, we remove the KG creation in LightLLM,
+and instead, using raw data as input. We evaluated the mod-
+els based on our LSI Localization task.
+In our evaluation results, the model with KG achieved
+significantly lower error, with a median error of 0.98 meters.
+In contrast, removing the KG led to a 50% decrease in local-
+ization accuracy, with the median error increasing to 1.42
+meters. The findings validate the design rationale presented
+in Section 2.2, demonstrating that the KG’s structured data
+is instrumental in achieving precise localization within the
+LightLLM framework.
+Figure 13: Performance comparison of three ablation
+versions of LightLLM as shown in Figure 12.
+3.4.5 Impact of LLM in LightLLM To assess the impor-
+tance of the LLM component within LightLLM, we con-
+ducted an ablation study by comparing three versions of
+our model as shown in Figure 12: LightLLM (full version),
+Light_Transformer (replacing the LLM component with a
+single transformer), and Light_w/oLLM (completely remov-
+ing the LLM, using a simplified model). The purpose of this
+experiment is to evaluate whether the LLM plays a criti-
+cal role in the performance of LightLLM, particularly for
+tasks like solar energy forecasting. The results in Figure 13
+demonstrated that LightLLM (with the LLM component)
+consistently outperformed the other two versions across all
+evaluated metrics. This ablation study thus reinforces the
+importance of incorporating LLMs in LightLLM.
+4 FUTURE DIRECTIONS
+Exploration of Different LLM Models: Our next attempt
+is to understand whether and how different pre-trained LLM
+models may affect the performance of LightLLM. To this end,
+we compared the performance of LLaMA-7B, which has 7
+billion parameters, against GPT-2 with only 1.5 billion param-
+eters across all tasks. The results in Figure 14 demonstrated
+that LLaMA-7B consistently outperformed GPT-2.
+The improvements in performance using LLaMA-7B can
+be attributed to its larger model size and more recent train-
+ing, which have equipped it with a more extensive knowl-
+edge base and greater capacity to model complex patterns,
+enabling better reasoning and adaptation for spectral and
+temporal data.
+
+
+--- PAGE 12 ---
+Hu, et al.
+Figure 14: Performance comparison between using dif-
+ferent LLM models in LightLLM framework.
+While our experiments demonstrated the benefits of using
+larger models, we need to consider the trade-offs between
+model complexity, performance, and resource demands. Mod-
+els with more parameters, like GPT-4, may further boost
+performance, especially for tasks requiring deeper reasoning.
+Future research could explore different language model ar-
+chitectures to identify those best suited for various PLS tasks
+and their impact on adaptability in complex environments.
+Task-Specific Tuning Overhead: Although LoRA re-
+duces the need for full model retraining, there is still some
+overhead involved in task-specific tuning. Fine-tuning LLMs
+for each new task, especially when introducing novel sensor
+modalities, can require additional data collection and adjust-
+ments to components such as the encoder. Future work could
+explore more efficient methods to streamline these processes,
+for example, advancing strategies to minimize data require-
+ments and automate adaptation for emerging sensor types
+could make tuning faster and more resource-efficient.
+5 RELATED WORK
+5.1 PLS Tasks and Algorithms
+The field of PLS tasks encompasses applications like indoor
+localization, solar energy forecasting, and indoor solar en-
+ergy estimation. These tasks are critical for optimizing en-
+ergy systems, enhancing smart environments, and improving
+the efficiency of renewable energy grids.
+Indoor localization using light spectral information, on
+the other hand, is essential for services like smart navigation
+and asset tracking in smart buildings. Data collected from
+light sensors offers a promising alternative to traditional
+localization methods. Existing models are tailored to specific
+environments, and it usually relies on fingerprint collection
+to train the model, which requires extensive data collection
+and may not generalize well to new spaces [18, 24, 43].
+Solar radiation forecasting helps predict future energy
+output, improving the reliability and efficiency of energy
+distribution. Recent advancements in this field have largely
+focused on deep learning-based methods, such as combining
+CNN with recurrent neural network (RNN) [16, 34, 39, 54].
+There is also a growing trend of replacing RNN with trans-
+formers to better capture temporal patterns in the data and
+improve forecasting accuracy [32].
+With the development of efficient solar cells for indoor
+environments [21, 30, 48], there is a growing need for ac-
+curate indoor solar energy estimation. This task focuses on
+accurately predicting the energy output of photovoltaic sys-
+tems in indoor conditions to maximize their utility. Current
+approaches often rely on the solar models that have been
+presented that use mathematical linear [53] and nonlinear
+functions [12].
+Despite the progress made in solving these tasks, several
+significant challenges remain. One of the primary issues is
+the lack of generalization across different environments or
+unseen data [36]. While data augmentation [15, 55] can help
+improve performance in the short term, it is computationally
+expensive and resource-intensive, and it does not funda-
+mentally address the issue of generalization across diverse
+tasks. Another limitation arises from the fixed nature of these
+models: a model designed for indoor localization cannot be
+easily repurposed for solar energy forecasting without re-
+engineering the entire architecture [46]. This rigidity limits
+the development of a scalable, multi-task solution capable of
+handling the diversity of data modalities in PLS tasks.
+5.2 Large Language Model and Applications
+In recent years, LLMs achieved a great success in the field of
+natural language processing (NLP). Models like BERT [10],
+GPT [33], and LLaMA [ 41], which are built on the Trans-
+former architecture, have demonstrated their ability to per-
+form reasoning, translation and text generation tasks. One
+of the most significant advancements in LLMs is their ability
+to learn from massive datasets, capturing latent knowledge
+that allows them to perform well across diverse tasks.
+The flexibility of LLMs has made them increasingly attrac-
+tive for applications beyond NLP. Techniques like LoRA [17]
+and prefix-tuning [26] have made it possible to fine-tune
+LLM for specific downstream tasks with minimal computa-
+tional overhead. This has led to the exploration of LLM in
+non-textual domains, including cross-modal learning where
+text is combined with images, audio, or sensor data.
+Recent studies have shown the potential of LLM in mul-
+timodal tasks, where they are adapted to handle inputs
+from various sources beyond text. For example, models like
+CLIP [37] successfully integrate image-text pairs, allowing
+LLM to perform visual reasoning tasks. Similarly, PaLM-
+E [11] has been applied to control robotics tasks, showcasing
+how LLM can extend their capabilities into non-linguistic
+domains by integrating structured knowledge from other
+modalities.
+
+
+--- PAGE 13 ---
+LightLLM: A Versatile Large Language Model for Predictive Light Sensing
+In fields such as healthcare, LLM have been adapted to
+process clinical text alongside sensor data to provide predic-
+tions for medical outcomes. For example, medical models like
+PaLM-2 [40], MentalLLM [51] have shown success in fine-
+tuning LLM to accurately interpret clinical notes and predict
+patient outcomes based on multimodal inputs. Additionally,
+NetLLM [49] adapts LLM for networking tasks such as view-
+port prediction and cluster job scheduling by leveraging
+the feature from networking task data, while TimeLLM [23]
+specializes in time-series data processing, illustrating the
+growing versatility of LLM across diverse domains. Simi-
+larly, FM-Fi [47] explores LLM applications in human activ-
+ity recognition (HAR) using RF data. These advancements
+illustrate the cross-domain adaptability of LLMs, inspiring
+the development of LightLLM for PLS tasks.
+6 CONCLUSION
+We presented LightLLM, a unified framework designed to ad-
+dress diverse PLS tasks such as indoor localization, outdoor
+solar forecasting, and indoor solar estimation. The Latent
+Fusion Layer and task-specific prompts enable effective mul-
+timodal sensor fusion, providing a rich context information.
+Moreover, by integrating LLM with task-specific encoders
+and utilizing techniques like LoRA for efficient fine-tuning,
+LightLLM achieved significant improvements in accuracy
+and adaptability, particularly in unseen scenarios. Our ex-
+tensive evaluations showed that LightLLM outperforms tra-
+ditional methods and and simple prompting approaches, in
+handling complex, real-world data. Though evaluated on
+different tasks, LightLLM’s design offers a general-purpose
+solution for other context-rich sensing applications, estab-
+lishing a foundation for LLM-based frameworks in PLS.
+Acknowledgments
+This work was partly supported by the Australian Research
+Council Discovery Project DP210100904 and CSIRO Data61
+PhD Scholarship Program.
+References
+[1] 2023. Original Samsung Smart TV Remote (Solar Cell Remote Control
+- BN59-01385B Genuine). https://remotecontrolwarehouse.com.au/
+products/.
+[2] Monica Agrawal, Stefan Hegselmann, Hunter Lang, Yoon Kim, and
+David Sontag. 2022. Large language models are few-shot clinical
+information extractors. arXiv preprint arXiv:2205.12689 (2022).
+[3] Mistral AI. 2024. Mistral. https://mistral.ai/.
+[4] ams OSRAM. 2022. AS7265x Smart Spectral Sensor. https://ams.com/
+en/as7265x.
+[5] Bharathan Balaji, Arka Bhattacharya, Gabriel Fierro, Jingkun Gao,
+Joshua Gluck, Dezhi Hong, Aslak Johansen, Jason Koh, Joern Ploen-
+nigs, Yuvraj Agarwal, et al. 2016. Brick: Towards a unified metadata
+schema for buildings. In Proceedings of the 3rd ACM International
+Conference on Systems for Energy-Efficient Built Environments . 41–50.
+[6] Kurt Benke and Bruce Tomkins. 2017. Future food-production systems:
+vertical farming and controlled-environment agriculture. Sustainabil-
+ity: Science, Practice and Policy 13, 1 (2017), 13–26.
+[7] Swarup Biswas and Hyeok Kim. 2020. Solar cells for indoor applica-
+tions: Progress and development. Polymers 12, 6 (2020), 1338.
+[8] Kathrin Blagec, Adriano Barbosa-Silva, Simon Ott, and Matthias
+Samwald. 2022. A curated, ontology-based, large-scale knowledge
+graph of artificial intelligence tasks and benchmarks. Scientific Data
+9, 1 (2022), 322.
+[9] Aldo Vieira Da Rosa and Juan Carlos Ordonez. 2021. Fundamentals of
+renewable energy processes. Academic Press.
+[10] Jacob Devlin. 2018. Bert: Pre-training of deep bidirectional trans-
+formers for language understanding. arXiv preprint arXiv:1810.04805
+(2018).
+[11] Danny Driess, Fei Xia, Mehdi SM Sajjadi, Corey Lynch, Aakanksha
+Chowdhery, Brian Ichter, Ayzaan Wahid, Jonathan Tompson, Quan
+Vuong, Tianhe Yu, et al . 2023. Palm-e: An embodied multimodal
+language model. arXiv preprint arXiv:2303.03378 (2023).
+[12] AA El-Sebaii, FS Al-Hazmi, AA Al-Ghamdi, and Saud Jameel Yagh-
+mour. 2010. Global, direct and diffuse solar radiation on horizontal
+and tilted surfaces in Jeddah, Saudi Arabia. Applied energy 87, 2 (2010),
+568–576.
+[13] Tilmann Gneiting and Matthias Katzfuss. 2014. Probabilistic fore-
+casting. Annual Review of Statistics and Its Application 1, 1 (2014),
+125–151.
+[14] Ian Goodfellow. 2016. Deep learning.
+[15] Ian Goodfellow, Jean Pouget-Abadie, Mehdi Mirza, Bing Xu, David
+Warde-Farley, Sherjil Ozair, Aaron Courville, and Yoshua Bengio. 2020.
+Generative adversarial networks. Commun. ACM 63, 11 (2020), 139–
+144.
+[16] Vincent Le Guen and Nicolas Thome. 2020. Disentangling physical
+dynamics from unknown factors for unsupervised video prediction. In
+Proceedings of the IEEE/CVF conference on computer vision and pattern
+recognition. 11474–11484.
+[17] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi
+Li, Shean Wang, Lu Wang, and Weizhu Chen. 2021. Lora: Low-rank
+adaptation of large language models. arXiv preprint arXiv:2106.09685
+(2021).
+[18] Jiawei Hu, Yanxiang Wang, Hong Jia, Wen Hu, Mahbub Hassan, Brano
+Kusy, Ashraf Uddin, and Moustafa Youssef. 2023. Iris: Passive Visible
+Light Positioning Using Light Spectral Information. Proceedings of the
+ACM on Interactive, Mobile, Wearable and Ubiquitous Technologies 7, 3
+(2023), 1–27.
+[19] Jiawei Hu, Yanxiang Wang, Hong Jia, Cheng Jiang, Mahbub Hassan,
+Brano Kusy, and Wen Hu. 2024. LiDARSpectra: Synthetic Indoor
+Spectral Mapping with Low-cost LiDARs. In 2024 23rd ACM/IEEE
+International Conference on Information Processing in Sensor Networks
+(IPSN). IEEE, 75–87.
+[20] Rich H Inman, Hugo TC Pedro, and Carlos FM Coimbra. 2013. Solar
+forecasting methods for renewable energy integration. Progress in
+energy and combustion science 39, 6 (2013), 535–576.
+[21] Arturo Fajardo Jaimes and Fernando Rangel de Sousa. 2017. Simple
+modeling of photovoltaic solar cells for indoor harvesting applications.
+Solar Energy 157 (2017), 792–802.
+[22] Sijie Ji, Xinzhe Zheng, and Chenshu Wu. 2024. HARGPT: Are
+LLMs Zero-Shot Human Activity Recognizers? arXiv preprint
+arXiv:2403.02727 (2024).
+[23] Ming Jin, Shiyu Wang, Lintao Ma, Zhixuan Chu, James Y Zhang,
+Xiaoming Shi, Pin-Yu Chen, Yuxuan Liang, Yuan-Fang Li, Shirui Pan,
+et al. 2023. Time-llm: Time series forecasting by reprogramming large
+language models. arXiv preprint arXiv:2310.01728 (2023).
+
+
+--- PAGE 14 ---
+Hu, et al.
+[24] Daniel Konings, Nathaniel Faulkner, Fakhrul Alam, Edmund M-K Lai,
+and Serge Demidenko. 2019. FieldLight: Device-free indoor human lo-
+calization using passive visible light positioning and artificial potential
+fields. IEEE Sensors Journal 20, 2 (2019), 1054–1066.
+[25] Colin Lea, Michael D Flynn, Rene Vidal, Austin Reiter, and Gregory D
+Hager. 2017. Temporal convolutional networks for action segmenta-
+tion and detection. In proceedings of the IEEE Conference on Computer
+Vision and Pattern Recognition . 156–165.
+[26] Xiang Lisa Li and Percy Liang. 2021. Prefix-tuning: Optimizing contin-
+uous prompts for generation. arXiv preprint arXiv:2101.00190 (2021).
+[27] Zewen Li, Fan Liu, Wenjie Yang, Shouheng Peng, and Jun Zhou. 2021.
+A survey of convolutional neural networks: analysis, applications, and
+prospects. IEEE transactions on neural networks and learning systems
+33, 12 (2021), 6999–7019.
+[28] Pengfei Liu, Weizhe Yuan, Jinlan Fu, Zhengbao Jiang, Hiroaki Hayashi,
+and Graham Neubig. 2023. Pre-train, prompt, and predict: A systematic
+survey of prompting methods in natural language processing.Comput.
+Surveys 55, 9 (2023), 1–35.
+[29] Dong Ma, Guohao Lan, Mahbub Hassan, Wen Hu, Mushfika B Upama,
+Ashraf Uddin, and Moustafa Youssef. 2019. Solargest: Ubiquitous and
+battery-free gesture recognition using solar cells. In The 25th annual
+international conference on mobile computing and networking . 1–15.
+[30] Yogesh Kumar Meena, Krishna Seunarine, Deepak Ranjan Sahoo, Si-
+mon Robinson, Jennifer Pearson, Chi Zhang, Matt Carnie, Adam Pock-
+ett, Andrew Prescott, Suzanne K Thomas, et al. 2020. PV-tiles: towards
+closely-coupled photovoltaic and digital materials for useful, beautiful
+and sustainable interactive surfaces. In Proceedings of the 2020 CHI
+Conference on Human Factors in Computing Systems . 1–12.
+[31] Yuhao Nie, Xiatong Li, Andea Scott, Yuchi Sun, Vignesh Venugopal,
+and Adam Brandt. 2023. SKIPP’D: A SKy Images and Photovoltaic
+Power Generation Dataset for short-term solar forecasting. Solar
+Energy 255 (2023), 171–179.
+[32] Yuhao Nie, Eric Zelikman, Andea Scott, Quentin Paletta, and Adam
+Brandt. 2024. SkyGPT: Probabilistic ultra-short-term solar forecast-
+ing using synthetic sky images from physics-constrained VideoGPT.
+Advances in Applied Energy 14 (2024), 100172.
+[33] OpenAI. 2023. GPT-4 Technical Report. https://openai.com/research/
+gpt-4.
+[34] Quentin Paletta, Guillaume Arbod, and Joan Lasenby. 2021. Bench-
+marking of deep learning irradiance forecasting models from sky
+images–An in-depth analysis. Solar Energy 224 (2021), 855–867.
+[35] Antonio Parretta, Angelo Sarno, and Luciano RM Vicari. 1998. Effects
+of solar irradiation conditions on the outdoor performance of photo-
+voltaic modules. Optics Communications 153, 1-3 (1998), 153–163.
+[36] Joaquin Quiñonero-Candela, Masashi Sugiyama, Anton Schwaighofer,
+and Neil D Lawrence. 2022. Dataset shift in machine learning . Mit
+Press.
+[37] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel
+Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela
+Mishkin, Jack Clark, et al . 2021. Learning transferable visual mod-
+els from natural language supervision. In International conference on
+machine learning. PMLR, 8748–8763.
+[38] Machel Reid, Nikolay Savinov, Denis Teplyashin, Dmitry Lepikhin,
+Timothy Lillicrap, Jean-baptiste Alayrac, Radu Soricut, Angeliki Lazari-
+dou, Orhan Firat, Julian Schrittwieser, et al. 2024. Gemini 1.5: Unlock-
+ing multimodal understanding across millions of tokens of context.
+arXiv preprint arXiv:2403.05530 (2024).
+[39] Xingjian Shi, Zhourong Chen, Hao Wang, Dit-Yan Yeung, Wai-Kin
+Wong, and Wang-chun Woo. 2015. Convolutional LSTM network: A
+machine learning approach for precipitation nowcasting. Advances in
+neural information processing systems 28 (2015).
+[40] Karan Singhal, Tao Tu, Juraj Gottweis, Rory Sayres, Ellery Wulczyn,
+Le Hou, Kevin Clark, Stephen Pfohl, Heather Cole-Lewis, Darlene
+Neal, et al. 2023. Towards expert-level medical question answering
+with large language models. arXiv preprint arXiv:2305.09617 (2023).
+[41] Hugo Touvron, Thibaut Lavril, Gautier Izacard, Xavier Martinet, Marie-
+Anne Lachaux, Timothée Lacroix, Baptiste Rozière, Naman Goyal, Eric
+Hambro, Faisal Azhar, et al. 2023. Llama: Open and efficient foundation
+language models. arXiv preprint arXiv:2302.13971 (2023).
+[42] A Vaswani. 2017. Attention is all you need. Advances in Neural
+Information Processing Systems (2017).
+[43] Yanxiang Wang, Jiawei Hu, Hong Jia, Wen Hu, Mahbub Hassan, Ashraf
+Uddin, Brano Kusy, and Moustafa Youssef. 2023. Spectral-Loc: Indoor
+Localization using Light Spectral Information. Proceedings of the ACM
+on Interactive, Mobile, Wearable and Ubiquitous Technologies 7, 1 (2023),
+1–26.
+[44] Zeyu Wang and Ravi S Srinivasan. 2017. A review of artificial in-
+telligence based building energy use prediction: Contrasting the ca-
+pabilities of single and ensemble prediction models. Renewable and
+Sustainable Energy Reviews 75 (2017), 796–808.
+[45] Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Fei Xia,
+Ed Chi, Quoc V Le, Denny Zhou, et al. 2022. Chain-of-thought prompt-
+ing elicits reasoning in large language models. Advances in neural
+information processing systems 35 (2022), 24824–24837.
+[46] Karl Weiss, Taghi M Khoshgoftaar, and DingDing Wang. 2016. A
+survey of transfer learning. Journal of Big data 3 (2016), 1–40.
+[47] Yuxuan Weng, Guoquan Wu, Tianyue Zheng, Yanbing Yang, and Jun
+Luo. 2024. Large Model for Small Data: Foundation Model for Cross-
+Modal RF Human Activity Recognition. In Proceedings of the 22nd
+ACM Conference on Embedded Networked Sensor Systems . 436–449.
+[48] Matthew Wright and Ashraf Uddin. 2012. Organic—inorganic hybrid
+solar cells: A comparative review. Solar energy materials and solar cells
+107 (2012), 87–111.
+[49] Duo Wu, Xianda Wang, Yaqi Qiao, Zhi Wang, Junchen Jiang, Shuguang
+Cui, and Fangxin Wang. 2024. NetLLM: Adapting Large Language
+Models for Networking. In Proceedings of the ACM SIGCOMM 2024
+Conference. 661–678.
+[50] Zonghan Wu, Shirui Pan, Fengwen Chen, Guodong Long, Chengqi
+Zhang, and S Yu Philip. 2020. A comprehensive survey on graph
+neural networks. IEEE transactions on neural networks and learning
+systems 32, 1 (2020), 4–24.
+[51] Xuhai Xu, Bingsheng Yao, Yuanzhe Dong, Saadia Gabriel, Hong Yu,
+James Hendler, Marzyeh Ghassemi, Anind K Dey, and Dakuo Wang.
+2024. Mental-llm: Leveraging large language models for mental health
+prediction via online text data. Proceedings of the ACM on Interactive,
+Mobile, Wearable and Ubiquitous Technologies 8, 1 (2024), 1–32.
+[52] Huanqi Yang, Sijie Ji, Rucheng Wu, and Weitao Xu. 2024. Are You
+Being Tracked? Discover the Power of Zero-Shot Trajectory Tracing
+with LLMs! arXiv preprint arXiv:2403.06201 (2024).
+[53] Jonathan K Yohanna, Isaac N Itodo, and Victor I Umogbai. 2011. A
+model for determining the global solar radiation for Makurdi, Nigeria.
+Renewable Energy 36, 7 (2011), 1989–1992.
+[54] Jinsong Zhang, Rodrigo Verschae, Shohei Nobuhara, and Jean-François
+Lalonde. 2018. Deep photovoltaic nowcasting. Solar Energy 176 (2018),
+267–276.
+[55] Zhun Zhong, Liang Zheng, Guoliang Kang, Shaozi Li, and Yi Yang.
+2020. Random erasing data augmentation. In Proceedings of the AAAI
+conference on artificial intelligence, Vol. 34. 13001–13008.
+[56] Xiao Xiang Zhu, Devis Tuia, Lichao Mou, Gui-Song Xia, Liangpei
+Zhang, Feng Xu, and Friedrich Fraundorfer. 2017. Deep learning in
+remote sensing: A comprehensive review and list of resources. IEEE
+geoscience and remote sensing magazine 5, 4 (2017), 8–36.
+
+
+--- PAGE 15 ---
+LightLLM: A Versatile Large Language Model for Predictive Light Sensing
+[57] Fuzhen Zhuang, Zhiyuan Qi, Keyu Duan, Dongbo Xi, Yongchun Zhu,
+Hengshu Zhu, Hui Xiong, and Qing He. 2020. A comprehensive survey
+on transfer learning. Proc. IEEE 109, 1 (2020), 43–76.

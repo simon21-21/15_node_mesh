@@ -1,0 +1,1875 @@
+
+--- PAGE 1 ---
+1
+Informative Path Planning for Active Regression
+with Gaussian Processes via Sparse Optimization
+Shamak Dutta, Nils Wilde, Stephen L. Smith
+Abstract—We study informative path planning for active re-
+gression in Gaussian Processes (GP). Here, a resource constrained
+robot team collects measurements of an unknown function,
+assumed to be a sample from a GP, with the goal of minimizing
+the trace of the M-weighted expected squared estimation error
+covariance (where M is a positive semidefinite matrix) resulting
+from the GP posterior mean. While greedy heuristics are a
+popular solution in the case of length constrained paths, it
+remains a challenge to compute optimal solutions in the discrete
+setting subject to routing constraints. We show that this challenge
+is surprisingly easy to circumvent. Using the optimality of the
+posterior mean for a class of functions of the squared loss
+yields an exact formulation as a mixed integer program. We
+demonstrate that this approach finds optimal solutions in a
+variety of settings in seconds and when terminated early, it finds
+sub-optimal solutions of higher quality than existing heuristics.
+Index Terms—Informative Path Planning, Robot Information
+Gathering, Gaussian Processes.
+I. I NTRODUCTION
+The informative path planning (IPP) problem for active
+regression is a compelling challenge in robotics. Here, robots
+with limited resources collect measurements of an unknown
+function to produce an estimate with minimum expected esti-
+mation error. This is crucial in scenarios where data collection
+is expensive or hazardous. For instance, consider a team of
+autonomous underwater vehicles exploring the ocean to map
+temperature variations, a crucial task for marine ecosystem
+monitoring. The robots are equipped with temperature sensors
+and they aim to create an accurate temperature map. However,
+this operation is expensive in terms of energy and potentially
+risky for the robots. Apart from ocean monitoring [1]–[6], this
+challenge also arises in other applications including mapping
+spatial fields [7]–[9], state estimation in linear dynamical
+systems [10]–[12], and sensor selection and scheduling [13]–
+[15]. Figure 1 shows an example of the problem setting we
+consider in this paper. It shows the paths of three robots taking
+measurements in an agricultural field to minimize the expected
+estimation error of the unknown physical phenomena e.g., soil
+nutrient content, at the red points.
+The IPP problem considered in this paper is is known to be
+NP-hard since it contains the orienteering problem [16] as a
+special case. As a result, current approaches rely on heuristics
+This research is supported in part by the Natural Sciences and Engineer-
+ing Research Council of Canada (NSERC) and by Nutrien Ltd.
+S. Dutta and S. L. Smith are with the Department of
+Electrical and Computer Engineering, University of Waterloo, Canada
+{stephen.smith, shamak.dutta }@uwaterloo.ca. N.
+Wilde is with the Department of Computer Science, Dalhousie University,
+Canada (nils.wilde@dal.ca).
+Fig. 1: An example of a multi-robot active regression problem.
+The unknown function is modeled as a Gaussian Process.
+The robots plan optimal point-to-point (black stars) paths of
+budgeted length on a graph (thin black edges) to minimize the
+posterior variance at the test locations (red circles).
+to find sub-optimal solutions. However, we are interested in
+algorithms that compute optimal solutions: an avenue that has
+been largely unexplored for IPP. While these algorithms will
+have an exponential running time in the worst case, with the
+right design, could be very efficient on typical instances that
+arise. The challenge lies in exploiting a suitable structure of the
+objective in active regression that would allow an algorithm
+to discard sub-optimal solutions quickly.
+We model the target phenomena as a sample from a
+Gaussian Process (GP). This framework is widely used in IPP
+primarily due to three reasons. First, GPs provide an efficient
+way to compute a distribution over predictions with the mean
+serving as the point estimate and the variance quantifying
+the uncertainty. Second, the posterior variance at a test input
+depends only on the training and test data inputs and not the
+measurements (Remark 1). Hence, minimizing the variance,
+a typical goal in IPP, results in deterministic optimization
+problems. Third and crucial to our approach, the distribution
+mean is linear and optimal in the mean-squared sense and
+the distribution variance is equal to the expected squared
+estimation error (when the GP is correctly specified), a result
+well-known in Bayesian estimation that has not been exploited
+in IPP. This property enables the formulation as a mixed
+integer program (MIP) which is the approach in this paper.
+A. Contributions
+The contributions of this paper are as follows. First, we
+give the first exact formulation of IPP for active regression in
+
+
+--- PAGE 2 ---
+2
+GPs as a MIP. These MIPs are simple to implement in modern
+solvers and find provably optimal solutions. This approach has
+a desirable property that if the algorithm is terminated early,
+a solution is returned along with a sub-optimality certificate.
+Further, an additional benefit is typical routing constraints can
+be easily incorporated into the problem since our approach
+uses standard network flow techniques to model the paths.
+Second, we report computational results in simulation that
+demonstrate our approach can find optimal solutions in a
+variety of settings (large test sets, high connectivity graphs,
+multiple robots, large path budgets) and high quality sub-
+optimal solutions on large graphs across two popular kernels.
+Novelty with respect to [17]: In our previous work, we gave
+a formulation for IPP in random fields (not only Gaussian)
+where the objective was to minimize the sum of the estimation
+errors on a finite set resulting from the optimal linear estimator
+with a simple path length constraint for the robot. This paper
+builds on that work by extending the class of objectives
+for which IPP can be formulated as a MIP. Specifically, we
+show the optimal linear estimator (equivalently, the posterior
+mean in GP regression) can be recovered by minimizing
+the composition of matrix monotone functions of the error
+covariance which enables the MIP formulation. Further, we
+show typical routing constraints can be incorporated into the
+framework and also propose the multi-robot extension.
+B. Related Work
+Our work is related to a large body of work in gener-
+alized orienteering, informative path planning, sensor place-
+ment/scheduling, and sparse regression. The goal in gen-
+eralized orienteering is to plan a path of budgeted length
+that maximizes a set function of the visited vertices. The
+orienteering problem is a special case when the objective is
+a modular function of the visited vertices and is known to be
+NP-hard [16]. When the objective is submodular, a recursive
+greedy algorithm [18] provides a sub-optimality guarantee
+but runs in quasi-polynomial time i.e., it scales as nlog n
+where n is the number of graph vertices. The algorithm has
+been used in several robotics problems where the objective
+is submodular [19]–[22]. A generalized cost-benefit greedy
+algorithm was proposed for submodular maximization [23]
+as well as for the orienteering problem [24]. The popular
+objective functions used in active regression for GPs are
+mutual information, which is submodular [25], and the trace of
+the posterior variance, which is not [26]. Also, [27] proposed
+a branch and bound algorithm that prunes branches in the
+search tree using the monotonicity of the posterior variance
+but is limited to grid graphs with a few vertices. There exists
+an integer linear program (ILP) formulation for orienteering
+[28] as well as for related spatial prediction problems known
+as correlated orienteering [7], though these do not capture
+our formulation. Recently, [29] developed a framework to
+compute near-optimal solutions with path length constraints
+by approximately solving a sequence of carefully constructed
+orienteering problems. This approach scales to very large
+graphs but is limited to path length constraints. Further, the
+authors also present a lower bound on the optimal solution
+which allows one to evaluate the quality of the approximate
+solutions. Our approach instead leverages the anytime property
+of mixed integer solvers to return approximate solutions for a
+variety of constraints.
+Informative Path Planning : The work in informative path
+planning in robotics is vast and covers different environment
+models, error metrics, and robot constraints. The problem
+formulations can be broadly be classified into whether the
+robot/sensor/target dynamics are considered. We begin with
+a discussion in the GP setting when the sensor dynamics
+are not considered (the focus of this paper). The difficulty
+in obtaining fast algorithms with optimality or even sub-
+optimality guarantees for minimizing the posterior variance
+in GPs has motivated the use of heuristics in the case of
+planning budgeted paths. One popular heuristic is the greedy
+algorithm: sequentially select the vertex that yields the max-
+imum marginal increase in utility to the path, normalized by
+the increase in cost to the path. This has also been applied to
+provide initial feasible solutions when planning in continuous
+domains [30]–[33]. The choice of the greedy algorithm has
+been motivated by its application in sensor placement for
+submodular objectives [25] where it provides sub-optimality
+guarantees and is computationally efficient. However, it is
+known that the greedy algorithm can perform arbitrarily poorly
+when planning paths [19, Section 4]. The objective considered
+in this paper is known not to be submodular [26] and the
+performance guarantees of the greedy algorithm do not apply.
+We provide a framework to compute optimal solutions while
+handling routing constraints modeled as linear inequalities. We
+also compare our approach to the greedy heuristic used in
+orienteering [24] when the proposed MIP returns sub-optimal
+solutions using its anytime property. Finally, the common
+approach to planning paths for multiple robots is to proceed
+sequentially i.e., apply the single robot heuristic k times
+(for k robots) [34]. This yields approximation guarantees
+for submodular orienteering [19] using the recursive greedy
+algorithm [18] for each robot. This is also referred to as
+sequential greedy assignment/coordinate descent [35] which
+was later improved using a distributed algorithm [36] with
+sub-optimality guarantees using Monte-Carlo Tree Search for
+each robot. In contrast, our work computes a globally optimal
+centralized plan for teams of one to three robots in simulation.
+The multi-robot version of orienteering is known as the Team
+Orienteering Problem [37]. and can be modeled as a mixed
+integer linear program [28] whose formulation techniques we
+leverage in this paper. Finally, the dual version where the
+path length is minimized subject to a constraint ensuring the
+error is below a certain threshold has also been considered
+[8], [9], [38] which focus on the stationary kernel setting in
+continuous environments. In contrast, our problem formulation
+is not restricted to any specific kernel choice.
+We also briefly discuss the literature when sensor and target
+dynamics have been considered [11], [12], [35], [39], [40]
+(though this is not the focus of this paper). Minimizing the
+estimation error of a linear target system with Gaussian priors
+and noise over a finite control set was initially posed as an
+optimal control problem in [41] which proposed forward value
+iteration (FVI): building a search tree of reachable robot states
+
+
+--- PAGE 3 ---
+3
+and returning the minimum cost trajectory. The runtime of FVI
+was later improved in [39] via tree pruning known as reduced
+value iteration (RVI), decentralized via coordinate descent
+in [35], and extended to a distributed anytime algorithm in
+[11]. Another line of work seeks to optimize over both the
+horizon as well as the control sequence [40] which proposed
+a sampling based algorithm which was subsequently used
+for imitation learning using graph neural networks [42] and
+decentralized in [40], [43]. However, it remains a challenge
+to incorporate robot operation constraints including resource
+budgets, sampling costs, or routing restrictions. Our work
+instead operates on a search graph that can be generated
+by information gathering algorithms including RVI on which
+routing constraints can be incorporated and optimal multi-
+robot plans can be computed.
+Sensor placement : The sensor placement problem is
+closely related to IPP. It considers the placement of sen-
+sors/measurements to minimize estimation error subject to a
+cardinality constraint which is in contrast to path constraints
+in IPP. The seminal work in sensor placement for GPs showed
+that the mutual information metric in GPs is submodular [25]
+thereby motivating the choice of the greedy algorithm which
+has tight approximation guarantees. Similar approaches have
+also been used for placement in linear dynamical systems
+[13], [14] with approximation guarantees and strong empirical
+performance, although not directly applicable to the GP set-
+ting. Recently, a MIP was proposed for the sensor scheduling
+problem subject to a set of polyhedral constraints on the
+selected sensors [15] whose ideas we adapt for IPP in GP
+regression. The key difference between sensor placement and
+the IPP problem considered in this paper is that the path
+constraints need to be taken into account when deploying
+sensors or taking measurements.
+Sparse Regression: Our problem is also related to sparse
+regression where one selects a subset of features to minimize
+the expected error in linear regression. In fact, our work is
+inspired by the proof of hardness of subset selection for linear
+regression [26], which performs a reduction from the NP-
+hard sparse approximation problem [44]. The work in [26]
+studies a variety of interesting problem instances where sparse
+regression can either be solved or approximated in polynomial
+time. Finally, optimally solving the sparse regression problem
+has been tackled using MIPs that can be implemented in
+modern solvers [45]–[47] or using custom branch and bound
+algorithms [48]. Similar to sensor placement, there is no notion
+of a mobile robot/sensor or path constraints when selecting
+features in sparse regression.
+Outline: We begin with preliminaries on GP regression
+and minimum mean squared estimation in Section II. Then,
+the problem statement involving active regression for IPP is
+formally stated in Section III. The key results of the paper
+and our proposed MIP are contained in Section IV. We
+provide numerical experiments in Section V and conclude with
+avenues for future work in Section VI.
+II. B ACKGROUND
+This section introduces GP regression and minimum mean
+square error estimation. The goal is to set the notation used
+in the rest of the paper and provide key properties which
+will be crucial to our solution approach. For a comprehensive
+treatment of Gaussian Processes, see [49] and for linear
+estimation, see [50, Chapters 3, 5] or [51, Chapter 3].
+Notation: We denote the set of n × n positive semidefinite
+matrices by Sn
++ and positive definite matrices by Sn
+++. The n×
+n identity matrix is denoted by In. We will use vector/matrix
+builder notation of the form A = (aij)1≤i≤m,1≤j≤n ∈ Rm×n
+where aij is the entry in row i and column j of A. The
+transpose of a matrix A is denoted by A′.
+A. Gaussian Process Regression
+Definition 1 (Gaussian Process) . Let X be a nonempty set,
+k : X × X → R be a positive definite kernel, and m : X →
+R be any real-valued function. Then, a random function f :
+X → R is said to be a Gaussian process (GP) with mean
+function m and covariance kernel k, denoted by GP(m, k), if
+the following holds: for any set X = {x1, . . . , xn} ⊂ X , the
+random vector
+fX := (f(x1), . . . , f(xn))′ ∈ Rn (1)
+follows the multivariate normal distribution N (mX , kXX )
+with covariance matrix kXX = (k(xi, xj))1≤i,j≤n ∈ Sn
++ and
+mean vector mX := (m(x1), . . . , m(xn))′ ∈ Rn. •
+In GP regression, we estimate an unknown function f,
+assumed to be a sample from a zero-mean GP 1
+f ∼ GP(0, k), (2)
+given noisy measurements of the form
+yi := f(xi) + ηi, (3)
+where for i ≥ 1, ηi are independent and identically distributed
+N (0, σ2) Gaussian random variables representing measure-
+ment noise and xi ∈ X are the training data inputs. Then, the
+following well known result shows the conditional predictive
+distribution of the function is a GP.
+Theorem 1 (Theorem 3.1, [52]) . Assume the setup governed
+by equations (2), (3) and let X := ( x1, . . . , xn) ∈ X n
+and Y := ( y1, . . . , yn)
+′
+∈ Rn denote the data inputs and
+measurements respectively. Then, we have
+f |Y ∼ GP( ¯m, ¯k), (4)
+where ¯m : X → R and ¯k : X × X → R are given by
+¯m(x) := kxX
+ 
+kXX + σ2In
+−1
+Y
+¯k(x, ˜x) := k(x, ˜x) − kxX
+ 
+kXX + σ2In
+−1
+kX ˜x,
+(5)
+where kXx = k′
+xX = ( k(xi, x), . . . , k(xn, x))′ ∈ Rn. The
+functions ¯m and ¯k are known as the posterior mean function
+and posterior covariance function respectively. •
+1This does not change the results in this paper. If the mean function is
+non-zero, the resulting posterior mean would be affine instead of linear.
+
+
+--- PAGE 4 ---
+4
+For any test inputs T := {t1, . . . , tm} ⊂ X , the prediction
+is carried out using the posterior mean and the uncertainty is
+quantified using the posterior covariance matrix:
+¯mX
+T := E[fT |Y ] = ( ¯m(ti))m
+i=1
+= kT X
+ 
+kXX + σ2In
+−1
+Y ∈ Rm,
+¯kX
+T T := E
+
+(fT − ¯mX
+T )(fT − ¯mX
+T )′|Y
+
+=
+ ¯k(ti, tj)
+m
+i,j=1
+= kT T − kT X
+ 
+kXX + σ2In
+−1
+kXT ∈ Sm
++ ,
+(6)
+where we make the dependence on the training inputs X and
+test inputs T explicit by using the notation ¯mX
+T and ¯kX
+T T .
+Remark 1 (Evaluation of Posterior Covariance) . It is crucial
+to note the posterior covariance function is independent of
+the measurements Y ; it depends only on the inputs X and x
+through the matrices kXX and kXx. As a result, the posterior
+covariance at a test input x ∈ X can be computed a priori
+without requiring its associated measurement. •
+B. Minimum Mean Squared Error (MMSE) Estimation
+This section introduces linear and MMSE estimation which
+will be crucial to our formulation in Section IV. Let x and y
+be jointly distributed random vectors (of sizes m and n) with
+zero mean and covariance given by
+
+Σxx Σxy
+Σyx Σyy
+
+∈ Sm+n
++ . (7)
+The following characterizes the optimal linear estimator.
+Theorem 2 (Chapter 5, Theorem 2.1, [50]) . The linear least-
+squares estimator (LLSE) of x given y is defined as
+ˆx := K∗y, (8)
+where the optimal coefficient matrix K∗ ∈ Rm×n is the
+solution that minimizes the expected squared error
+K∗ := arg min
+K
+E
+h
+(x − Ky)′ (x − Ky)
+i
+= ΣxyΣ−1
+yy . (9)
+The resulting error covariance matrix is
+E
+h
+(x − Ky) (x − Ky)′
+i
+= Σxx − ΣxyΣ−1
+yy Σyx. (10)
+The optimal linear estimator satisfies a stronger property
+given in the following lemma.
+Lemma 1. Let K ∈ Rm×n be the coefficients of any linear
+estimator of the random vector x using the random vector y.
+Then, the optimal coefficients K∗ in (9) satisfies the following
+inequality over the positive semi-definite cone:
+E
+h
+(x − Ky) (x − Ky)′
+i
+⪰ E
+h
+(x − K∗y) (x − K∗y)′
+i
+. (11)
+If the vectors are jointly Gaussian, the linear estimator is the
+optimal estimator which is a known result in Bayes estimation.
+Theorem 3 (Chapter 5, Theorem 2.2, [50]) . If the vectors x
+and y are jointly Gaussian, the minimum mean-squared esti-
+mator E[x|y] coincides with the linear least-squares estimator.
+III. P ROBLEM FORMULATION
+Given an environment X ⊂ Rd, the target phenomena to
+be estimated is modeled as an unknown function f : X → R.
+We work in the Bayesian setting where f is a sample from a
+Gaussian Process with a zero mean function and covariance
+kernel k : X × X → R, i.e., f ∼ GP(0, k).
+Our goal is to plan paths of maximum utility for a multi-
+robot team on a graph defined on X ⊂ Rd. To this end, we
+consider the pool-based active learning setting where we have
+access to input data V := {v1, . . . , vn} ∈ X n which forms
+the vertices of a directed weighted graph G := (V, E, ℓ) with
+ℓ(u, v) denoting the cost of edge (u, v). Note that we do not
+require ℓ to be a metric. Given a source vertex s and target
+vertex t, not necessarily distinct, an s-t path (open or closed)
+is a sequence of vertices ⟨u1, . . . , uk⟩ with u1 = s, uk = t,
+and (ui, ui+1) ∈ E for i = 1, . . . , k − 1. For each vertex ui
+on the path, the robot receives a measurement of the form
+yi = f(ui) + ηi, (12)
+where ηi ∼ N (0, σ2) are zero-mean independently and iden-
+tically distributed random variables.
+We represent a path by a subset of edges P ⊆ E whose
+characteristic vector is the vector χP ∈ {0, 1}|E| such that for
+any edge e ∈ E ,
+χP
+e =
+(
+1, if e ∈ P
+0, otherwise. (13)
+The set of all characteristic vectors of the s-t paths in the
+graph is denoted by
+P s
+t := {χP ∈ {0, 1}|E| : P is an s-t path in G}. (14)
+With slight abuse of notation, we use P to refer to the path
+as well as the set of vertices visited on the path.
+The objective we are interested in minimizing is the pos-
+terior variance evaluated on a given test set. For any weight
+matrix M ⪰ 0 and a finite test set T := {t1, . . . , tm} ⊂ X ,
+define PostVarT
+M : 2V → R≥0 to be the M-weighted trace of
+the posterior variance evaluated on T ∈ X m i.e.,
+PostVarT
+M(P ) := trace
+ 
+M¯kP
+T T
+
+, (15)
+where the posterior variance is given by (6):
+¯kP
+T T =
+
+kT T − kT P
+ 
+kP P + σ2I|P |
+−1
+kP T
+
+∈ S|T |
++ (16)
+and for any vertex subset P = {u1, . . . , uk} ⊆ V , we use
+kT T = (k(ti, tj))1≤i,j≤m ∈ Sm
++
+kT P = k′
+P T = (k(ti, uj))1≤i≤m,1≤j≤k ∈ Rm×n
+kP P = (k(ui, uj))1≤i,j≤k ∈ Sk
++.
+(17)
+We are now ready to state the problem tackled in this paper.
+Problem 1 (IPP in GPs) . An instance of the IPP problem
+is the tuple (G, k, T, r, A, b, s1, . . . , sr, t1, . . . , tr) where G =
+(V, E, ℓ) is a directed graph with vertex set V = {v1, . . . , vn},
+k is the kernel of the underlying GP, T := {t1, . . . , tm} is
+the test set, r ∈ N is the number of robots, A ∈ Ra×r|E| and
+b ∈ Ra are the constraint matrix and vector, and finally, si
+
+
+--- PAGE 5 ---
+5
+and ti are the start and target vertices for each i ∈ [r]. The
+goal is to compute paths P1, . . . , Pr to
+minimize PostVarT
+M (∪r
+i=1Pi)
+subject to A
+
+
+χP1
+...
+χPr
+
+ ≤ b,
+χPi ∈ P si
+ti , i ∈ [r].
+(18)
+•
+To summarize, we are looking for a collection of paths in a
+directed graph whose vertex locations minimize the posterior
+variance of the underlying GP on a finite set of test locations.
+We now discuss a few problem properties.
+Remark 2 (Polyhedral Constraints). Representing the path as
+a characteristic vector allows for typical routing constraints for
+path planning to be captured by the linear inequality in (18).
+We give a few examples relevant to IPP below.
+• Path Length: The well studied problem of a single robot
+with a path length constraint is modeled using a positive
+scalar budget b and a row vector A ∈ R|E| where for each
+e = (u, v) ∈ E , Ae = ℓ(u, v). The extension to multiple
+robots with path budgets follows in a similar manner.
+• Sampling Costs: Certain applications involve a sampling
+cost cv ∈ R>0 for each vertex v ∈ V . This is modeled by
+adding half the sampling cost of a vertex to all its incom-
+ing edges and outgoing edges. Specifically, the set of new
+edge costs is defined to be ¯ℓ(u, v) := ℓ(u, v)+ 1
+2 cu + 1
+2 cv
+(ignoring sampling costs at the start and end since those
+vertices will always be visited). Since any vertex on a
+path has exactly one incoming and one outgoing edge,
+this converts it into an equivalent path length constraint.
+• Expert Constraints: In environmental monitoring, experts
+typically provide robot operating constraints. For exam-
+ple, robots may be allowed to collect at most a fixed
+number of data points in dangerous regions. Specifically,
+for any subset V ⊆ V representing a region of interest,
+one can enforce the sum of the number of outgoing edges
+for all vertices v ∈ V to be at most a budget of N > 0.
+Remark 3 (Weighted Trace Objective) . The weighted trace
+(by a positive semidefinite matrix) is a generalization of the
+objectives typically considered in IPP. For example, it contains
+the well studied version of M = Im which equally weighs the
+error at all points in the test set. However, one can also target
+the cross covariances using the off-diagonal elements of M. In
+many situations, it is desirable to predict a linear combination
+of the unknown function f ∼ GP(0, k) i.e., for some test
+set T ⊂ X of size m and a matrix C ∈ R ˜m×m, we wish to
+estimate the random vector Cf T using noisy measurements of
+f. In this case, the estimation error covariance matrix using
+some measurement subset P ⊂ X is C¯kP
+T T C ′ where ¯kP
+T T is
+the error in estimating fT . Then, using the cyclic property of
+the trace, the objective is trace(M¯kP
+T T) with M = C ′C. For
+example, to predict the average value of the unknown function,
+set C = (1/m) · 1m ∈ Rm (the m-dimensional vector of 1s).
+Remark 4 (Model Specification) . The formulation assumes
+that the kernel k is correctly specified i.e., the unknown
+function truly is a sample from the specified distribution.
+This enables the computation of optimal solutions using our
+approach. However, it is known that prior specification can
+be difficult in practice [53], [54]. In Section V-C, we relax
+this assumption and show that our approach can be used in
+a receding horizon fashion i.e., plan over a fixed horizon
+using the current model, execute a section of the path, collect
+measurements to update the model and repeat.
+Remark 5 (Centralized Algorithm) . Problem 1 assumes the
+availability of a central node that has access to robot states
+and measurements and is responsible for communicating the
+plans to each robot i.e., a centralized solution approach. While
+this enables the computation of globally optimal plans, it has a
+single point of failure and becomes computationally expensive
+as the number of robots increases. We leave the problem
+of developing decentralized solutions that handle multi-robot
+communication and coordination to future work.
+Remark 6 (Offline Algorithms) . We emphasize that the
+optimal solution to Problem 1 can be computed offline i.e.,
+measurements of the unknown function are not required to
+compute robot paths. This is because the posterior variance is
+independent of the measurements and only depends on the co-
+variances between the Gaussian random variables (Remark 1).
+IV. M IXED INTEGER CONVEX FORMULATION
+The challenge in optimally solving the IPP problem lies in
+identifying an appropriate structure of the set function (15)
+to compute optimal solutions. While the decision variables
+for the edges have been set up in Problem 1, the trouble
+lies in representing the objective function directly in terms
+of these variables. However, by exploiting the optimality of
+GP posterior mean (which is a linear estimator), we lift the
+original problem to optimize over both the coefficients as well
+as the binary edge decision variables. The main contribution of
+this paper is the formulation of Problem 1 as a mixed integer
+program (MIP). We first present the key result that gives the
+MIP: viewing the weighted trace as a convex minimization
+problem for a given set of vertices. This is formalized below.
+Theorem 4 (Objective Reformulation). Define c : Rm×n →
+R≥0 to be the function that maps the coefficients K ∈ Rm×n
+of any linear estimator of f ∼ GP(0, k) on the set T ⊂ X
+using the measurements Y ∈ Rn obtained at inputs V ⊂ X :
+c(K) := E
+h
+(fT − KY )′M(fT − KY )
+i
+. (19)
+Further, given a path P , let yP ∈ { 0, 1}|V| denote the
+characteristic vector of its visited vertices. Then, the objective
+in (15) can be written as the minimum of the following convex
+optimization problem:
+PostVarT
+M(P ) = min
+n
+c(K) : Ktv(1 − yP
+v ) = 0,
+t ∈ T, v ∈ V
+o
+.
+(20)
+
+
+--- PAGE 6 ---
+6
+Theorem 4 is the key result that enables an exact formulation
+for Problem 1. It provides a convex formulation of the objec-
+tive in terms of the characteristic vectors of the visited vertices
+making it amenable to mixed integer optimization. The proof
+is deferred to Section IV-A since it requires intermediate
+results. The proof idea is to exploit the optimality of the
+posterior mean in Gaussian Process regression for functions
+of the squared loss (Section IV-A). The last remaining piece
+is to connect the edge characteristic vectors in Problem 1 to
+the vertex characteristic vectors which is accomplished using
+standard network flow techniques (Section IV-B).
+A. Quadratic Formulation
+Our roadmap to the quadratic formulation is as follows.
+First, we view the GP posterior mean as the linear least squares
+estimator (LLSE) and show that the posterior variance is equal
+to the mean squared estimation error. While this is known in
+Bayesian estimation [55, Chapter 3], it has not been exploited
+for IPP. Next, we show that the LLSE is optimal for a class
+of functions of the mean squared error including the weighted
+trace in Problem 1 finally leading to the proof of Theorem 4.
+GP Regression and MMSE: We begin with an alternative
+perspective on the Gaussian Process predictive equations (6).
+Typically, the equations are derived using Gaussian condition-
+ing identities [52, Theorem 3.1]. However, the view through
+the lens of minimum mean squared error estimation (MMSE)
+allows us to formulate the IPP problem for active regression
+exactly. The following result is also known as the best linear
+unbiased predictor property of the posterior mean. The proof is
+relatively straightforward and we include it for completeness.
+Theorem 5 (GP Regression Optimality) . Assume the setup
+governed by equations (2) and (3). Let X ∈ X n and Y ∈
+Rn denote a set of inputs and measurements respectively. In
+addition, let T ∈ X m denote the test set. Then, the posterior
+mean ¯mX
+T := E[fT |Y ] ∈ Rm in (6) is the linear least squares
+estimator of fT given measurements Y i.e.,
+¯mX
+T = K∗Y, (21)
+where K∗ ∈ Rm×n is computed by minimizing the expected
+squared error over the class of linear estimators i.e.,
+K∗ := arg min
+K
+E
+
+(fT − KY )′ (fT − KY )
+
+= kT X
+ 
+kXX + σ2In
+−1
+.
+(22)
+Further, the posterior covariance ¯kX
+T T ∈ Sm
++ is equal to the
+error covariance resulting from the posterior mean i.e.,
+¯kX
+T T = E
+h 
+fT − ¯mX
+T
+ 
+fT − ¯mX
+T
+′i
+= E
+
+(fT − K∗Y ) (fT − KY )′
+.
+(23)
+Proof. The proof follows from an application of Theorems 2
+and 3. The measurements Y ∈ Rn and GP function values
+fT ∈ Rm are jointly Gaussian random vectors such that
+fT
+Y
+
+∼ N
+
+0,
+kT T kT X
+kXT kXX + σ2In
+
+. (24)
+By the application of Theorem 3 with x = fT and y = Y ,
+the MMSE estimator i.e., the posterior mean E [fT |Y ], is
+linear in Y . In the notation of Theorem 2, this corresponds
+to Σxy = kT X, Σxx = kT T , and Σyy = kXX + σ2In. Now,
+the application of Theorem 2 gives (21) and (22). Finally, the
+posterior covariance ¯kX
+T T is not a random variable (Remark 1)
+and using the definition of the posterior variance in (6),
+¯kX
+T T = E
+h
+¯kX
+T T
+i
+= E
+h
+E
+
+(fT − ¯mX
+T )(fT − ¯mX
+T )′|Y
+i
+,
+= E
+
+(fT − ¯mX
+T )(fT − ¯mX
+T )′
+.
+(25)
+The significance of Theorem 5 is that the GP posterior mean
+is the MMSE estimator and is linear. In the following section,
+we will focus on the optimality properties of linear estimators
+for a class of objective functions including the weighted trace.
+LLSE Optimality: The coefficients of the optimal linear
+estimator minimizes the expected squared error as shown in
+Theorem 2. We will show that these coefficients are also the
+minimizers of the class of matrix non-decreasing functions
+of the posterior variance (equivalently, the error covariance by
+Theorem 5). First, we define a matrix non-decreasing function.
+Definition 2 (Matrix Non-Decreasing Function) . A function
+g : Sn → R is called matrix non-decreasing if it is monotone
+with respect to the positive semidefinite cone i.e.,
+x ⪰ y =⇒ g(x) ≥ g(y). (26)
+Lemma 2 (Optimality for Matrix Non-Decreasing Functions) .
+Let x and y be jointly distributed random vectors (of sizes m
+and n) with zero mean and covariance given by
+Σxx Σxy
+Σyx Σyy
+
+∈ Sm+n
++ . (27)
+Denote h : Rm×n → Sm
++ to be the function that maps the
+coefficients K ∈ Rm×n of any linear estimator of x given y,
+to its associated error covariance i.e.,
+h(K) := E [(x − Ky)(x − Ky)′] . (28)
+Let g : Sm
++ → R≥0 be any non-negative matrix non-decreasing
+function and define c : Rm×n → R≥0 to be the composition
+c = g ◦ h. (29)
+Then, the LLSE coefficients K∗ = ΣxyΣ−1
+yy ∈ Rm×n satisfy
+K∗ ∈ arg min
+K∈Rm×n
+c(K). (30)
+Proof. We will show that for any coefficients K ∈ Rm×n,
+c(K) ≥ c(K∗). (31)
+This follows from a combination of Lemma 1 and Definition 2.
+Lemma 1 states that for any K ∈ Rm×n,
+h(K) ⪰ h(K∗). (32)
+Then, using the fact that g is matrix non-decreasing gives
+g(h(K)) ≥ g(h(K∗))
+=⇒ c(K) ≥ c(K∗). (33)
+
+
+--- PAGE 7 ---
+7
+The key takeaway of Lemma 2 is we can recover the LLSE
+coefficients by optimizing over the class of functions that are
+compositions of matrix non-decreasing functions of the error
+covariance matrix i.e., the functions given by c in (29) over the
+set of linear estimators described by the coefficients K. This
+is a critical property that will help represent the objective as a
+convex minimization problem. This result is important because
+several objectives of interest for IPP are matrix non-decreasing
+functions [56, Example 3.46] on Sm
++ :
+• Weighted Matrix Trace: g(X) = trace(M X).
+• Log Determinant: g(X) = log det(X).
+Mixed Integer Formulation: We now have the required
+results to prove Theorem 4. Recall for a pathP , yP ∈ {0, 1}|V|
+is the characteristic vector of the vertices visited on the path
+i.e., for any vertex v ∈ V ,
+yP
+v =
+(
+1, if v ∈ P
+0, otherwise. (34)
+The idea of the proof is to optimize over the class of linear
+estimators K ∈ Rm×n using measurements at all n vertices
+with the constraint that the coefficient corresponding to a
+vertex can be used only if the vertex is visited on the path.
+We now present the proof which will make this idea precise.
+Proof of Theorem 4. Consider the constraint Ktv(1 − yP
+v ) =
+0. It gives the following equivalence: yP
+v = 0 = ⇒ Ktv = 0
+for all t ∈ T i.e., the measurement at vertex v cannot be
+used in the estimator since it was not visited on the path
+P or equivalently, the column in K corresponding to the
+vertex v is zero. Thus, when taking a linear combination KY ,
+the measurements in Y corresponding to the zero columns
+can be dropped. If we denote YP ∈ R|P | as the subset of
+measurements corresponding to the visited vertices P , then
+we can rewrite the minimization as
+min
+n
+c(K) : Ktv(1 − yP
+v ) = 0, t ∈ T, v ∈ V
+o
+,
+= min
+K∈Rm×|P |
+E
+h
+(fT − KY P )′M(fT − KY P )
+i
+,
+= min
+K∈Rm×|P |
+trace
+
+M E
+h
+(fT − KY P )(fT − KY P )′
+i
+,
+(35)
+where the last line follows from the linearity of the trace and
+expectation and the fact that trace(AB) = trace( BA) for
+any conformable matrices A, B. The last step in the proof is
+an appropriate application of Lemma 2. Let x = fT ∈ Rm,
+y = YP ∈ R|P |. Then, the function h : Rm×|P | → Sm
++ in
+Lemma 2 is given by
+h(K) = E [(fT − KY P )(fT − KY P )′]
+= K(kP P + σ2I|P |)K ′ − kT P K ′ − Kk P T + kT T .
+(36)
+Now, let g : Sm
++ → R≥0 be the weighted matrix trace
+g(X) := trace(M X). (37)
+Then, applying Lemma 2 gives the optimal solution to (35) as
+K∗ = ΣxyΣ−1
+yy = kT P(kP P + σ2I|P |)−1 with value
+min
+K∈Rm×|P |
+trace
+
+M E
+h
+(fT − KY P )(fT − KY P )′
+i
+= trace
+
+M E
+h
+(fT − K∗YP )(fT − K∗YP )′
+i
+= trace(M¯kP
+T T) = PostVarT
+M(P ),
+(38)
+where the last equality follows from an application of Theo-
+rem 5 with X = P and Y = YP .
+Finally, we will show the minimization problem in the RHS
+of (20) is convex by showing c is convex and the equality
+constraints are affine. It is clear that for any fixed path P ,
+the constraint Ktv(1 − yP
+v ) = 0 is affine in K. Notice that
+c = g ◦ h is a composition of g and h. Using a composition
+theorem for convexity [56, Section 3.6.2], we have that c is
+convex since g is matrix non-decreasing (since M ⪰ 0) [56,
+Example 3.46] and h is convex [56, Example 3.49].
+B. Network Flow Formulation
+The IPP problem for active regression in Gaussian Processes
+(18) is formulated as the following mixed integer program:
+minimize
+K,y,{χi}r
+i=1
+tr
+ 
+M
+ 
+K(kVV + σ2In)K ′ − 2kT V K ′ + kT T
+
+subject toX
+e∈Einv
+χi
+e =
+X
+e∈Eoutv
+χi
+e ≤ 1, i ∈ [r], v ∈ V \ { si, ti}, (39)
+X
+e∈Ein
+ti
+χi
+e =
+X
+e∈Eoutsi
+χi
+e = 1, i ∈ [r], (40)
+X
+e∈Einsi
+χi
+e =
+X
+e∈Eout
+ti
+χi
+e = 0, i ∈ [r], (41)
+X
+e=(u,v)∈E:
+u,v∈S
+χi
+e ≤ |S| − 1, i ∈ [r], S ⊂ V \ { si, ti}, (42)
+yv ≥
+X
+e∈Einv
+χi
+e, i ∈ [r], v ∈ V \ ∪ r
+i=1{si, ti}, (43)
+yv ≤
+rX
+i=1
+X
+e∈Einv
+χi
+e, v ∈ V \ ∪ r
+i=1{si, ti} (44)
+Ktv (1 − yv) = 0, t ∈ T, v ∈ V \ ∪ r
+i=1{si, ti}, (45)
+A
+
+
+χ1
+...
+χr
+
+ ≤ b, i ∈ [r], (46)
+χi ∈ {0, 1}|E| , i ∈ [r], (47)
+y ∈ {0, 1}|V| , (48)
+K ∈ Rm×n, (49)
+where the covariance matrices across the test set T =
+{t1, . . . , tm} and vertices V = {v1, . . . , vn} are given by the
+kernel of the underlying Gaussian Process f ∼ GP(0, k) i.e.,
+kT T = (k(ti, tj))1≤i,j≤m ∈ Sm
++
+kT V = (k(ti, vj))1≤i≤m,1≤j≤n ∈ Rm×n
+kVV = (k(vi, vj))1≤i,j≤n ∈ Sn
++.
+(50)
+
+
+--- PAGE 8 ---
+8
+We start by introducing the decision variables χi ∈ {0, 1}|E|
+which represent the path of robot i in the graph where χi
+e = 1
+if edge e is traversed by robot i and 0 otherwise. The sets
+E in
+v := {(u, v) ∈ E} and E out
+v := {(v, u) ∈ E} represent the set
+of incoming and outgoing edges from vertex v. The constraints
+(39), (40), (41), (42) enforce the s-t path constraint for all
+robots using network flow techniques. Specifically, constraints
+(39) ensure that all vertices (except the start and target) have
+the in-degree equal to the out-degree which can be at most
+equal to 1 (if the vertex is visited). Then, (40) and (41) enforce
+the in-degree and out-degree constraints for the start and end
+nodes. The constraints in (42) prevent ensure no subtours are
+allowed i.e., on any subset of vertices of size k, the number
+of edges with both endpoints in that subset must be less than
+or equal to k − 1 (otherwise it would contain a cycle). We
+then introduce the decision variables y ∈ {0, 1}|V| to represent
+whether vertex v is visited (by at least one robot). Constraints
+(43) and (44) connect the edge decision variables to the vertex
+decision variables. Specifically, (43) ensures for every vertex
+v, if a robot i visits it i.e., there is an incoming edge to v, then
+yv must be set to 1. Next, (44) ensures that if no robots visit
+a vertex v, yv must be set to 0. Note that if no robots visit a
+vertex v, (43) gives yv ≥ 0 which is always true. Finally, the
+objective and constraint (45) follow from Theorem 4.
+The number of decision variables is r|E| + |V| + mn which
+is O(rn2 + mn) where m is the number of test points and
+n is the number of graph vertices. The constraint (45) can
+be implemented as an SOS Type 1 constraint [57]. However,
+the constraint set described by (42), which we refer to as the
+subtour constraints , is exponential in the number of vertices
+preventing its enumeration at the beginning. There are two
+standard techniques to deal with this issue: the Miller-Tucker-
+Zemlin (MTZ) formulation [58] or a lazy callback approach
+[59]. We evaluate both techniques in simulation.
+MTZ Formulation: This introduces extra variables to
+eliminate subtours and replaces (42) with new constraints.
+Specifically, for each i ∈ [r] and each vertex v ∈ V , we
+introduce the variables ai
+v ∈ R and the constraints
+ai
+si = 1, i ∈ [r]
+2 ≤ ai
+v ≤ n, v ∈ V \ { si}, i ∈ [r]
+ai
+u − ai
+v + 1 ≤ (n − 1)(1 − χi
+e), e = (u, v) ∈ E , i ∈ [r].
+(51)
+This is a well-known method for eliminating subtours and the
+reader is referred to [58] or [60] for more details.
+Lazy Callback: The alternative to the MTZ formulation is
+a lazy approach that follows the algorithm introduced in [59].
+First, the MIP is solved without the subtour constraints (42).
+When an integer solution is found, it is tested for feasibility
+i.e., does the solution contain any subtours? If the solution is
+feasible, it is optimal and the algorithm terminates. If not, the
+violated subtours of the form (42) are added to the constraint
+set and the resulting MIP is solved again. Note that at each
+iteration, finding subtours in the current solution is easy: it is
+sufficient to find a connected component in the subgraph given
+by the edges of the solution which does not include the start
+and end nodes s, t ∈ V . In the worst case, the algorithm would
+enumerate all the subtour inequality constraints described by
+(42), suggesting that this approach is impractical. Further, one
+needs to solve a MIP at each iteration, which in the worst
+case, requires an exponential number of leaves to explore
+in the branch and bound algorithm. However, in practice
+(Section V), one only requires a few inequalities to be added
+before arriving at an optimal solution. Note that this approach
+solves a sequence of MIPs, each differing only by a few
+linear inequalities (the violated subtour constraints). A naive
+implementation would involve the creation of a new branch
+and bound tree (to solve the MIP) each time a new set of
+inequalities are added, which is computationally inefficient.
+We implement a single tree solution using dynamic constraint
+generation, known in the optimization literature as a lazy
+constraint or a column generation method. Lazy constraints
+add constraints whenever an integer solution is found [61],
+saving the trouble of recreating the search tree each time the
+MIP needs to be resolved. This is straightforward to implement
+in modern solvers including G UROBI [62] and CPLEX [63].
+C. Efficient Warm Starts for Budgeted Paths
+In this section, we provide the details of the greedy al-
+gorithm used to warm start our MIP in the setting of path
+length constraints. This improves the computational speed in
+practice and in general, it is better to start the search with
+a high quality feasible solution yielding a good upper bound
+which helps prune large parts of the search tree. The greedy
+algorithm has strong empirical results when minimizing the
+trace (without the path constraints) and is a natural choice.
+The greedy algorithm for the point-to-point IPP problem
+differs from its rooted counterpart. In the rooted version, the
+next point that maximizes the marginal gain (normalized by the
+cost of the edge) is selected until the robot runs out of budget.
+However, this idea does not work in the point-to-point version
+since the robot must end up at the target node. We adapt the
+idea from [24] for the single robot case (Algorithm 1). Here,
+the algorithm finds an initial feasible path (Line 1) from start
+to target (for example, the shortest path) and greedily adds
+vertices to the tour that maximize the error reduction (Line
+8). To minimize the resulting path lengths, we use the 2-OPT
+heuristic [64, Section 21.3] (Line 7). The 2-OPT heuristic is a
+local search algorithm that attempts to improve the path using
+local modifications. Given a tour/path, it performs a series of
+vertex reordering operations that are valid and improve the
+path length. The extension to the multi-robot case follows
+the idea proposed in [34], where one plans multiple paths
+sequentially using the single robot greedy algorithm as a
+subroutine. Specifically, at iteration i, the path for robot i is
+planned using the single robot greedy algorithm where the
+vertices visited by robots 1, . . . , i−1 are added to the collected
+measurement set for robot i (so that there is no benefit for
+robot i to visit a previously visited vertex).
+V. N UMERICAL RESULTS
+We demonstrate the effectiveness of our approach on several
+numerical experiments. First, we discuss how our approach
+
+
+--- PAGE 9 ---
+9
+Algorithm 1: SINGLE ROBOT GREEDY
+Input: Graph G = (V, E, ℓ), budget B, start node s,
+target node t, visited locations S ⊂ V
+Output: s-t path P
+1 P ∗ ← INITIAL FEASIBLE PATH(s, t)
+2 do
+3 P ← P ∗
+4 best ← 0
+5 P ∗ ← null
+6 for v ∈ V do
+7 P ′ ← 2-OPT (P ∪ S ∪ {v})
+8 margin ← PostVarT
+M (P ∪S)−PostVarT
+M (P ′∪S)
+Cost(P ′)−Cost(P )
+9 if margin > best and Cost(P’) ≤ B then
+10 best ← margin
+11 P ∗ ← P ′
+12 while P ∗ ̸= null
+13 return P
+can be used in real world settings using an illustrative ex-
+ample (Section V-A). Second, we present an analysis on
+randomly generated instances to benchmark the MIP against
+the commonly used greedy algorithm (Section V-B). Finally,
+we show how our approach can be used in a receding horizon
+manner when the assumption of a known GP model is relaxed
+(Section V-C). We use GUROBI 11.0 (free for academic use) on
+a computer with 16GB RAM and an AMD Ryzen 7 processor.
+A. Illustrative Example: Elevation Mapping on Mt. St. Helens
+We begin with a qualitative example on an elevation map-
+ping dataset for Mount St. Helens in Washington, USA. Robot
+terrain mapping using GPs have been considered before [65]
+and the preprocessed data is publicly available 2 [66].
+The input data consists of 2D coordinates and the corre-
+sponding measurements are the elevation values. We select a
+subset of the data to perform GP model selection. Specifically,
+we consider the squared exponential kernel and estimate its
+hyperparameters by maximizing the marginal likelihood of the
+data (see [49, Chapter 5] for details). The graph vertices and
+test set are selected to be a subset of the training input data
+and test input data respectively. Each vertex is connected to
+its four nearest neighbours with the edge weights given by the
+Euclidean distance. Figure 2a shows the graph (blue vertices,
+black edges) and the test set (green circles). The robot plans
+a path from start (red square) to target (blue diamond) to
+minimize the expected estimation error on the test set.
+The plot in Figure 2a shows the estimated elevation map as
+well as the empirical root mean squared error (RMSE) at the
+test locations if the robot had collected measurements at all
+the vertices. The RMSE is the average squared error computed
+using the actual dataset measurements versus the expected
+squared error in the objective function for IPP. Under the
+specified GP model, this estimate (contour plot in Figure 2a),
+with an RMSE of 242 feet, is the best any feasible solution
+2github.com/Weizhe-Chen/attentive_kernels
+to the IPP problem can hope to achieve. A typical solution to
+IPP will not visit all graph vertices due to resource constraints
+resulting in higher RMSE as we will see below.
+Figure 2b shows the optimal planned path for a single robot
+under a path length constraint. The plot shows the estimated
+elevation map resulting from the measurements collected on
+the path vertices, which achieves an RMSE of 685 feet. Due
+to the budget constraint, the RMSE is nearly 2.8 times worse
+than if the robot visited all locations. Note that visiting the top-
+right region in Figure 2b would yield a significant reduction
+in error due to the presence of multiple test points (green
+circles). However, the robot is unable to visit that region and
+yet, the estimated map in that region seems visually accurate
+when compared to Figure 2a. This is because the variables
+in this GP are highly correlated. Thus, measurements give
+reasonable information about points that are further away and
+since the robot takes measurements that are somewhat close to
+test points in this region, the estimates are moderately accurate.
+On the other hand, if the closest measurement to a test location
+is very far away, then there is no hope for a good estimate. This
+is seen in the lower half region of the plot in Figure 2b which
+is unexplored by the robot. As a result, the robot predicts the
+elevation values to be close to the maximum value whereas the
+best estimates are closer to the minimum as seen in Figure 2a.
+Our approach also handles multiple robots planning bud-
+geted paths with distinct start and target vertices as shown in
+Figure 2c. The addition of a second robot allows for higher
+exploration resulting in a more accurate map when compared
+to the single robot setting in Figure 2b as evidenced by the
+RMSE of 351 feet. By visiting less than half the number of
+graph vertices, the multi-robot achieves an error 1.45 times
+worse than if it had collected all the data as in Figure 2a.
+Here, we see that the paths are significantly different from the
+single robot case. Thus, even if one has a near-optimal single
+robot planner, it may not be sufficient to generate near-optimal
+plans in the multi-robot setting, motivating the need to plan
+jointly for multiple robots such as the formulated MIP.
+B. Analysis of Random Instances
+In this section, we provide numerical results showing that
+i) optimally solving the proposed MIP yields significant im-
+provements in solution quality over a greedy baseline, and
+ii) we can achieve a practical runtime for moderate problem
+instances. To this end, we present a statistical analysis of al-
+gorithm performance on the well-studied problem of planning
+budgeted paths. The baseline algorithm we compare against
+is the greedy approach described in Section IV-C, which is
+popular in orienteering and IPP. As discussed in Section IV-B,
+there are two ways to implement the subtour constraints: the
+MTZ formulation and the lazy callbacks. Further, we also
+investigate the role of warm starting the MIP using the greedy
+solutions. Thus, we evaluate the performance of the following
+four approaches: Lazy - Warm , Lazy - No Warm , MTZ
+- Warm , and MTZ - No Warm . As the names suggest, these
+implement the lazy callbacks and MTZ methods for subtour
+elimination with and without the greedy warm starts. We will
+see that MTZ - Warm is the preferred approach, both in terms
+
+
+--- PAGE 10 ---
+10
+(a) The plot shows the RMSE and estimated map
+using measurements at all vertices. This is the
+best any IPP feasible solution can achieve.
+(b) The optimal single robot path. The robot
+cannot visit all vertices due to budget constraints
+and the resulting map estimate is inaccurate.
+(c) The planned paths for two budget constrained
+robots. The addition of another robot improves
+the estimation quality significantly.
+Fig. 2: Elevation mapping on Mount St. Helens. The robots plan budgeted paths from start (red square) to target (blue diamond)
+on the graph vertices (blue circles) with the goal of minimizing the expected estimation error on the test points (green circles).
+of solution quality and runtime, on larger instances whereas
+Lazy - Warm finds optimal solutions on smaller instances
+more quickly. We measure the performance of each algorithm
+by the expected estimation error and the cost of an algorithm
+by its runtime in seconds. We set a timeout of 120 seconds
+and return the best solution found in that time frame.
+Instance Setup: The instances for the budgeted path problem
+are constructed as follows. The environment we consider is a
+50×50 square. We sample m points uniformly at random in the
+square to generate the test set T . We construct a probabilistic
+roadmap with n vertices, connection factor k, and weights
+given by the Euclidean distance. The robots must traverse this
+graph with path length budget B. We first solve 50 instances on
+a nominal set of parameters: number of graph vertices n = 40,
+number of test points m = 20, connection factor k = 3, budget
+B = 100, and number of robots r = 1. Then, we solve five
+other batches of problems where in each batch, a different set
+of parameters is increased by a factor of 3. Note that we run
+50 instances for each batch setting. These batches are large
+graphs (n from 40 to 120), high connectivity ( k from 3 to 9),
+large budgets (B from 100 to 300), large test sets ( m from 20
+to 60), and multiple robots ( r from 1 to 3).
+We run our simulations using two widely used kernels in
+GP regression [49]: the squared exponential with lengthscale
+L = 5, signal standard deviation σ0 = 100 and the Matern 3/2
+kernel with lengthscale L = 5. Further, we assume the mea-
+surements are corrupted with zero mean noise and standard
+deviation σ = 0.1. Note that the parameter L roughly measures
+how quickly the function changes as the distance increases i.e.,
+as L increases, the function values at points further apart are
+correlated. To give some intuition for these parameters choices,
+one would have to sample at a distance of 4.13 units from a
+test point to reduce the associated expected squared estimation
+error by ≈ 50% when using the squared exponential kernel in
+the environment described above. Note that if the length scale
+parameter L is close to zero, measurements would yield very
+little information about the function values at the test points
+which is not an interesting setup. On the other hand, if L is
+very large, most feasible paths yield good solutions since a few
+measurements will suffice to give good estimation quality. As
+a result, we select an approximate middle ground where L is
+neither too high nor too low. Finally, the parameter σ2
+0 is a
+scaling factor and the measurement noise variance σ2 impacts
+the reliability of each measurement: higher variance implies a
+noisier measurement which in turn implies lower reduction in
+expected estimation error.
+We plot the relative performance with respect to the greedy
+algorithm as well as the absolute runtimes for both kernels in
+Figure 3. We discuss the following observations.
+Improved Solution Quality over Greedy: In Figure 3a,
+we observe significant improvements in solution quality using
+the MIP over the greedy algorithm for the squared exponential
+kernel. Specifically, the best performing MIP exhibits the fol-
+lowing approximate median improvements: 12% for nominal
+(Lazy - Warm ), 11.1% (Lazy - Warm ) for large test sets,
+14.6% (MTZ - Warm ) for high connectivity, 16.3% (MTZ -
+Warm) for large graphs, 28.2% (Lazy - Warm ) for multiple
+robots, and 50.8% (Lazy - Warm ) for large budgets. In the
+
+
+--- PAGE 11 ---
+11
+(a) MIP Performance - Squared Exponential Kernel
+ (b) MIP Runtime - Squared Exponential Kernel
+(c) MIP Performance - Matern Kernel
+ (d) MIP Runtime - Matern Kernel
+Fig. 3: The analysis of MIP solution quality and runtime over different batch settings for two kernels: squared exponential and
+Matern. We run each algorithm on 50 different instances per batch setting and record the solution and the runtime. (a) and
+(c) show the relative improvement in MIP solution quality over the greedy approach. (b) and (d) show the MIP runtime (log
+scale) across different batch settings.
+
+
+--- PAGE 12 ---
+12
+case of the Matern kernel (Figure 3c), the median improve-
+ments are: 8.7% for nominal (Lazy - Warm ), 7.2% for large
+test sets ( MTZ - Warm ), 9% for high connectivity ( MTZ -
+Warm), 12.8% for large graphs ( MTZ - Warm ), 17.2% for
+multiple robots ( MTZ - Warm ), and 36% for large budgets
+(MTZ - Warm ). The sub-optimality of the greedy algorithm
+for single and multi-robot planning is apparent in the batches
+of multiple robots and large budgets. The drastic performance
+improvement in large budgets is interesting. When the budget
+is low B = 100, the optimal path is not very different from the
+shortest path between the start and target nodes (which is used
+to provide an initial feasible solution to greedy). This is the
+reason for the minor improvements in the batches apart from
+large budgets. However, for larger budgets, the optimal paths
+are quite different from the shortest path, leading to much
+lower expected estimation errors. Of course, one could use
+different initial feasible solutions for greedy but it is not clear
+which scheme would yield the best performance. Finally, MTZ
+- Warm is preferred slightly over Lazy - Warm due to the
+gap in solution quality on large graphs for Matern kernels
+(Figure 3c) and similar performance elsewhere.
+Importance of Warm Starts: We find that warm starts
+are crucial to finding high quality solutions, especially in the
+large graph and multiple robot setting. In Figures 3a and 3c,
+we see multiple instances of negative relative improvement:
+Lazy - No Warm on high connectivity, large graphs, and
+multiple robots in Figure 3a, MTZ - No Warm on nominal
+and large test sets (in addition to high connectivity, large
+graphs, and multiple robots) in Figure 3c. On these instances,
+a negative relative improvement implies the best returned
+solutions were of worse quality than greedy. In contrast, warm
+starting enables the solver to find better quality solutions as
+evidenced by the improvement on large graphs in Figure 3a
+and on multiple robots in both Figures 3a and 3c.
+Efficient Runtimes: We have established that computing
+solutions with the MIP leads to a substantial improvement
+in solution quality over the greedy algorithm. This naturally
+leads to the question: how long does it take to find these
+optimal/sub-optimal solutions? Note that the greedy algorithm
+computes solutions in under a second making it extremely
+efficient. In Figure 3b, we observe that the median runtimes
+(in seconds) of Lazy - Warm are as follows: 1.8 (nominal),
+12.2 (large test sets), 120 (high connectivity, large graphs),
+13.6 (multiple robots), and 2.8 (large budgets). For the Matern
+kernel (Figure 3d), the median runtimes are: 1.9 (nominal),
+15.7 (large test sets), 108 (high connectivity), 120 (large
+graphs), 13.6 (multiple robots), and 2.7 (large budgets). These
+results are encouraging since the majority of the instances
+are solved to optimality (recall the timeout is 120 seconds).
+Further, Lazy - Warm has faster runtimes compared to MTZ
+- Warm especially in the case of multiple robots and large
+budget. The challenging instances are on high connectivity
+and large graphs where the median runtimes are 120 seconds
+indicating time outs. This does not come as a surprise as
+the number of MIP decision variables scales linearly with the
+number of edges as well as the number of vertices increasing
+the time required to find optimal solutions. In any case, we
+dig deeper and investigate the relationship between solution
+quality and runtime below on large graphs below.
+Solution Quality vs Runtime: We study the quality of
+returned MIP solutions (in terms of relative improvement
+over greedy) as a function of its runtime on large graphs.
+This setting was particularly challenging for the MIP when
+the timeouts were set to 120 seconds in the analysis above.
+We aim to understand if increasing the timeout will yield
+significantly higher quality solutions over the greedy algo-
+rithm. On each generated problem instance, the MIPs are
+progressively timed out at 60 second intervals and the returned
+solutions at each interval are recorded. We consider three
+budget settings: low (B = 100), moderate (B = 150), and high
+(B = 200 ). We generate 50 instances for each budget with
+the other parameters matching the large graph batch setting
+(as described at the beginning of this section) and report the
+results in Figure 4. We observe the following. First, we verify
+that increasing the timeout does indeed return higher quality
+solutions. The median improvement in performance goes up
+from 10.7% to 17.4% (Lazy - Warm ) and 20.2% to 20.8%
+(MTZ - Warm ) on low budgets, 3.5% to 40.6% (Lazy -
+Warm) and 40.3% to 43.9% (MTZ - Warm ) on moderate
+budgets, and 0% to 55% (Lazy - Warm ) and 53.4% to
+58.2% (MTZ - Warm ) on large budgets. Second, MTZ -
+Warm obtains better solutions than Lazy - Warm suggesting
+that on large instances, the MTZ formulation is preferred.
+The interesting fact here is that most of the performance
+increase is accomplished within the first 60 seconds forMTZ -
+Warm. Thus, the MIP would be useful in situations where the
+robot can afford to spend additional computational resources
+to obtain higher quality solutions (anytime property of MIPs).
+C. Average Temperature Mapping with Misspecified GPs
+The assumption of a GP model with known hyperparameters
+is likely to be violated in practice. In this section, we show
+that our approach can be implemented in a receding horizon
+fashion even when this assumption is relaxed. We demonstrate
+this in an application of mapping the average temperature
+in a set of regions using the weighted trace objective. We
+consider two resource constrained unmanned ground vehicles
+(UGV) that collect temperature measurements with the goal
+of estimating the average temperature in four regions.
+Robot Dynamics: The UGVs have differential drive dynam-
+ics discretized over a sampling period τ to yield
+
+
+x1
+t+1
+x2
+t+1
+θt+1
+
+ =
+
+
+x1
+t
+x2
+t
+θt
+
+ +
+
+
+
+
+
+τ vcos
+ 
+θt + τ ω
+2
+
+τ vsin
+ 
+θt + τ ω
+2
+
+τ ω
+
+ , |τ ω| < 10−3
+
+
+v
+ω (sin(θt + τ ω) − sin θt)
+v
+ω (cos θt − cos(θt + τ ω))
+τ ω
+
+ , else.
+(52)
+Graph Generation : Given the state of the robot team at
+each time step, the traversable graph is built sequentially (for
+each robot) using an information gathering algorithm known
+as reduced value iteration (RVI) [39] over a finite horizon. The
+control set available to the first and second UGVs are {(v, ω) :
+v ∈ { 1, 5}, ω ∈ { 0, ±π/2}} (slow, restricted) and {(v, ω) :
+
+
+--- PAGE 13 ---
+13
+(a) Low Budget
+ (b) Moderate Budget
+ (c) Large Budget
+Fig. 4: The relative performance of the MIP on large graphs with varying budgets (low, moderate, large). Each plot shows the
+statistics of the relative improvement in solution quality over greedy as a function of the MIP timeout (in seconds).
+v ∈ { 3, 8}, ω ∈ { 0, ±π/2, ±π}} (fast, flexible) respectively.
+We set a free target node by introducing a dummy vertex to
+which all leaf nodes in the RVI tree are connected with zero
+edge cost. An example of a search tree is shown in Figure 5a.
+Costs & Constraints : Each edge in the graph is assigned a
+cost based on the associated control action and environment
+state of its incident vertices. Specifically, if a robot executes
+a control action u to go from vertex location x to y, then the
+cost of the edge ℓ(x, y) = cctrl(u)+0 .5 · cstate(x)+0 .5 · cstate(y)
+(Table I) The state costs are multiplied by three in the muddy
+region. The robots are given a total cost B = 75.
+GP Model : The unknown function is sampled from a GP
+with constant mean and an ARD kernel [49] having parameters
+σ0 = 1 , σ = 0 .1, and L = [5 , 8] (one lengthscale for each
+dimension). For simplicity, we assume that only L is unknown.
+The robots collect noisy measurements and estimate L online.
+The lengthscales parameters are estimated by maximizing the
+marginal likelihood [49, Chap. 5]. We also relax the Gaussian
+noise assumption by corrupting each measurement using a
+zero-mean uniform noise distribution instead. We run 20 trials
+where each trial, a function is sampled from the GP prior and
+the robots are placed uniformly at random in the environment.
+Average Temperature Prediction: The test set is divided into
+four regions in the environment with mi points in region i
+as shown in Figure 5a. The goal is to minimize the sum
+of average errors in each of these regions. As described in
+Remark 3, this can be represented by the matrix
+C =
+
+
+1
+m1
+1m1 0 0 0
+0 1
+m2
+1m2 0 0
+0 0 1
+m3
+1m3 0
+0 0 0 1
+m4
+1m4
+
+ ∈ R4×m.
+(53)
+The objective is to minimize the weighted trace where the
+weight is M = C ′C.
+We implement our algorithm in a receding horizon manner.
+The UGVs plan paths on the search graph using the best
+estimate of the lengthscale parameters. Then, the first edge
+for each robot is traversed and the associated noisy measure-
+ment is collected. The model parameters are updated using
+the collected measurements and the procedure repeats until
+the resource budgets have been exhausted. For example, in
+Figure 5a, we visualize the search graph generated during
+online planning and the executed paths. We emphasize that
+the optimal plans are computed with respect to the estimated
+model and not the true model . Note that one can implement
+the greedy algorithm in a receding horizon manner proceeding
+sequentially through the robots. We compare the empirical root
+mean squared error resulting from the MIP as well as greedy
+in Figure 6a. We see that the MIP obtains a lower RMSE
+over time compared to the greedy algorithm. This shows us
+that planning optimally even with imperfect models can be
+useful over using the greedy heuristic. In order to replan
+quickly, we set a timeout of 5 seconds for the solver and report
+the suboptimality of the solutions via the gap to the optimal
+solution in Figure 6b. The MIP gap provides an upper bound
+on the relative optimality of the returned solution. We see
+that the average value of the gap does not exceed 5% in this
+experiment. Note that the greedy algorithm does not provide
+any bounds on its performance.
+VI. C ONCLUSIONS , EXTENSIONS , AND OPEN PROBLEMS
+Conclusions: In this paper we proposed the first compu-
+tationally tractable MIP for IPP in GPs. Our approach was
+rooted in exploiting the optimality of the GP posterior mean
+for matrix non-decreasing functions of the expected squared
+estimation error which enabled the formulation of the resulting
+MIP. Using standard network flow techniques, our approach
+was also able to handle typical routing constraints that arise
+in IPP. While the runtimes of MIP are generally concerning,
+we showed in simulation that the proposed MIPs can be
+solved to optimality in several settings (high connectivity, large
+test sets, multiple robots, large budgets) and when terminated
+early, return solutions of significantly higher quality than the
+commonly used greedy algorithm. Our work is a first step
+towards exact algorithms, an unexplored avenue in IPP, and
+we believe there are many open questions to be answered.
+Extensions and Open Problems : One of the limitations of
+our work is that we have assumed the GP hyperparameters
+are known exactly. However, this is a strong assumption that
+may be violated in practice since the hyperparameters are
+learnt from the collected measurements. While one can use
+offline planners in-the-loop (Section V-C), the guarantees of
+
+
+--- PAGE 14 ---
+14
+Control Costs with Input u = (v, w)
+(1,0) (3,0) (5,0) (8,0) (1, ±π/2) (3, ±π/2) (5, ±π/2) (8, ±π/2) (3, ±π) (8 , ±π)
+0 1 1 1 1 2 2 3 3 4
+TABLE I: Control Costs for Differential Drive UGVs
+muddy region
+(a) Initial: T = 1
+muddy region (b) Midway: T = 4
+muddy region (c) Final: T = 8
+Fig. 5: An example of online planning for differential drive robots to minimize the average error on the test set (magenta
+squares). The plots show the search graphs generated during online receding horizon planning on which the robots plan optimal
+paths. The robots traverse the first planned edge, collect data, update the GP model, and repeat until the budget is exhausted.
+0 1 2 3 4 5 6 7
+timestep
+1.00
+1.25
+1.50
+1.75
+2.00
+2.25
+2.50
+2.75
+RMSE
+MIP Greedy
+(a) RMSE
+0 1 2 3 4 5 6 7
+timestep
+0
+1
+2
+3
+4
+5
+gap (%) (b) MIP Gap (%)
+Fig. 6: Simulation results on 20 random instances of online temperature mapping. Left: The RMSE resulting from the MIP and
+greedy algorithm is plotted over time. Right: The MIP has a 5 second timeout and the gap to the optimal solution is shown.
+optimality on the error are now lost. One alternative is an
+adaptive algorithm where the decisions depends on the data
+collected thus far. It would be interesting to characterize the
+benefit of adaptivity over the optimal offline algorithm.
+The strength of MIPs is highly dependent on their for-
+mulation. In this paper, we used the SOS Type-1 constraint
+to model the relationship between a visited vertex and its
+associated coefficient in the linear estimator. These are fre-
+quently recast as big-M constraints which are known to yield
+weak formulations leading to long solve times in practice.
+There are other ways to model this relationship, most notably
+the perspective reformulation [67] which has been exploited
+for high dimensional sparse regression [48]. Given the close
+connection of IPP to sparse regression, we believe this would
+be an interesting direction to pursue which could potentially
+yield faster runtimes. Further, the relaxations of the MIPs
+could be used to generate approximate solutions quickly via
+convex optimization.
+Since the IPP problem is NP-hard, it would be useful to
+characterize the class of problem instances for which there
+
+
+--- PAGE 15 ---
+15
+exist polynomial-time approximation algorithms. Currently,
+our work provides a framework to compute optimal solutions
+(with no guarantees on running time) but we can neither
+characterize the difficulty of problem instances nor provide
+a priori approximation guarantees. For example, when the
+variables in the underlying GP are uncorrelated and the test set
+coincides with the graph vertices, we recover the orienteering
+problem which has known approximation algorithms [68].
+REFERENCES
+[1] R. N. Smith, M. Schwager, S. L. Smith, B. H. Jones, D. Rus, and
+G. S. Sukhatme, “Persistent Ocean Monitoring with Underwater Gliders:
+Adapting Sampling Resolution,” Journal of Field Robotics , 2011.
+[2] J. Das, F. Py, J. B. Harvey, J. P. Ryan, A. Gellene, R. Graham,
+D. A. Caron, K. Rajan, and G. S. Sukhatme, “Data-driven Robotic
+Sampling for Marine Ecosystem Monitoring,” The International Journal
+of Robotics Research , 2015.
+[3] G. Hitz, E. Galceran, M.- `E. Garneau, F. Pomerleau, and R. Siegwart,
+“Adaptive Continuous-Space Informative Path Planning for Online En-
+vironmental Monitoring,” Journal of Field Robotics , 2017.
+[4] K.-C. Ma, L. Liu, H. K. Heidarsson, and G. S. Sukhatme, “Data-driven
+Learning and Planning for Environmental Sampling,” Journal of Field
+Robotics, 2018.
+[5] S. McCammon, G. Marcon dos Santos, M. Frantz, T. P. Welch, G. Best,
+R. K. Shearman, J. D. Nash, J. A. Barth, J. A. Adams, and G. A.
+Hollinger, “Ocean Front Detection and Tracking using a Team of
+Heterogeneous Marine Vehicles,” Journal of Field Robotics , 2021.
+[6] P. Stankiewicz, Y . T. Tan, and M. Kobilarov, “Adaptive Sampling with
+an Autonomous Underwater Vehicle in Static Marine Environments,”
+Journal of Field Robotics , 2021.
+[7] J. Yu, M. Schwager, and D. Rus, “Correlated Orienteering Problem and
+its Application to Persistent Monitoring Tasks,” IEEE Transactions on
+Robotics, 2016.
+[8] V . Suryan and P. Tokekar, “Learning a Spatial Field in Minimum Time
+with a Team of Robots,” IEEE Transactions on Robotics , 2020.
+[9] S. Dutta, N. Wilde, P. Tokekar, and S. L. Smith, “Approximation Algo-
+rithms for Robot Tours in Random Fields with Guaranteed Estimation
+Accuracy,” in Int. Conf. on Robotics and Automation (ICRA) , 2023.
+[10] X. Lan and M. Schwager, “Rapidly Exploring Random Cycles: Persis-
+tent Estimation of Spatiotemporal Fields with Multiple Sensing Robots,”
+IEEE Transactions on Robotics , 2016.
+[11] B. Schlotfeldt, D. Thakur, N. Atanasov, V . Kumar, and G. J. Pappas,
+“Anytime Planning for Decentralized Multirobot Active Information
+Gathering,” IEEE Robotics and Automation Letters , 2018.
+[12] X. Cai, B. Schlotfeldt, K. Khosoussi, N. Atanasov, G. J. Pappas, and
+J. P. How, “Energy-aware, Collision-free Information Gathering for
+Heterogeneous Robot Teams,” Trans. on Robotics , vol. 39, no. 4, pp.
+2585–2602, 2023.
+[13] Tzoumas, Vasileios and Jadbabaie, Ali and Pappas, George J, “Sensor
+Placement for Optimal Kalman Filtering: Fundamental Limits, Submod-
+ularity, and Algorithms,” in American Control Conference (ACC), 2016.
+[14] L. F. Chamon, G. J. Pappas, and A. Ribeiro, “Approximate Super-
+modularity of Kalman Filter Sensor Selection,” IEEE Transactions on
+Automatic Control, 2020.
+[15] S. Dutta, N. Wilde, and S. L. Smith, “A Unified Approach to Optimally
+Solving Sensor Scheduling and Sensor Selection Problems in Kalman
+Filtering,” Conference on Decision and Control (CDC), 2023, to appear.
+[16] B. L. Golden, L. Levy, and R. V ohra, “The Orienteering Problem,”Naval
+Research Logistics, 1987.
+[17] S. Dutta, N. Wilde, and S. L. Smith, “Informative Path Planning in
+Random Fields via Mixed Integer Programming,” in 61st Conference
+on Decision and Control (CDC) , 2022.
+[18] C. Chekuri and M. Pal, “A Recursive Greedy Algorithm for Walks in
+Directed Graphs,” in Symp. on Found. of Comp. Sci. (FOCS) , 2005.
+[19] A. Singh, A. Krause, C. Guestrin, and W. J. Kaiser, “Efficient Informa-
+tive Sensing using Multiple Robots,” Journal of Artificial Intelligence
+Research, 2009.
+[20] J. Binney, A. Krause, and G. S. Sukhatme, “Informative Path Planning
+for an Autonomous Underwater Vehicle,” in International Conference
+on Robotics and Automation (ICRA) , 2010.
+[21] ——, “Optimizing Waypoints for Monitoring Spatiotemporal Phenom-
+ena,” The International Journal of Robotics Research , 2013.
+[22] A. Meliou, A. Krause, C. Guestrin, and J. M. Hellerstein, “Nonmyopic
+Informative Path Planning in Spatio-temporal Models,” in AAAI, 2007.
+[23] H. Zhang and Y . V orobeychik, “Submodular Optimization with Routing
+Constraints,” in AAAI Conference on Artificial Intelligence , 2016.
+[24] Z. Friggstad, S. Gollapudi, K. Kollias, T. Sarlos, C. Swamy, and
+A. Tomkins, “Orienteering Algorithms for Generating Travel Itineraries,”
+in International Conference on Web Search and Data Mining , 2018.
+[25] A. Krause, A. Singh, and C. Guestrin, “Near-Optimal Sensor Placements
+in Gaussian Processes: Theory, Efficient algorithms and Empirical
+Studies.” Journal of Machine Learning Research , 2008.
+[26] A. Das and D. Kempe, “Algorithms for Subset Selection in Linear
+Regression,” in ACM Symposium on Theory of Computing , 2008.
+[27] J. Binney and G. S. Sukhatme, “Branch and Bound for Informative Path
+Planning,” in Int. Conf. on Robotics and Automation (ICRA) , 2012.
+[28] A. Gunawan, H. C. Lau, and P. Vansteenwegen, “Orienteering Problem:
+A Survey of Recent Variants, Solution Approaches and Applications,”
+European Journal of Operational Research , 2016.
+[29] J. Ott, M. J. Kochenderfer, and S. Boyd, “Approximate Sequential
+Optimization for Informative Path Planning,” Robotics and Autonomous
+Systems, vol. 182, p. 104814, 2024.
+[30] M. Popovi ´c, T. Vidal-Calleja, G. Hitz, I. Sa, R. Siegwart, and J. Nieto,
+“Multiresolution Mapping and Informative path Planning for Uav-based
+Terrain Monitoring,” in 2017 IEEE/RSJ International Conference on
+Intelligent Robots and Systems (IROS) , 2017.
+[31] A. A. Meera, M. Popovi ´c, A. Millane, and R. Siegwart, “Obstacle-aware
+Adaptive Informative Path Planning for Uav-based Target Search,” in
+International Conference on Robotics and Automation (ICRA) , 2019.
+[32] M. Popovi ´c, T. Vidal-Calleja, G. Hitz, J. J. Chung, I. Sa, R. Siegwart,
+and J. Nieto, “An Informative Path Planning Framework for UA V-based
+Terrain Monitoring,” Autonomous Robots, 2020.
+[33] M. Popovi ´c, T. Vidal-Calleja, J. J. Chung, J. Nieto, and R. Siegwart,
+“Informative Path Planning for Active Field Mapping under Localiza-
+tion Uncertainty,” in IEEE International Conference on Robotics and
+Automation (ICRA), 2020.
+[34] A. Blum, S. Chawla, D. R. Karger, T. Lane, A. Meyerson,
+and M. Minkoff, “Approximation Algorithms for Orienteering and
+Discounted-Reward TSP,” SIAM Journal on Computing , 2007.
+[35] N. Atanasov, J. Le Ny, K. Daniilidis, and G. J. Pappas, “Decentralized
+Active Information Acquisition: Theory and Application to Multi-
+Robot SLAM,” in International Conference on Robotics and Automation
+(ICRA), 2015.
+[36] M. Corah and N. Michael, “Distributed Matroid-Constrained Submod-
+ular Maximization for Multi-Robot Exploration: Theory and Practice,”
+Autonomous Robots, 2019.
+[37] I.-M. Chao, B. L. Golden, and E. A. Wasil, “The Team Orienteering
+Problem,” European Journal of Operational Research , 1996.
+[38] P. Tokekar, J. Vander Hook, D. Mulla, and V . Isler, “Sensor Planning for
+a Symbiotic UA V and UGV System for Precision Agriculture,” IEEE
+Transactions on Robotics , 2016.
+[39] N. Atanasov, J. Le Ny, K. Daniilidis, and G. J. Pappas, “Information
+acquisition with sensing robots: Algorithms and error bounds,” in Int.
+Conf. on Robotics and Automation . IEEE, 2014, pp. 6447–6454.
+[40] Kantaros, Yiannis and Schlotfeldt, Brent and Atanasov, Nikolay and
+Pappas, George J, “Sampling-based Planning for Non-Myopic Multi-
+Robot Information Gathering,” Autonomous Robots, vol. 45, no. 7, pp.
+1029–1046, 2021.
+[41] J. Le Ny and G. J. Pappas, “On Trajectory Optimization for Active
+Sensing in Gaussian Process Models,” in Conf. on Decision & Control
+(CDC) and Chinese Control Conf. IEEE, 2009, pp. 6286–6292.
+[42] M. Tzes, N. Bousias, E. Chatzipantazis, and G. J. Pappas, “Graph Neural
+Networks for Multi-Robot Active Information Acquisition,” in Int. Conf.
+on Robotics and Automation . IEEE, 2023, pp. 3497–3503.
+[43] M. Tzes, Y . Kantaros, and G. J. Pappas, “Distributed Sampling-based
+Planning for Non-Myopic Active Information Gathering,” in Int. Conf.
+on Intelligent Robots and Systems . IEEE, 2021, pp. 5872–5877.
+[44] B. K. Natarajan, “Sparse Approximate Solutions to Linear Systems,”
+SIAM Journal on Computing , 1995.
+[45] D. Bertsimas, A. King, and R. Mazumder, “Best Subset Selection via a
+Modern Optimization Lens,” The Annals of Statistics , 2016.
+[46] D. Bertsimas and B. Van Parys, “Sparse High-Dimensional Regression:
+Exact Scalable Algorithms and Phase Transitions,” The Annals of
+Statistics, 2020.
+[47] D. Bertsimas, J. Pauphilet, and B. Van Parys, “Sparse regression:
+Scalable algorithms and empirical performance,” Statistical Science ,
+2020.
+
+
+--- PAGE 16 ---
+16
+[48] H. Hazimeh, R. Mazumder, and A. Saab, “Sparse Regression at Scale:
+Branch-and-Bound Rooted in First-Order Optimization,” Mathematical
+Programming, 2022.
+[49] C. K. Williams and C. E. Rasmussen, Gaussian Processes for Machine
+Learning. MIT Press Cambridge, MA, 2006.
+[50] B. D. Anderson and J. B. Moore, Optimal Filtering. Courier Corpora-
+tion, 2012.
+[51] T. Kailath, A. H. Sayed, and B. Hassibi, Linear Estimation. Prentice
+Hall, 2000.
+[52] M. Kanagawa, P. Hennig, D. Sejdinovic, and B. K. Sriperumbudur,
+“Gaussian Processes and Kernel Methods: A Review on Connections
+and Equivalences,” arXiv preprint arXiv:1807.02582 , 2018.
+[53] W. Neiswanger and A. Ramdas, “Uncertainty Quantification using Mar-
+tingales for Misspecified Gaussian Processes,” in Algorithmic learning
+theory. PMLR, 2021, pp. 963–982.
+[54] T. Beckers, J. Umlauft, and S. Hirche, “Mean square prediction error of
+misspecified Gaussian process models,” in IEEE Conf. on Decision and
+Control (CDC). IEEE, 2018, pp. 1162–1167.
+[55] N. Cressie, Statistics for Spatial Data . John Wiley & Sons, 2015.
+[56] S. P. Boyd and L. Vandenberghe, Convex Optimization . Cambridge
+University Press, 2004.
+[57] D. Bertsimas and R. Weismantel, Optimization Over Integers. Dynamic
+Ideas Belmont, 2005.
+[58] C. E. Miller, A. W. Tucker, and R. A. Zemlin, “Integer Programming
+Formulation of Traveling Salesman Problems,” Journal of the ACM
+(JACM), 1960.
+[59] P. Miliotis, “Using Cutting Planes to Solve the Symmetric Travelling
+Salesman Problem,” Mathematical Programming, 1978.
+[60] G. Pataki, “Teaching Integer Programming Formulations using the
+Traveling Salesman Problem,” SIAM review, 2003.
+[61] C. Barnhart, E. L. Johnson, G. L. Nemhauser, M. W. Savelsbergh, and
+P. H. Vance, “Branch-and-price: Column Generation for Solving Huge
+Integer Programs,” Operations Research, 1998.
+[62] Gurobi Optimization, LLC, “Gurobi Optimizer Reference Manual,”
+2023. [Online]. Available: https://www.gurobi.com
+[63] I. I. Cplex, “V12. 1: User’s Manual for CPLEX,” International Business
+Machines Corporation, 2009.
+[64] B. H. Korte and J. Vygen, Combinatorial Optimization. Springer, 2011.
+[65] S. Vasudevan, F. Ramos, E. Nettleton, and H. Durrant-Whyte, “Gaussian
+Process Modeling of Large-Scale Terrain,” Journal of Field Robotics ,
+2009.
+[66] W. Chen, R. Khardon, and L. Liu, “Adaptive Robotic Information
+Gathering via Non-Stationary Gaussian Processes,” arXiv preprint
+arXiv:2306.01263, 2023.
+Shamak Dutta received his B.Sc. degree in com-
+puter engineering in 2017, M.A.Sc. degree in sys-
+tems design engineering in 2019, and Ph.D. in elec-
+trical and computer engineering from the University
+of Waterloo, Canada in 2024. He is currently a
+postdoctoral fellow in the Autonomous Systems Lab
+at the University of Waterloo. His research interests
+include planning and optimization under resource
+constraints with a focus on informative path planning
+for robots and sensing in dynamical systems.
+[67] O. G ¨unl¨uk and J. Linderoth, “Perspective Reformulations of Mixed
+Integer Nonlinear Programs with Indicator Variables,” Mathematical
+Programming, 2010.
+[68] C. Chekuri, N. Korula, and M. P ´al, “Improved Algorithms for Orienteer-
+ing and Related Problems,” Transactions on Algorithms (TALG) , 2012.
+Nils Wilde (Member, IEEE) completed his B.Sc.
+and M.Sc. degrees in Mechanical Engineering at
+the Technical University Berlin in 2012 and 2016,
+respectively, followed by a PhD in Electrical and
+Computer Engineering (ECE) from the University of
+Waterloo, Canada, under the co-supervision of Dana
+Kuli´c and Stephen L. Smith from 2016 to 2020.
+He was a Postdoctoral Fellow in the Autonomous
+Systems Lab at the University of Waterloo from
+2020 to 2021, and a Postdoctoral Fellow in the
+Autonomous Multi-Robots Lab at TU Delft from
+2021 to 2024.
+He is currently an Assistant Professor of Computer Science at Dalhousie
+University, Halifax, Canada. His research interests include robot motion
+planning, multi-robot coordination, human-robot interaction (HRI), and multi-
+objective planning, focusing on the development algorithmic frameworks on
+the intersection of control, learning and optimization.
+Stephen L. Smith (Senior Member, IEEE) re-
+ceived the B.Sc. degree in engineering physics from
+Queen’s University, Canada, in 2003, the M.A.Sc.
+degree in electrical and computer engineering from
+the University of Toronto, Canada, in 2005, and the
+Ph.D. degree in mechanical engineering from the
+University of California, Santa Barbara in 2009.
+He is currently a Professor in the Department of
+Electrical and Computer Engineering at the Univer-
+sity of Waterloo, Canada, where he holds a Canada
+Research Chair in Autonomous Systems. He is Co-
+Director of the Waterloo Data & Artificial Intelligence Institute. From 2009
+to 2011 he was a Postdoctoral Scholar in the Computer Science and Artificial
+Intelligence Laboratory at MIT. Prof. Smith has received several awards
+including the Early Researcher Award from the Province of Ontario, the
+NSERC Discovery Accelerator Supplement Award, and three Outstanding
+Performance Awards from the University of Waterloo.
+He is a licensed Professional Engineer (PEng), an Associate Editor of the
+IEEE Transactions on Robotics and a Senior Editor of the IEEE Open Journal
+of Control Systems. He was previously Local Arrangements Chair of the 2024
+American Control Conference, Associate Editor for the IEEE Transactions on
+Control of Network Systems (2017 - 2022), General Chair of the 2021 IEEE
+International Conference on Robot and Human Interactive Communication
+(RO-MAN). His main research interests lie in motion planning and optimiza-
+tion for autonomous systems, with a focus on learning and optimal decision
+making.

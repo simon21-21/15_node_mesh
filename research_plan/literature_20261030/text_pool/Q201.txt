@@ -1,0 +1,1392 @@
+
+--- PAGE 1 ---
+MMBind: Unleashing the Potential of Distributed and
+Heterogeneous Data for Multimodal Learning in IoT
+Xiaomin Ouyang1,∗†, Jason Wu2,†, Tomoyoshi Kimura3, Yihan Lin2, Gunjan Verma 4, Tarek
+Abdelzaher3, Mani Srivastava2,‡
+1Hong Kong University of Science and Technology, 2University of California, Los Angeles, 3University of Illinois
+Urbana-Champaign, 4U.S. Army DEVCOM Army Research Laboratory
+ABSTRACT
+Multimodal sensing systems are increasingly prevalent in vari-
+ous real-world applications. Most existing multimodal learning
+approaches heavily rely on training with a large amount of syn-
+chronized, complete multimodal data . However, such a setting is
+impractical in real-world IoT sensing applications where data is
+typically collected by distributed nodes with heterogeneous data
+modalities, and is also rarely labeled. In this paper, we propose
+MMBind, a new data binding approach for multimodal learning on
+distributed and heterogeneous IoT data . The key idea of MMBind is
+to construct a pseudo-paired multimodal dataset for model training
+by binding data from disparate sources and incomplete modalities
+through a sufficiently descriptive shared modality. We also pro-
+pose a weighted contrastive learning approach to handle domain
+shifts among disparate data, coupled with an adaptive multimodal
+learning architecture capable of training models with heteroge-
+neous modality combinations. Evaluations on ten real-world multi-
+modal datasets highlight that MMBind outperforms state-of-the-art
+baselines under varying degrees of data incompleteness and do-
+main shift, and holds promise for advancing multimodal foundation
+model training in IoT applications1.
+CCS CONCEPTS
+•Human-centered computing → Mobile computing; •Com-
+puting methodologies → Learning paradigms.
+KEYWORDS
+Multimodal Learning, Distributed IoT Data, Foundational Models
+ACM Reference Format:
+Xiaomin Ouyang1,∗†, Jason Wu2,†, Tomoyoshi Kimura3, Yihan Lin2, Gunjan
+Verma 4, Tarek Abdelzaher3, Mani Srivastava2,‡ . 2025. MMBind: Unleash-
+ing the Potential of Distributed and Heterogeneous Data for Multimodal
+Learning in IoT. InThe 23rd ACM Conference on Embedded Networked Sensor
+1The source code is available via https://github.com/nesl/multimodal-bind.
+*The work was done when the author was at UCLA.†Both authors contributed equally
+to this research. ‡ The author holds concurrent appointments as Amazon Scholar and
+Professor at UCLA, but work in this paper is not associated with Amazon.
+Permission to make digital or hard copies of all or part of this work for personal or
+classroom use is granted without fee provided that copies are not made or distributed
+for profit or commercial advantage and that copies bear this notice and the full citation
+on the first page. Copyrights for components of this work owned by others than ACM
+must be honored. Abstracting with credit is permitted. To copy otherwise, or republish,
+to post on servers or to redistribute to lists, requires prior specific permission and/or a
+fee. Request permissions from permissions@acm.org.
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+© 2025 Association for Computing Machinery.
+ACM ISBN 979-8-4007-1479-5/25/05. . . $15.00
+https://doi.org/10.1145/3715014.3722053
+Systems (SenSys ’25), May 6–9, 2025, Irvine, CA, USA. ACM, New York, NY,
+USA, 13 pages. https://doi.org/10.1145/3715014.3722053
+1 INTRODUCTION
+Multimodal sensing systems are increasingly deployed in real-world
+applications such as health monitoring [32, 55], Augmented Reality
+(AR) [2, 7], localization [20], and autonomous driving [15, 40]. Most
+existing multimodal learning approaches require extensive training
+with complete multimodal data, where each sample includes data
+from all sensor modalities collected simultaneously along with cor-
+responding labels [26, 28, 33]. However, this paradigm is impractical
+in real-world IoT sensing applications where data is typically col-
+lected by distributed nodes. First, such data is usuallyheterogeneous
+and incomplete—the available multimodal data on different nodes
+can vary significantly, often with missing modalities or labels. For
+example, sensor nodes deployed in homes may contain diverse sets
+of modalities due to deployment constraints or privacy concerns.
+Sensors on a specific node may also fail dynamically, resulting in
+changing sensor modalities at runtime. Labeling multimodal data
+in real-world settings is also challenging, as data from many sen-
+sors, such as IMU, are not intuitive for human annotation [16, 42].
+Second, sensor data collected by distributed nodes is typically gath-
+ered at different times and locations , resulting in disparate data that
+may describe similar events. For instance, in activity recognition, a
+wearable worn by an outdoor subject may only collect IMU data,
+while an indoor node may exclusively capture skeleton data of the
+same activity. Given the prevalence of disparate and heterogeneous
+data in IoT sensing, it is vital to effectively incorporate this data for
+multimodal learning.
+Unfortunately, existing approaches struggle to address the unique
+challenges of multimodal learning with distributed and hetero-
+geneous IoT data. One straightforward method is cross-modality
+generation, where missing modality data is generated from the
+remaining modalities [46]. However, training a robust generative
+model can be challenging in IoT sensing applications due to insuffi-
+cient paired sensor data [21]. Recently, methods likeImageBind [13]
+and others [9, 56] aim to align different modalities to the embedding
+space of one central modality, as shown in Figure 1. However, these
+model-binding approaches do not explicitly associate data modali-
+ties across different nodes and heavily depend on large amounts
+of data from a single central modality. Our results also indicate
+that they perform poorly on IoT datasets with limited data and
+significant domain shifts.
+In this paper, we propose MMBind, a new framework for mul-
+timodal learning with distributed and heterogeneous IoT data. As
+shown in Figure 1, MMBind is the first data binding approach that
+leverages shared modalities across distributed nodes to creating
+arXiv:2411.12126v2  [cs.LG]  5 Mar 2025
+
+
+--- PAGE 2 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA X. Ouyang, J. Wu, T. Kimura, Y. Lin, G. Verma, T. Abdelzaher, M. Srivastava
+Figure 1: MMBind features a data binding approach that ef-
+fectively integrates disparate data with heterogeneous modal-
+ities for multimodal learning, which outperforms the model
+binding approach, where various modalities are indirectly
+aligned through the encoder of a shared modality.
+pseudo-paired multimodal data for model training. Unlike exist-
+ing model-binding approaches, which do not explicitly associate
+data modalities across different nodes, our data-binding approach
+demonstrates superior performance on IoT datasets with limited
+training data and significant domain shifts. Moreover, the shared
+modality can be either sensor data or labels, as both can effectively
+describe the similarity of events. Instead of requiring synchronized
+multimodal data capturing the exact same event, we show that data
+of different modalities observing similar events, even captured at
+different times and locations, can be effectively used for multimodal
+training. This enables MMBind to construct a multimodal founda-
+tional dataset from various disparate and incomplete small datasets
+collected by distributed IoT nodes, which is promising to advance
+multimodal foundation model training in IoT applications.
+Specifically, MMBind features a novel two-stage training strategy
+to bind distributed and heterogeneous IoT data for multimodal train-
+ing, including (1) pairing incomplete data through shared modalities
+and (2) weighted contrastive learning with heterogeneous paired
+data. In the first stage, MMBind gathers all data samples contain-
+ing the shared modality to pre-train a unimodal encoder. When
+the shared modality is the data label, pre-trained large language
+models (LLMs) can be leveraged instead. MMBind then utilizes the
+feature similarity of the shared modality to match the most similar
+samples from data with various domain shifts, thereby constructing
+pseudo-paired multimodal data that is associated with a correspond-
+ing similarity measurement. MMBind can also be easily extended
+to integrate multiple incomplete datasets through successive data
+binding, even when utilizing different shared modalities. In the
+second stage, MMBind employs weighted multimodal contrastive
+learning, assigning varying weights to samples during contrastive
+learning based on the similarity of data pairs. This design is unique
+to the data binding approach, as it accommodates different contri-
+butions from pseudo-paired samples. By considering the varying
+quality of pseudo-paired samples due to significant domain shifts,
+this method enhances the robustness of the learned representations.
+Furthermore, MMBind integrates an adaptive multimodal learning
+architecture capable of training models on data with heterogeneous
+modality combinations, leveraging both pseudo-paired and orig-
+inal incomplete multimodal data for model training. As a result,
+MMBind efficiently trains multimodal joint embeddings on large
+volumes of incomplete data from distributed nodes, requiring only
+limited or even no naturally paired multimodal data.
+We extensively evaluate the performance of MMBind across
+ten different multimodal datasets collected under uncontrolled and
+natural settings, encompassing a total of nine distinct sensor modal-
+ities and significant domain shifts across different subjects and
+environments. The results indicate that MMBind achieves up to a
+20% accuracy improvement over several state-of-the-art baselines
+in both cross-node and cross-dataset data binding, and reduces
+training overhead on edge devices compared to training models
+from scratch using complete multimodal data.
+In summary, we make the following key contributions:
+• We conduct an in-depth analysis on the impact of limited
+paired IoT data in multimodal learning, and show that in-
+complete data captured at various times and locations can
+be effectively used for multimodal training, as long as they
+describe similar events.
+• Based on our key findings, we propose MMBind, the first
+data binding approach for multimodal learning with dis-
+tributed and heterogeneous IoT data. MMBind leverages
+shared modalities to bind disparate and incomplete datasets,
+requiring limited or even no naturally paired data.
+• MMBind incorporates a weighted contrastive learning ap-
+proach based on the similarity of data pairs to effectively
+handle domain shifts among disparate data sources, and an
+adaptive multimodal learning architecture capable of train-
+ing models with heterogeneous modality combinations.
+• Our evaluations on various datasets show that MMBind out-
+performs state-of-the-art baselines in multimodal learning,
+and holds promise for generating foundational datasets for
+multimodal learning in IoT.
+2 RELATED WORK
+Multimodal Sensing Systems. Multimodal sensing systems in-
+tegrating data from multiple sensors are increasingly employed
+in real-world IoT applications such as speech processing [ 4, 28],
+activity recognition [ 17, 27], and health monitoring [ 33, 39, 54].
+Most work in this area assumes access to full-modality and time-
+synchronized multimodal data.
+Distributed Sensing and Learning. Distributed sensor net-
+works, consisting of spatially distributed sensing nodes, can vary
+from nodes in close proximity with overlapping fields of view
+[14, 38], to deployments in entirely different environments observ-
+ing distinct scenes [12, 49]. Training models on such spatially dis-
+tributed data often employs sensor fusion algorithms [ 6, 20, 24]
+that integrate information from multiple perspectives. Although
+previous multimodal federated learning studies [34, 48] enable dis-
+tributed model training over nodes with heterogeneous models,
+their upper bound is centralized unimodal learning, which does not
+fully align different modalities and has been shown to have inferior
+performance compared to MMBind in Section 6.
+
+
+--- PAGE 3 ---
+MMBind: Unleashing the Potential of Distributed and Heterogeneous Data for Multimodal Learning in IoT SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+Multimodal Learning with Missing Modality. When per-
+forming multimodal learning in distributed sensing systems, one
+must contend with heterogeneous and incomplete data , where each
+sensor node captures a subset of the desired modalities. Several
+recent works have explored strategies for training with incomplete
+multimodal data. For example, [18, 25] utilize unimodal encoders
+pre-trained on single-modal data to build a multimodal model, while
+[3, 46] generate missing modality data from available modalities.
+However, these methods often struggle to effectively learn cross-
+modal information in IoT applications due to the scarcity of high-
+quality multimodal pairs. In contrast, MMBind leverages shared
+modalities across incomplete datasets to create paired data, allowing
+the model to learn cross-modal correlations more efficiently.
+Model Binding Methods such as ImageBind. Recent works
+such as ImageBind [13] and LanguageBind [56] align different
+modalities to the embedding space of one central modality through
+contrastive learning. [10] expands upon this by sequentially train-
+ing models of two modalities rather than relying on a central modal-
+ity. All these approaches rely on model binding , where various
+modalities are indirectly aligned through transitivity, exposing the
+model only to (Central, X) modality pairs. In contrast, MMBind
+develops the first data binding approach that explicitly synthesizes
+pairs of (Central, X, Y) data based on the shared modalities, enabling
+direct multimodal learning across multiple modalities. Additionally,
+MMBind utilizes the shared modality encoder only for data pair-
+ing, while ImageBind relies upon it to perform embedding space
+alignment across all modalities, resulting in greater susceptibility
+to insufficient shared modality data. Our evaluations in Section
+6 further show the superiority of MMBind on IoT datasets with
+limited training data and significant domain shifts.
+3 A MOTIV ATION STUDY
+In this section, we evaluate multimodal learning performance with
+limited paired data and explore the potential of leveraging disparate
+and incomplete data. Here, “paired data” refers to full-modality data,
+with “pairing” describing the process of combining separate data
+samples into one with complete modalities.
+3.1 Impact of Limited Paired Data
+Obtaining full-modality and labeled multimodal data is usually
+impractical in real-world settings. In this section, we investigate
+the performance of supervised multimodal learning with different
+amounts of labeled paired data.
+Specifically, we evaluate using data from 15 subjects in the public
+RealWorld dataset [45] to classify five human activities (walking,
+sitting, standing, walking upstairs, and walking downstairs). To
+simulate varying amounts of paired multimodal data, we divide the
+dataset into training sets containing 10%, 5%, and 1% of labeled data,
+and a testing set with 90%, while maintaining class balance. The
+deep learning model used consists of five CNN layers, two GRU
+layers, and one fully connected layer. We repeat each experiment
+on five different seeds.
+Figure 2 shows the performance of supervised multimodal learn-
+ing with different amounts of labeled and paired data. Even though
+the task is relatively simple, the accuracy is suboptimal with limited
+labeled data, achieving only 55.74% with 1% of the training data
+Figure 2: Impact of lim-
+ited complete multimodal
+data.
+Figure 3: Adding pseudo-paired
+data enhances multimodal per-
+formance.
+Dataset Name Sensor Modality Samples
+1 MotionSense Acc, Gyro 12,636
+2 Shoaib Acc, Mag 4,500
+3 RealWorld Acc, Gyro, Mag 21,663 (1%~10% training)
+Table 1: By binding incomplete data from Dataset 1 and 2, we
+can construct additional paired multimodal data for enhanc-
+ing multimodal performance on Dataset 3.
+(i.e., 216 samples). Moreover, the accuracy drops significantly when
+the amount of training data decreases, indicating that multimodal
+learning heavily relies on a sufficient amount of full-modality data.
+However, obtaining such full-modality data is often expensive and
+time-consuming in practice.
+3.2 Potential of Binding Incomplete Data
+To overcome the limitation of limited paired multimodal data, we
+explore incorporating disparate and incomplete multimodal data.
+As shown in Table 1, we utilize incomplete data from two additional
+datasets: (Acc, Gyro) data from the MotionSense dataset [30], and
+(Acc, Mag) data from the Shoaib dataset [41]. These two datasets
+cover the same five activities as the RealWorld dataset, but were col-
+lected from entirely different subjects, devices, and environments.
+Specifically, we create multimodal data pairs (i.e., Acc, Gyro, Mag)
+using samples from the MotionSense and Shoaib datasets. For each
+(Acc, Gyro) sample from MotionSense, we extract the Mag data from
+a randomly selected (Acc, Mag) sample from Shoaib of the same
+activity to form a new paired sample. The same process is applied
+to each (Acc, Mag) sample from the Shoaib dataset. This results
+in 17,136 new pseudo-paired samples. We then train a multimodal
+model using this paired data and fine-tune it with limited labeled
+full-modality data from the RealWorld dataset.
+Figure 3 shows that integrating pseudo-paired data from Motion-
+Sense and Shoaib enhances performance, especially when complete
+multimodal data is limited. Notably, pre-training the model with
+pseudo-paired samples significantly boosts the performance of fine-
+tuning with only 1% of training data (77.9%), and even approaches
+the performance of 10% training data (79.1%).
+This case study highlights two key insights. First, binding dis-
+parate incomplete datasets proves effective for multimodal training,
+which can significantly reduce the effort required for collecting
+and annotating multimodal data. Second, the effectiveness of the
+binding process relies on the shared information across datasets -
+performing binding without labels or with significant domain gaps
+would pose challenges.
+
+
+--- PAGE 4 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA X. Ouyang, J. Wu, T. Kimura, Y. Lin, G. Verma, T. Abdelzaher, M. Srivastava
+4 SYSTEM OVERVIEW
+We now introduce MMBind, a new framework for multimodal
+learning with distributed and heterogeneous IoT data. The key idea
+is to bind disparate data to create pseudo-paired multimodal data
+for model training. We first introduce applications and challenges,
+and then describe the problem formulation and system architecture.
+4.1 Applications and Challenges
+MMBind is designed for a wide range of applications where het-
+erogeneous sensors are deployed on distributed nodes to perform
+complex sensing tasks such as activity recognition [33], scene classi-
+fication [53] or vehicle recognition [40]. In these applications, MM-
+Bind can harness heterogeneous and incomplete data collected by
+distributed nodes to effectively train a multimodal neural network.
+MMBind can also construct a multimodal foundational dataset from
+various incomplete small datasets, which is promising to advance
+multimodal foundation model training in IoT applications.
+We now describe two typical application scenarios. First, multi-
+modal data across different nodes often exhibits significant hetero-
+geneity, with missing modalities or labels. As illustrated in Figure 4,
+when the data is labeled, MMBind can pair samples from different
+nodes that describe the same or similar events. For instance, in
+activity recognition, one node may capture only IMU data while
+another records skeleton data. MMBind can pair IMU and skeleton
+data from the same or similar activity (e.g., walking and jogging)
+to train multimodal neural networks. When data labels are unavail-
+able, MMBind can pair different incomplete datasets using shared
+sensor modalities. One node may collect IMU and audio data while
+another gathers IMU and skeleton data. MMBind can pair audio
+and skeleton data based on a computed similarity of their IMU data.
+Second, adapting multimodal neural networks to an expanded sens-
+ing suite is also challenging. For example, consider a substantial
+dataset of indoor scenes collected using devices with RGB cameras
+and depth sensors. If a new mmWave sensor is introduced, the old
+dataset will become incomplete in modality. In this scenario, MM-
+Bind can effectively make use of previously collected incomplete
+RGB and Depth data by pairing with the new mmWave data using
+shared modalities, reducing the amount of complete multimodal
+data to be recollected. In the following, we discuss these challenges
+in detail to motivate the design of MMBind.
+Generating data pairs with heterogeneous data. The first
+challenge is how to generate effective full-modality data from in-
+complete data samples. First, sensor data in IoT applications is
+usually highly heterogeneous, with varying dimensions and data
+patterns, making it nontrivial to quantify the similarity of the
+shared modality for data pairing. Second, when multiple overlap-
+ping modalities are present, selecting the optimal common modality
+becomes crucial for enhancing the effectiveness of data pairing.
+Dealing with domain shift. Another challenge is to address
+the varying degrees of domain gap among disparate and incomplete
+data. Data collected by distributed nodes can vary significantly in
+terms of environments or observed events, introducing substantial
+domain gaps. This variability increases the difficulty of accurately
+quantifying sample similarity and complicates the data pairing
+process. Furthermore, multimodal learning with improperly paired
+data samples can result in degraded model performance.
+Figure 4: MMBind binds heterogeneous multimodal data
+from distributed nodes using shared sensor modalities or
+labels to effectively train a full-modality model.
+4.2 Problem Formulation
+Without loss of generality, suppose there are two incomplete multi-
+modal datasets collected by different nodes, i.e., 𝐷𝐴 by Node A and
+𝐷𝐵 by Node B. The data samples in 𝐷𝐴 and 𝐷𝐵 contain up to 𝑀
+(𝑀 ≥ 2) different modalities in total.
+𝐷𝐴 : {𝑠 : X𝐴}, X𝐴 = {m𝑖 | m𝑖 ∈ M 𝐴},
+𝐷𝐵 : {𝑠 : X𝐵 }, X𝐵 = {m𝑖 | m𝑖 ∈ M 𝐵 }.
+Here X𝑘 = {m𝑖 | m𝑖 ∈ M 𝑘 } (𝑘 is either A or B) contains |M𝑘 |
+different modalities, withm𝑖 denoting sensor data or data labels.
+M𝑘 ⊆ { 𝑚1, 𝑚2, . . . , 𝑚𝑀 } represents the valid data modalities in
+Node 𝑘.
+We define 𝐷𝐴 and 𝐷𝐵 as two disparate datasets characterized
+by the following properties: (1) Their data is collected by different
+nodes at different times and locations; (2) Their data samples are
+incomplete in modality, i.e., 1 ≤ |M 𝐴 | < 𝑀, and 1 ≤ |M 𝐵 | < 𝑀;
+(3) The samples in 𝐷𝐴 and 𝐷𝐵 share common modalities {ms} such
+that M𝐴 ∩ M𝐵 = {ms} ≠ ∅. Note that the shared modality {ms}
+can be either sensor data or a class label, as both can describe the
+similarity of events captured by distributed nodes.
+MMBind is designed to leverage incomplete multimodal sam-
+ples from disparate datasets to enhance multimodal performance
+on data with full modalities. For example, consider 𝐷𝐴 : {𝑠 :
+(Acc, Gyro)} and 𝐷𝐵 : {𝑠 : (Acc, Mag)}. MMBind can bind 𝐷𝐴
+and 𝐷𝐵 through the similarity of shared modality {ms : Acc}, en-
+abling training of multimodal networks with inputs of (Gyro, Mag)
+or (Acc, Gyro, Mag). In the case of label binding, given 𝐷𝐴 : {𝑠 :
+(Gyro, Label)} and 𝐷𝐵 : {𝑠 : (Mag, Label)}, MMBind can bind 𝐷𝐴
+and 𝐷𝐵 with the shared modality{ms : Label} to train a multimodal
+model with inputs of (Gyro, Mag). We term this overall approach
+as data binding, where we explicitly create full-modality samples
+{m1, m2, m𝑠 }, each with all 𝑀 modalities, to jointly train encoders
+𝑓𝑒𝑛𝑐𝑚1 , 𝑓𝑒𝑛𝑐𝑚2 , 𝑓𝑒𝑛𝑐𝑚𝑠 . In comparison, prior model binding works
+such as ImageBind [13] align encoders of different modalities to the
+shared modality encoder’s (𝑓𝑒𝑛𝑐𝑚𝑠 ) output embedding space based
+on the original incomplete data samples.
+4.3 System Architecture
+The design of MMBind is motivated by the key insight from Section
+3 that distributed data from different modalities, captured at vari-
+ous times and locations, can be leveraged to enhance multimodal
+training if they describe similar events. Therefore, our key idea is to
+bind incomplete multimodal data based on the shared modality, and
+
+
+--- PAGE 5 ---
+MMBind: Unleashing the Potential of Distributed and Heterogeneous Data for Multimodal Learning in IoT SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+Figure 5: MMBind consists of two stages to bind distributed and heterogeneous IoT data for multimodal training, i.e., pairing
+incomplete data with shared modalities and weighted contrastive learning with heterogeneous data.
+create pseudo-paired multimodal data samples to learn multimodal
+joint embeddings. Figure 5 shows the overall system architecture.
+Specifically, MMBind features a new two-stage training strat-
+egy to bind distributed and heterogeneous IoT data for multimodal
+training, including pairing incomplete data with shared modali-
+ties and weighted contrastive learning with heterogeneous paired
+data. In the first stage, MMBind gathers all samples containing the
+shared modality and trains the corresponding unimodal encoder.
+This shared modality can be either sensor data or labels, as both
+can describe the similarity of events captured by distributed nodes.
+When the shared modality is a data label, pre-trained large lan-
+guage models (LLMs) can be leveraged to measure similarity of
+samples. Then, MMBind utilizes the feature similarity of the shared
+modality to construct pseudo-paired multimodal data samples by
+matching the most similar samples across different incomplete
+datasets. Finally, each pseudo-paired multimodal sample will be
+associated with a corresponding similarity measurement. In the
+second stage, MMBind employs an adaptive multimodal learning
+architecture capable of training models with heterogeneous modal-
+ity combinations, by representing missing modalities with dummy
+inputs. Therefore, it can integrate both pseudo-paired and original
+incomplete multimodal data into the training process. Furthermore,
+to account for imperfect pairing caused by domain shifts among
+disparate data sources, MMBind introduces weighted contrastive
+learning on the pseudo-paired multimodal data. MMBind assigns
+varying weights to samples in contrastive learning based on the
+similarity of data pairs, thereby accommodating different contribu-
+tions from pseudo-paired samples. As a result, MMBind efficiently
+learns multimodal joint embeddings from distributed and heteroge-
+neous IoT data, requiring only limited or even no naturally paired
+multimodal data.
+5 DESIGN OF MMBIND
+We propose a novel two-stage framework to leverage distributed
+and heterogeneous IoT data for multimodal learning, namely pair-
+ing incomplete data with shared modalities and weighted multi-
+modal contrastive learning with paired data.
+5.1 Pairing Incomplete Data with Shared
+Modality
+In the first stage, MMBind aims to pair distributed data with differ-
+ent modalities based on the similarity of their shared modality. We
+consider labels as nothing more than a natural language modality
+representing data in a highly compressed manner. Therefore, the
+shared modality can be either sensor data or labels, as both can
+describe the similarity of events captured by distributed nodes.
+Without loss of generality, suppose 𝐷𝐴 : {𝑠 : (m1, ms)} and
+𝐷𝐵 : {𝑠 : (m2, ms)} denotes two disparate datasets, with which
+we aim to train multimodal models for processing three modali-
+ties (m1, m2, ms). We propose to measure the similarity between
+samples in 𝐷𝐴 and 𝐷𝐵 by comparing the shared modality {ms}.
+Since either (m1, ms) or (m2, ms) consists of samples from different
+modalities collected at the same time and location, the similarity
+across modality ms indicates a strong correlation between their
+associated samples of modality m1 and m2.
+5.1.1 Encoder Training of the Shared Modality. To enhance the ef-
+fectiveness and scalability of data pairing, our key idea is to measure
+the similarity of feature embeddings of the shared modality data
+rather than comparing high-dimensional raw sensor data. There-
+fore, we train a unimodal feature encoder via reconstruction to
+compress the shared modality data into a latent space. Such a latent
+space is more structured than the raw data distributions, where
+semantically similar samples are grouped closely together, while
+dissimilar samples are positioned further apart [8, 22, 51].
+As shown in Figure 6, MMBind first takes the union of all data
+from the shared modality, i.e., ms from 𝐷𝐴 and 𝐷𝐵, to train a uni-
+modal encoder of ms. Specifically, we train the unimodal encoder
+in a self-supervised manner using an autoencoder. The autoen-
+coder consists of an encoder 𝑓𝑒𝑛𝑐𝑠 (·) that compresses the data into a
+smaller latent space, followed by adecoder 𝑓𝑑𝑒𝑐 𝑠 (·) that reconstructs
+the original input data from the latent embedding. The reconstruc-
+tion loss is defined as the L2 distance between the decoder’s out-
+put and the original input data. Suppose the reconstructed data is
+m′𝑠 = 𝑓𝑑𝑒𝑐 𝑠 (𝑓𝑒𝑛𝑐𝑠 (ms)), then the reconstruction loss is given by:
+L𝑟𝑒𝑐𝑜𝑛𝑠𝑡𝑟𝑢𝑐𝑡 = || m′ 𝑗
+𝑠 − m𝑗
+𝑠 || 2, 𝑗 = 1, ..., |𝐷𝐴 | + | 𝐷𝐵 | (1)
+Through the training process, the encoder learns to compress se-
+mantically essential features of the input data into a smaller latent
+space, while effectively filtering out irrelevant features.
+Similarly, when labels serve as the shared modality, we can di-
+rectly utilize pre-trained large language models (LLMs) to measure
+the semantic similarity of natural language labels, eliminating the
+need to train unimodal encoders. For example, we employ an
+
+
+--- PAGE 6 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA X. Ouyang, J. Wu, T. Kimura, Y. Lin, G. Verma, T. Abdelzaher, M. Srivastava
+Figure 6: Pairing incomplete data with the shared modality.
+We train an encoder on the shared modality data through
+self-supervised reconstruction loss, and then use the feature
+similarity of shared modality data to pair remaining modali-
+ties from different datasets.
+encoder-only LLM, paraphrase-MiniLM-L6-v2, trained by Sentence-
+BERT [36], to measure the similarity of language labels. In this
+paper, we primarily focus on cases where labels sufficiently describe
+the similarity of the data. However, class labels can sometimes fail
+to fully capture the similarity of an event, leading to incongru-
+ent data associations. For example, sensor data labeled identically
+but collected from different locations (e.g., worn inwards versus
+outwards) may exhibit significant differences. In such cases, we
+can enhance the labels by incorporating additional metadata in
+structured formats, such as the subjects’ gender, environment, and
+devices used, alongside the class labels. The LLM then identifies
+the most semantically similar samples and calculates their corre-
+sponding similarities based on the language tokens of the labels.
+5.1.2 Generating Pseudo-Paired Data. After unimodal pre-training,
+the encoder of the shared modality serves as a benchmark for
+measuring the similarity between datasets 𝐷𝐴 and 𝐷𝐵. MMBind
+then utilizes the feature similarity of the shared modality to pair
+these datasets. Specifically, the data samples of shared modality
+from 𝐷𝐴 and 𝐷𝐵 are fed into the feature encoder of ms. We have:
+h𝑗
+𝑠 = 𝑓𝑒𝑛𝑐𝑠 (m𝑗
+𝑠 ), 𝑗 = 1, ..., |𝐷𝐴 |.
+h𝑘
+𝑠 = 𝑓𝑒𝑛𝑐𝑠 (m𝑘
+𝑠 ), 𝑘 = 1, ..., |𝐷𝐵 |.
+As mentioned earlier, when labels serve as the shared modality, we
+utilize existing pre-trained LLMs to tokenize the language labels
+and derive their corresponding embeddings h𝑗
+𝑠 and h𝑘𝑠 . Next, we
+compute the pairwise cosine similarity 𝑎 𝑗𝑘 between features of
+the shared modality h𝑗
+𝑠 from 𝐷𝐴 and h𝑘𝑠 from 𝐷𝐵, resulting in a
+similarity matrix A ∈ R|𝐷𝐴 | × |𝐷𝐵 |. We use pairwise cosine similarity
+as the pairing metric, as it is a common method for measuring
+the similarity of feature representations in deep learning models.
+However, other similarity measurement metrics, such as Euclidean
+distance, can be also employed in our design.
+Then, MMBind constructs pseudo-paired multimodal data sam-
+ples by matching the most similar samples between disparate datasets.
+For example, for the 𝑗-th data sample in 𝐷𝐴, denoted as X𝑗
+𝐴 =
+(m𝑗
+1, m𝑗
+𝑠 ), we search 𝐷𝐵 for the sample with the highest feature
+similarity in the shared modality m𝑠, i.e.,
+𝑝 𝑗 = arg max
+1≤𝑘 ≤ |𝐷𝐵 |
+𝑎 𝑗𝑘 . (2)
+Here, arg max denotes the index where 𝑎 𝑗𝑘 achieves its maximum
+value within a𝑗 . Therefore, the corresponding paired sample from
+𝐷𝐵 will be X𝑝 𝑗
+𝐵 = (m𝑝 𝑗
+2 , m𝑝 𝑗
+𝑠 ). Moreover, each pseudo-paired multi-
+modal data sample will also be associated with the corresponding
+similarity measurement 𝑎 𝑗𝑝 𝑗 . This process occurs for every 𝑗𝑡ℎ data
+sample in 𝐷𝐴 and for every 𝑘𝑡ℎ data sample in 𝐷𝐵:
+X𝑗
+𝐴𝑝 = (m𝑗
+1, m𝑗
+𝑠 , m𝑝 𝑗
+2 , 𝑎𝑗𝑝 𝑗 ), 𝑗 = 1, ..., |𝐷𝐴 |
+X𝑘
+𝐵𝑝 = (m𝑝𝑘
+1 , m𝑘
+𝑠 , m𝑘
+2 , 𝑎𝑝𝑘𝑘 ), 𝑘 = 1, ..., |𝐷𝐵 |
+As the pairing process is repeatedfor every sample of the two datasets,
+the combined pseudo-paired dataset 𝐷𝑃 will have |𝐷𝐴 | + | 𝐷𝐵 | data
+samples in total, i.e.,
+𝐷𝑃 : {𝑠 : X𝑃 }, X𝑃 = {m1, m2, m𝑠, 𝑎}
+When pairing large datasets or when feature embeddings of
+shared modalities have high dimensionality, pairwise binding by
+exhausting the cosine similarity between every pair of samples can
+be highly time-consuming. To address this, we could explore group-
+based pairing to reduce the number of data samples in search of
+optimal pairs, or employ techniques such as Principal Component
+Analysis (PCA) [1] to reduce the dimensionality of features, further
+accelerating the data pairing process.
+5.1.3 Pairing Considerations. We now discuss certain considera-
+tions before performing data pairing in MMBind.
+Selection of the binding modality. The quality of the pseudo-
+paired dataset depends heavily on whether features of the shared
+modality can accurately measure the semantic similarity of different
+data samples. As a result, the performance of MMBind heavily relies
+on the shared modalities. Therefore, when the disparate datasets
+𝐷𝐴 and 𝐷𝐵 have multiple overlapping modalities, it is crucial to
+carefully select the shared modality m𝑠 for data binding.
+Here, we summarize two major properties that a good shared
+modality should possess for data pairing in MMBind. If the modal-
+ity does not exhibit such properties, there may be no performance
+benefits when binding different datasets, as shown in Section 6.5.1.
+First, the shared modality itself should be able to effectively dis-
+tinguish different events in the downstream task . Otherwise, the
+features generated by the unimodal encoder will fail to differentiate
+between similar and dissimilar events. For example, in the task of
+classifying an object’s color, mmWave radar is not an appropriate
+choice for a common modality, as the similarity measured in the
+latent space would not reflect the object’s color. Using this mis-
+matched multimodal data for training is likely to degrade the final
+performance.
+Second, the shared modality should effectively generalize across
+different domains. Data collected by distributed nodes at different
+times and locations often exhibits significant domain shifts. If the
+shared modality data is not robust to changing scenarios, the do-
+main gap between disparate datasets will overshadow the similarity
+of the same events. For example, in activity recognition, skeleton
+data remains robust across different subjects and environments,
+making it suitable for data pairing. In contrast, WiFi data is highly
+
+
+--- PAGE 7 ---
+MMBind: Unleashing the Potential of Distributed and Heterogeneous Data for Multimodal Learning in IoT SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+sensitive to environmental changes, leading to significant degrada-
+tion in pairing performance. We explore the choice of the common
+modality and its impact in Section 6.5.1.
+Binding more than two datasets. The above approach can be
+easily extended to integrate multiple incomplete datasets through
+successive data binding. When there are multiple datasets, the
+shared modality does not need to be the same across different
+datasets, as evaluated in Section 6.3.3. However, while incorporating
+pseudo-paired data typically enhances performance compared to
+using no pairings, the improvement does not always correlate with
+the number of paired samples. When integrating multiple datasets,
+it is essential to consider their heterogeneity. For instance, there
+may be substantial differences in data distribution among the paired
+datasets due to reasons such as variations in sensor placement. We
+also evaluate and discuss the impact of additional paired data in
+Section 6.3.
+5.2 Weighted Contrastive Learning with
+Heterogeneous Paired Data
+In the second stage, our goal is to train the feature encoders to learn
+multimodal joint representations by leveraging both the pseudo-
+paired data and the original incomplete data.
+5.2.1 Adaptive Multimodal Learning with Heterogeneous Modality
+Combinations. MMBind employs an adaptive multimodal learning
+architecture that is capable of training models with heterogeneous
+modality combinations. As shown in Figure 5, we aim to train
+a multimodal neural network containing encoders of all modali-
+ties. MMBind leverages both pseudo-paired multimodal samples
+and original incomplete multimodal samples for model training.
+The aggregated training dataset contains samples with modali-
+ties (m1, m𝑠 ), (m𝑠, m2), and (m1, m2, m𝑠 ). Samples with a missing
+modality will include a zero-valued dummy representation such
+that our training dataset is:
+𝐷𝑆 : {𝑠 : ˜X𝐴, ˜X𝐵, ˜X𝑃 },
+where ˜X𝐴 = (m1, 0, m𝑠 ), ˜X𝐵 = (0, m2, m𝑠 ), ˜X𝑃 = (m1, m2, m𝑠 ).
+The advantages of such a multimodal learning architecture are
+as follows. First, it allows us to fully utilize both original incom-
+plete and pseudo-paired samples, thereby increasing the amount
+of training data. Although the original datasets 𝐷𝐴 and 𝐷𝐵 con-
+tain only incomplete samples, they are naturally paired and exhibit
+more “accurate” information for cross-modality alignment between
+m𝑠 and the remaining modalities. In contrast, while the pseudo-
+paired dataset 𝐷𝑃 may include some noisy, mis-paired samples, it
+facilitates better alignment across the paired modalities m1 and
+m2. Second, by increasing the diversity of modality combinations
+in the training data, the full-modality multimodal model will be
+more robust to various missing modalities during inference. We also
+show the deployment robustness of MMBind on different modality
+combinations in Section 6.6.2.
+5.2.2 Weighted Contrastive Learning based on Pairing Similarity.
+Leveraging both pseudo-paired and original incomplete data, our
+goal is to train feature encoders for different modalities, ensuring
+that their output embeddings are aligned within a unified feature
+space. Additionally, it is also crucial to account for diverse levels of
+Figure 7: Weighted contrastive learning with pairing similar-
+ity. We weigh the contrastive loss of each sample based on
+the similarity of data pairs to accommodate different simi-
+larities of pseudo-paired samples.
+similarity among the pseudo-paired samples that arose during the
+first stage of data pairing.
+To achieve this, we perform contrastive learning on the uni-
+modal features of different modalities. As shown in Figure 7, this
+will push unimodal features within the same multimodal sample
+closer together in the feature space, while separating unimodal
+features from different samples. To accommodate different output
+embedding sizes from different encoders, we use multi-layer per-
+ceptrons to map the features to the same dimension. After applying
+a normalization to ensure they lie on the unit hyperplane, we have
+embeddings z𝑞 ∈ R𝐹 , 𝑞 = 1, ...𝑀 , with 𝐹 = 128 in our experiments.
+Furthermore, to effectively account for the diverse similarity of
+paired samples, MMBind performs weighted contrastive learning
+on pseudo-paired multimodal data. In previous contrastive learning
+approaches, the positive samples originate from naturally-paired
+multimodal samples corresponding to the same event. However,
+the data pairing of MMBind relies on the feature similarity of the
+shared modality, which can lead to subpar data pairs, especially
+when significant domain gaps exist between disparate datasets.
+To address this challenge, we propose to incorporate the degree
+of similarity among the positive pairs into contrastive learning.
+Specifically, we introduce weights to adjust the contrastive learning
+loss of each sample based on the similarity of data pairs, thereby
+accommodating different contributions of various pseudo-paired
+samples. The loss function for the weighted multimodal contrastive
+loss is:
+Lw_contrast = −
+∑︁
+𝑖 ∈ S
+𝑤𝑖
+∑︁
+1≤𝑝,𝑞 ≤𝑀
+log
+exp(z𝑖𝑞 ·z𝑖𝑝 /𝜏)
+Í
+𝑗≠𝑖 exp(z𝑖𝑝 ·z𝑗
+𝑞/𝜏)
+(3)
+where (z𝑖𝑞, z𝑖𝑝 ) denotes the positive samples with unimodal features
+of modality 𝑝 and 𝑞 from the same paired sample X𝑖, while (z𝑖𝑞, z𝑗
+𝑝 )
+denotes the negative samples with unimodal features from different
+samples X𝑖 and X𝑗 . Moreover, 𝑤𝑖 represents the weight assigned
+to the 𝑖𝑡ℎ paired data sample X𝑖 = (m𝑖
+1, ..., m𝑖
+𝑀 ), which is equal to
+the normalized pairing similarity 𝑎𝑖. S denotes the set of indices
+for data samples in the aggregated dataset 𝐷𝑆. Therefore, through
+weighted multimodal contrastive learning, the model is trained to
+learn multimodal joint embeddings while emphasizing data samples
+with higher similarity. This approach helps mitigate the impact of
+mis-paired samples, improving overall model performance.
+
+
+--- PAGE 8 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA X. Ouyang, J. Wu, T. Kimura, Y. Lin, G. Verma, T. Abdelzaher, M. Srivastava
+Setting Dataset Modality Nodes
+(Subjects)Class Sample
+Cross
+Node
+(Intra
+Dataset)
+UTD Acc, Gyro, Skeleton 4/2/2 27 864
+MMFi Depth, Radar,
+Skeleton, WiFi 20/10/20 27 1,080
+PAMAP2 Acc, Gyro, Mag 4/2/2 30 9,611
+SUN-RGBD Image, Depth, SemSeg N/A 5 4,620
+Cross
+Dataset
+(Activity)
+MotionSense Acc, Gyro 24 6 12,636
+Shoaib-right Acc, Mag 10 7 4,500
+Shoaib-left Acc, Mag 10 7 4,500
+Shoaib-wrist Acc, Mag 10 7 4,500
+RealWorld Acc, Gyro, Mag 15 8 21,663
+Cross
+Dataset
+(Gesture)
+GR4DHCI Skeleton, IR 16 7 7,339
+DHG Skeleton, Depth 20 14 2,800
+Briareo Skeleton, Depth, IR 40 12 1,440
+Table 2: Summary of the multimodal datasets. The cross-node
+setting shows the number of nodes/subjects in the incomplete
+pre-training, fine-tuning, and testing datasets in the format
+X/Y/Z, respectively.
+6 EV ALUATION
+6.1 Methodology
+6.1.1 Datasets. We evaluate the performance of MMBind using ten
+real-world multimodal datasets with various data modalities and do-
+main shifts. Table 2 summarizes the datasets and their data splitting.
+We use the UTD [5], MM-Fi [52], PAMAP2 [37], and SUN-RGBD
+[19, 43, 44, 50] (subset) datasets to simulate cross-node (subject) data
+pairing. We use MotionSense [30], Shoaib [41] and RealWorld [45]
+datasets, and GR4DHCI [47], DHG [11] and Briareo [31] dataset to
+evaluate the performance of MMBind in cross-dataset data binding.
+When performing cross-node data binding, we construct two unla-
+beled sub-datasets {m1, m𝑠 } and {m2, m𝑠 }, where m𝑠 can be either
+a shared sensor modality or the data label. A small modal-complete,
+labeled dataset {m1, m2} is used for supervised finetuning, while
+a larger dataset with the same modalities is used for testing. For
+sensor data as binding modality, we use Acc as the shared modal-
+ity for UTD-MHAD, PAMAP2, Skeleton for MM-Fi, and Image
+for SUN-RGBD. Details on cross-dataset binding are in Section
+6.3. Among these datasets, PAMAP2, SUN-RGBD, RealWorld, Mo-
+tionSense, GR4DHCI, and Briareo are collected under uncontrolled,
+natural, and real-world settings, exhibiting significant domain shifts
+across different subjects and environments.
+6.1.2 Baselines. The baseline approaches are as follows.
+Unimodal Learning (Unimodal). This approach separately trains
+unimodal encoders using isolated data from different incomplete
+datasets, employing either autoencoder-based unsupervised learn-
+ing (shared modality m𝑠 is sensor data) or supervised learning (m𝑠
+as data labels). The trained unimodal encoders are then fine-tuned
+using limited labeled and paired multimodal data.
+Multimodal Learning with Incomplete Modality (MIM) [ 35].
+This approach directly trains multimodal models on the incomplete
+multimodal data, by representing missing modality data with a
+zero-valued input.
+Modality Prompting for Missing Modality (MPM )[ 23]. This
+approach builds on the above MIM method by incorporating a
+prompt to inform the neural network about the presence of input
+modalities. For example, the prompt vector (1, 0, 1) signifies data
+samples with modalities (m1, 0, m𝑠 ).
+Figure 8: Performance of different modality combinations.
+A: Accelerometer, G: Gyroscope, S: Skeleton, D: Depth, R:
+mmWave Radar, M: Magnetic.
+Cross-Modality Generation (CMG) [ 46]. This approach trains
+a cross-modal generative model between the shared modality and
+every other modality, enabling data generation for missing modali-
+ties. This method is applicable only when the shared modality is
+sensor data.
+Dual Contrastive Multimodal Learning (DCM) [ 29]. Building
+on the above MIM approach, this method calculates contrastive
+loss using only the embeddings corresponding to the actual data,
+rather than all modality embeddings. It is applicable only when the
+shared modality is sensor data.
+ImageBind [13]. We utilize ImageBind’s approach of loading a
+pre-trained encoder of the shared modality, and utilizing its frozen
+representations to align different modalities to a shared embedding
+space. Note that this is similar to the previous DCM baseline except
+from loading and freezing the common modality’s encoder.
+Lower Bound. This approach trains a full-modality neural model
+from scratch on the labeled finetuning dataset, establishing the
+lower bound performance of MMBind by ignoring incomplete data
+samples during training.
+Theoretical Upper Bound. This method pre-trains a full-modality
+model using the same amount ofnaturally paired data as the incom-
+plete samples in MMBind, after which it is subsequently fine-tuned.
+This should theoretically yield optimal performance due to the use
+of naturally paired data.
+6.1.3 Configurations. For the unimodal feature encoders, we use
+CNN+RNN layers or transformers to extract deep features. Specifi-
+cally, 2D-CNN is applied to inertial data and image-like data, 3D-
+CNN to skeleton data, transformers to radar data, and multi-layer
+perceptrons are used for the classifier. We employ an encoder-only
+LLM, paraphrase-MiniLM-L6-v2 trained by Sentence-BERT [36], to
+measure the similarity of language labels. We repeat each experi-
+ment on five different seeds.
+6.2 Performance on Different Datasets
+6.2.1 Understanding different multimodal datasets. We first ana-
+lyze the characteristics of different datasets through comparing
+supervised learning performance on various modality combina-
+tions. Figure 8 shows results from the UTD-MHAD, MM-Fi, and
+PAMAP2 datasets across scenarios with limited (Small Data) and
+ample (Large Data) training samples. When training data is lim-
+ited, integrating additional modalities often leads to overfitting,
+diminishing performance compared to single-modal approaches.
+However, with sufficient training data, multimodal learning outper-
+forms single-modal methods, motivating the design of MMBind to
+
+
+--- PAGE 9 ---
+MMBind: Unleashing the Potential of Distributed and Heterogeneous Data for Multimodal Learning in IoT SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+Datasets UTD-MHAD MM-FI PAMAP2 SUN-RGBD
+Acc F1 Acc F1 Acc F1 Acc F1
+Lower Bound40.41 0.380 65.74 0.654 64.51 0.609 34.80 0.331
+Unimodal 69.04 0.646 53.91 0.532 59.44 0.528 33.23 0.323
+MIM 62.23 0.590 68.31 0.676 63.38 0.567 40.33 0.390
+MPM 69.74 0.666 70.71 0.701 64.15 0.592 41.10 0.394
+CMG 61.69 0.592 72.17 0.722 61.62 0.577 35.96 0.342
+DCM 59.25 0.563 68.26 0.678 64.43 0.597 40.14 0.374
+ImageBind 62.99 0.612 70.04 0.698 61.58 0.568 44.08 0.418
+MMBind 78.86 0.763 77.72 0.775 69.08 0.654 44.56 0.419
+Upper Bound78.68 0.768 72.45 0.720 68.87 0.636 42.61 0.398
+Table 3: Performance on cross-node data binding with a
+shared sensor modality.
+Datasets UTD-MHAD MM-FI PAMAP2 SUN-RGBD
+Acc F1 Acc F1 Acc F1 Acc F1
+Lower Bound40.09 0.378 65.74 0.654 63.52 0.581 30.420 0.290
+Unimodal 69.54 0.668 44.35 0.432 67.68 0.637 32.68 0.247
+MIM 75.84 0.729 61.80 0.611 68.45 0.657 53.52 0.533
+MPM 73.95 0.726 63.44 0.623 69.23 0.678 52.18 0.506
+MMBind 83.04 0.813 77.09 0.775 74.44 0.723 55.54 0.549
+Upper Bound85.63 0.844 84.12 0.841 73.65 0.722 63.91 0.637
+Table 4: Performance on cross-node data binding with shared
+data labels.
+generate additional paired multimodal samples for enhancing mul-
+timodal performance. Moreover, with enough training data, certain
+single sensor modalities can achieve notably good performance on
+their own. For example, skeleton data in the MM-Fi dataset achieves
+about 90% accuracy, indicating its effectiveness in distinguishing
+different events and potential as a shared modality for binding
+disparate datasets.
+6.2.2 Sensor data as the binding modality. We then evaluate the
+performance of MMBind when using sensor data to pair different
+incomplete datasets for training. As shown in Table 3. MMBind
+consistently outperforms all other baselines. For example, on the
+UTD-MHAD dataset, MMBind achieves a mean accuracy improve-
+ment of 9.82% and an F1 score improvement of 11.7% over the best
+baseline. The lower accuracy of all methods on SUN-RBGD can be
+attributed to the challenging nature of scene classification from lim-
+ited high-dimensional data. Moreover, the performance of MMBind
+approaches or even surpasses the theoretical upper bound achieved
+with naturally paired data. We attribute this result to the nature
+of contrastive pre-training, where training with naturally paired
+samples may inadvertently capture irrelevant similarities across
+subjects and environments. In contrast, MMBind pairs samples
+from incomplete datasets based on task-relevant features, thereby
+mitigating the risk of learning confounding features.
+Additionally, MMBind outperforms the ImageBind model-binding
+approach across all datasets, with the exception of comparable per-
+formance on SUN-RGBD. We show that with limited data in IoT,
+the explicit data pairing approach achieves superior performance
+by directly applying contrastive learning across all the modalities,
+rather than relying on transitivity to implicitly align embedding
+spaces in model binding.
+6.2.3 Label as the binding modality. Table 4 shows the performance
+of MMBind and various baselines when using labels to bind dif-
+ferent incomplete data samples. The results show that MMBind
+consistently outperforms other baselines by pairing unimodal data
+of different modalities using labels. For example, on the MM-Fi
+(a) Label binding.
+ (b) Acc binding.
+Figure 9: Performance of adding pseudo-paired data in cross-
+dataset binding for activity recognition.
+(a) Label binding.
+ (b) Skeleton binding.
+Figure 10: Performance of adding pseudo-paired data in cross-
+dataset binding for gesture recognition.
+dataset, MMBind outperforms the best baseline by 13.65% in mean
+accuracy and 15.2% in F1 score. Moreover, the performance of MM-
+Bind in label binding meets or exceeds that of using sensor data as
+the shared modality, suggesting that data labels are generally more
+effective in assessing the similarity of data samples.
+6.3 Dealing with Domain Shift
+In this section, we evaluate the performance of MMBind under
+substantial domain shift.
+6.3.1 Performance in cross-dataset binding. As discussed in Section
+3, we can bind data from two different datasets to enhance the per-
+formance on a third distinct dataset (after finetuning on the third).
+We evaluate this under two applications. For human activity recog-
+nition, we bind data (i.e., (Acc, Gyro, Mag)) from the MotionSense
+and Shoaib-right datasets, then finetune/test on RealWorld. We also
+test gesture recognition by binding data (i.e., (Skeleton, Depth, IR))
+from GR4DHCI and DHG, then finetune/test on Briareo. Figure 9
+and 10 showcase the performance on RealWorld and Briareo, respec-
+tively, with different proportions of finetuning data. We observe
+consistent improvements from adding pseudo-paired data across
+both label and sensor binding, particularly when finetuning with
+limited data. For example, on the RealWorld dataset, pre-training the
+model with pseudo label-paired data samples significantly boosts
+performance with only 1% training data (77.9%), which approaches
+the performance of using 10% training data (79.1%). Therefore, MM-
+Bind performs well when binding different datasets with various
+protocols, subjects, and environments.
+6.3.2 Performance with different levels of domain shifts. In Table 5,
+we showcase MMBind’s performance in the presence of varying
+domain shifts between the two training datasets that are bound
+together. We utilize the different environments naturally present
+
+
+--- PAGE 10 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA X. Ouyang, J. Wu, T. Kimura, Y. Lin, G. Verma, T. Abdelzaher, M. Srivastava
+Domain
+Shift
+Lower
+BoundUnimodal MIM MPM CMG DCMImage
+Bind MMBindUpper
+Bound
+None 68.43 33.55 72.94 64.46 73.21 71.72 73.76 79.48 78.68
+Medium67.69 55.58 72.30 72.46 72.66 73.81 72.61 78.48 75.14
+Large 68.13 62.41 66.11 76.00 75.81 72.57 72.25 79.40 78.37
+Table 5: Accuracy under varying domain shifts.
+Settings No Pairing MotionSense
++ Shoaib-right
+MotionSense
++ Shoaib-right
++ Shoaib-left
+MotionSense
++ Shoaib-right
++ Shoaib-wrist
+Samples 0 17136 21636 21636
+Accuracy 56.49 79.30 81.69 78.89
+Table 6: Impact of paring more than two datasets.
+in the MM-Fi dataset to emulate various levels of domain shift.
+In the case of “No Domain Shift”, each binding dataset contains
+an equal number of unique subjects from Environment 1 and 2.
+With “Medium Domain Shift”, the first dataset will have 80% of its
+subjects from Environment 1, with the rest from Environment 2,
+with a similar allocation for the second dataset. Finally, with “Large
+Domain Shift”, all subjects in the first dataset are from Environment
+1, and all subjects in the second dataset are from Environment 2.
+We can see that MMBind retains its advantage over the baselines
+regardless of domain shift, exemplifying the utility of this approach.
+6.3.3 Impact of pairing more than two datasets. Table 6 illustrates
+the performance of binding more than two datasets. While adding
+pseudo-paired data typically enhances performance, the improve-
+ment does not always correlate with the number of paired samples.
+For instance, binding data from the left pocket and right pocket
+improves performance (MotionSense + Shoaib-right + Shoaib-left),
+while binding data from the wrist and right pocket results in a slight
+performance drop (MotionSense + Shoaib-right + Shoaib-wrist).
+This may be attributed to the significant differences in data distri-
+bution between the Shaib-wrist and Shaib-right datasets, which
+arise from variations in sensor placement. Therefore, MMBind is
+effective when sensor locations are similar and do not affect the
+data distributions of the same events. Moreover, when pairing mul-
+tiple datasets, it is essential to consider the heterogeneity of the
+different paired datasets.
+6.4 Understanding MMBind’s Performance
+We conduct an ablation study on the UTD dataset with Acc sensor
+binding to understand the effectiveness of MMBind. The results on
+other datasets are similar.
+6.4.1 Ablation study. Figure 11a compares the mean accuracy with
+different design components of MMBind. We evaluate the impact of
+three components: leveraging paired data (denoted as C1), adaptive
+multimodal learning with heterogeneous data (C2) and weighted
+contrastive learning based on pairing similarity (C3). The mean ac-
+curacy increases as more components are added while maintaining
+a significan t advantage over the lower bound (over 30%), validating
+the effectiveness of different components in MMBind’s design.
+6.4.2 Effectiveness of data pairing. Figure 11b visualizes the results
+of data pairing using Acc data as the shared modality. The x-axis and
+y-axis represent the indices of class labels for paired data samples
+from two incomplete datasets, respectively. The diagonal values
+indicate the number of correctly paired data samples that share
+(a) Ablation study.
+ (b) Data pairing.
+Figure 11: Understanding MMBind’s Performance.
+Binding
+Modality
+Pairing
+Accuracy
+MMBind
+Performance
+Skeleton 77.55% 77.72%
+WiFi CSI 4.2% 68.79%
+Randomly 2.31% 68.96%
+Table 7: Different binding
+modalities.
+Amount of
+Paired Data
+Pairing
+Accuracy
+MMBind
+Performance
+169 samples 82% 72.04%
+432 samples 77% 76.32%
+2,610 samples40% 75.89%
+Table 8: Impact of paired
+dataset size.
+Figure 12: Different amounts of
+naturally paired data.
+Figure 13: Partial class over-
+lap.
+the same label. Overall, MMBind achieves 69.76% pairing accuracy,
+demonstrating the effectiveness of its data pairing design.
+6.5 Micro-benchmark Performance
+6.5.1 Selecting the binding modality. We study the impact of differ-
+ent binding modalities. Using the MM-Fi dataset, we compare the
+effectiveness of binding radar and depth data with either skeleton or
+WiFi CSI data. In contrast, using skeleton data as the binding modal-
+ity significantly improves both pairing accuracy and multimodal
+performance. Table 7 shows the data pairing accuracy (proportion
+of same-class data pairs) and the resulting performance. Pairing ac-
+curacy with WiFi is only 4.2%, slightly better than random chance
+pairing. As a result, multimodal learning with WiFi-paired data
+achieves only 68.79% accuracy, with minimal improvement over
+utilizing randomly paired samples. These results confirm our anal-
+ysis in Section 5.1.3 that the common modality must effectively
+distinguish instances of each class.
+6.5.2 Different pairing schemes. During data pairing, we can either
+pair each sample with the one having the highest feature similarity
+or with multiple samples of lower similarity. We explore this trade-
+off between the size of the pseudo-paired dataset (more paired data)
+and the pairing accuracy (more accurately paired data) using the
+MM-Fi dataset. The 432 samples were obtained by pairing most
+similar samples, while the 169 and 2,610 samples were obtained
+by setting various thresholds on similarity. Table 8 shows that
+downstream accuracy will suffers at both extremes. Therefore, in
+MMBind, we choose the scheme of highest-similarity pairing.
+
+
+--- PAGE 11 ---
+MMBind: Unleashing the Potential of Distributed and Heterogeneous Data for Multimodal Learning in IoT SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+Figure 14: Convergence of
+edge training.
+Figure 15: Time and power con-
+sumption on Nvidia Tx2.
+Modality A G S A+G A+S S+G A+S+G
+Lower bound60.04% 63.35% 30.82% 63.80% 39.54% 40.05% 49.00%
+MMBind 68.70% 69.96% 66.42% 74.78% 78.54% 79.61% 77.90%
+Upper Bound72.20% 73.39% 82.58% 76.44% 84.25% 86.45% 86.21%
+Table 9: Robustness to different binding modalities in infer-
+ence. Pre-trained on paired (Skeleton, Gyro).
+6.5.3 Different amounts of naturally paired data. We compare the
+accuracy performance using varying amounts of naturally paired
+data while maintaining the same set of incomplete training data
+samples. As shown in Figure 12, all approaches achieve higher
+accuracy with more naturally paired data. Moreover, MMBind con-
+sistently outperforms other baselines across various settings, which
+shows the superior generalization ability of the multimodal embed-
+dings learned by MMBind.
+6.5.4 Partial class overlap between different datasets. We evaluate
+the performance of MMBind on label binding when there is partial
+class overlap between different datasets. Specifically, using the UTD
+dataset, we configure the unimodal skeleton data and Gyro data
+to have 18 classes, with only 10 classes overlapping. As shown in
+Figure 13, unimodal learning exhibits poor performance due to
+covering only partial classes. However, by pairing data from similar
+classes, MMBind can generate pseudo-paired data from 27 classes,
+resulting in a significant performance improvement.
+6.6 System Evaluations
+6.6.1 Training overhead on edge. We now evaluate the training
+overhead of MMBind. We first perform pre-training with incom-
+plete data on the server and then fine-tune the model using small
+paired data on NVIDIA Jetson TX2. We compare the training over-
+head to training from scratch using small and large paired datasets,
+respectively. As shown in Figure 14, MMBind converges faster than
+the baselines while enhancing performance with limited paired data,
+thanks to its ability to leverage incomplete data for pre-training.
+Additionally, Figure 15 further shows that MMBind incurs lower
+time and power consumption during the fine-tuning stage, making
+it feasible for resource-limited edge devices.
+6.6.2 Deployment robustness. We now evaluate the robustness of
+the multimodal embedding trained by MMBind. Table 9 shows the
+performance of MMBind when deployed on various modality com-
+binations during inference. The model is pre-trained with paired
+data from (Skeleton, Gyro) and original (Acc, Gyro) and (Acc, Skele-
+ton) data, and fine-tuned on limited labeled data with different
+modality combinations. In addition to the data combinations used
+during pre-training, MMBind significantly improves over the lower
+bound on unseen modality combinations, such as unimodal data
+(Acc, Gyro, Skeleton) and fully-modality (Acc + Gyro + Skeleton).
+This indicates that the multimodal embeddings learned by MMBind
+are robust across different modality combinations.
+7 DISCUSSION
+Advanced definition of shared modalities. Beyond sensor data
+and labels, we can further refine how MMBind defines the shared
+modalities to utilize various types of common information across
+different datasets. For example, the binding modalities could include
+data from identical sensor types deployed at different locations,
+different sensor types (e.g., RGB and Depth), and even timestamp
+and location information.
+Beyond pairwise matching. In MMBind, we construct pseudo-
+paired multimodal samples by matching the most similar samples
+between disparate datasets. However, as shown in Section 6.5.2,
+there is a trade-off between more accurate pairing (pairing the
+most similar sample) and a larger, but potentially noisier, set of
+pairings (pairing multiple similar samples). In the future, we can
+explore advanced pairing schemes, such as using a weighted sum
+of multiple similar samples to form pseudo-paired data.
+Augmenting label binding. Although we can leverage LLMs
+to understand data labels for pairing, text labels as a sensing modal-
+ity often depend on the specific downstream task. For example, if
+we pair disparate sensor data using activity labels but deploy the
+pre-trained multimodal model for user identification, performance
+may degrade. In the future, we will explore augmenting data labels
+with diverse contextual information (e.g., subjects, devices, envi-
+ronments) for pairing, enhancing the model’s ability to generalize
+across various downstream tasks.
+Advancing multimodal foundation model for IoT. By apply-
+ing MMBind for cross-dataset binding, we demonstrate its potential
+for generating foundational datasets for IoT by effectively leverag-
+ing large amounts of incomplete datasets that contain subsets of the
+required modalities. This approach creates valuable opportunities
+for training multimodal foundation models in the IoT domain.
+8 CONCLUSION
+In this paper, we introduce MMBind, a new framework for multi-
+modal learning on distributed and heterogeneous IoT data through
+binding them with the shared modalities. By incorporating diverse
+modalities like sensor data or labels to bind disparate and incom-
+plete data, MMBind shows potential for advancing multimodal
+foundational model training in IoT applications. We also provide in-
+sights into the optimal conditions for adopting MMBind and discuss
+future directions to further enhance the performance of MMBind.
+ACKNOWLEDGMENTS
+The research reported in this paper was sponsored in part by the
+DEVCOM Army Research Laboratory under award #W911NF-17-2-
+0196, the National Institutes of Health under award #1P41EB028242,
+and the Air Force Office of Scientific Research under awards #
+FA95502210193 and FA95502310559. Any findings in this material
+are those of the author(s) and do not reflect the views of any of
+the above funding agencies. The U.S. Government is authorized to
+reproduce and distribute reprints for Government purposes notwith-
+standing any copyright notation here on.
+
+
+--- PAGE 12 ---
+SenSys ’25, May 6–9, 2025, Irvine, CA, USA X. Ouyang, J. Wu, T. Kimura, Y. Lin, G. Verma, T. Abdelzaher, M. Srivastava
+REFERENCES
+[1] Hervé Abdi and Lynne J Williams. 2010. Principal component analysis. Wiley
+interdisciplinary reviews: computational statistics 2, 4 (2010), 433–459.
+[2] Kittipat Apicharttrisorn, Jiasi Chen, Vyas Sekar, Anthony Rowe, and Srikanth V
+Krishnamurthy. 2022. Breaking edge shackles: Infrastructure-free collaborative
+mobile augmented reality. InProceedings of the 20th ACM Conference on Embedded
+Networked Sensor Systems. 1–15.
+[3] Lei Cai, Zhengyang Wang, Hongyang Gao, Dinggang Shen, and Shuiwang Ji.
+2018. Deep Adversarial Learning for Multi-Modality Missing Data Completion.
+In Proceedings of the 24th ACM SIGKDD International Conference on Knowledge
+Discovery & Data Mining (KDD ’18). Association for Computing Machinery, New
+York, NY, USA, 1158–1166. https://doi.org/10.1145/3219819.3219963
+[4] Bingzhi Chen, Qi Cao, Mixiao Hou, Zheng Zhang, Guangming Lu, and David
+Zhang. 2021. Multimodal Emotion Recognition With Temporal and Semantic
+Consistency. IEEE/ACM Transactions on Audio, Speech, and Language Processing
+29 (2021), 3592–3603. https://doi.org/10.1109/TASLP.2021.3129331
+[5] Chen Chen, Roozbeh Jafari, and Nasser Kehtarnavaz. 2015. UTD-MHAD: A
+multimodal dataset for human action recognition utilizing a depth camera and a
+wearable inertial sensor. In 2015 IEEE International conference on image processing
+(ICIP). IEEE, 168–172.
+[6] Hongkai Chen, Sirajum Munir, and Shan Lin. 2022. Rfcam: Uncertainty-aware
+fusion of camera and wi-fi for real-time human identification with mobile de-
+vices. Proceedings of the ACM on Interactive, Mobile, Wearable and Ubiquitous
+Technologies 6, 2 (2022), 1–29.
+[7] Kaifei Chen, Tong Li, Hyung-Sin Kim, David E Culler, and Randy H Katz. 2018.
+Marvel: Enabling mobile augmented reality with low energy and low latency. In
+Proceedings of the 16th ACM Conference on Embedded Networked Sensor Systems .
+292–304.
+[8] Marissa Connor, Gregory Canal, and Christopher Rozell. 2021. Variational Au-
+toencoder with Learned Latent Structure. In Proceedings of The 24th International
+Conference on Artificial Intelligence and Statistics (Proceedings of Machine Learn-
+ing Research), Arindam Banerjee and Kenji Fukumizu (Eds.), Vol. 130. PMLR,
+2359–2367. https://proceedings.mlr.press/v130/connor21a.html
+[9] Shenghong Dai, Shiqi Jiang, Yifan Yang, Ting Cao, Mo Li, Suman Banerjee, and
+Lili Qiu. 2024. Advancing Multi-Modal Sensing Through Expandable Modality
+Alignment. arXiv preprint arXiv:2407.17777 (2024).
+[10] Shenghong Dai, Shiqi Jiang, Yifan Yang, Ting Cao, Mo Li, Suman Banerjee, and
+Lili Qiu. 2024. Advancing Multi-Modal Sensing Through Expandable Modality
+Alignment. arXiv preprint arXiv:2407.17777 (2024).
+[11] Guillaume Devineau, Fabien Moutarde, Wang Xi, and Jie Yang. 2018. Deep learn-
+ing for hand gesture recognition on skeletal data. In 2018 13th IEEE International
+Conference on Automatic Face & Gesture Recognition (FG 2018) . IEEE, 106–113.
+[12] Yuda Feng, Yaxiong Xie, Deepak Ganesan, and Jie Xiong. 2021. Lte-based perva-
+sive sensing across indoor and outdoor. InProceedings of the 19th ACM Conference
+on Embedded Networked Sensor Systems . 138–151.
+[13] Rohit Girdhar, Alaaeldin El-Nouby, Zhuang Liu, Mannat Singh, Kalyan Vasudev
+Alwala, Armand Joulin, and Ishan Misra. 2023. Imagebind: One embedding space
+to bind them all. In Proceedings of the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition. 15180–15190.
+[14] Bernhard Großwindhager, Michael Stocker, Michael Rath, Carlo Alberto Boano,
+and Kay Römer. 2019. SnapLoc: An ultra-fast UWB-based indoor localization
+system for an unlimited number of tags. In Proceedings of the 18th International
+Conference on Information Processing in Sensor Networks . 61–72.
+[15] Yuze He, Chen Bian, Jingfei Xia, Shuyao Shi, Zhenyu Yan, Qun Song, and Guo-
+liang Xing. 2023. VI-Map: Infrastructure-Assisted Real-Time HD Mapping for
+Autonomous Driving. In Proceedings of the 29th Annual International Conference
+on Mobile Computing and Networking . 1–15.
+[16] Zhizhang Hu, Tong Yu, Yue Zhang, and Shijia Pan. 2020. Fine-grained activities
+recognition with coarse-grained labeled multi-modal data. In Adjunct Proceedings
+of the 2020 ACM International Joint Conference on Pervasive and Ubiquitous Com-
+puting and Proceedings of the 2020 ACM International Symposium on Wearable
+Computers. 644–649.
+[17] Yi Huang, Xiaoshan Yang, Junyu Gao, Jitao Sang, and Changsheng Xu. 2020.
+Knowledge-driven Egocentric Multimodal Activity Recognition. ACM Trans.
+Multimedia Comput. Commun. Appl. 16, 4, Article 133 (dec 2020), 133 pages.
+https://doi.org/10.1145/3409332
+[18] Zhenyu Huang, Guocheng Niu, Xiao Liu, Wenbiao Ding, Xinyan Xiao, Hua Wu,
+and Xi Peng. 2021. Learning with noisy correspondence for cross-modal matching.
+Advances in Neural Information Processing Systems 34 (2021), 29406–29419.
+[19] Allison Janoch, Sergey Karayev, Yangqing Jia, Jonathan T Barron, Mario Fritz,
+Kate Saenko, and Trevor Darrell. 2013. A category-level 3d object dataset: Putting
+the kinect to work. Consumer depth cameras for computer vision: research topics
+and applications (2013), 141–165.
+[20] Ho Lyun Jeong, Ziqi Wang, Colin Samplawski, Jason Wu, Shiwei Fang, Lance M
+Kaplan, Deepak Ganesan, Benjamin Marlin, and Mani Srivastava. 2024. GDTM:
+An Indoor Geospatial Tracking Dataset with Distributed Multimodal Sensors.
+arXiv preprint arXiv:2402.14136 (2024).
+[21] Tero Karras, Miika Aittala, Janne Hellsten, Samuli Laine, Jaakko Lehtinen, and
+Timo Aila. 2020. Training generative adversarial networks with limited data.
+Advances in neural information processing systems 33 (2020), 12104–12114.
+[22] Kathryn E Kirchoff, Travis Maxfield, Alexander Tropsha, and Shawn M Gomez.
+2024. SALSA: Semantically-Aware Latent Space Autoencoder. In Proceedings of
+the AAAI Conference on Artificial Intelligence , Vol. 38. 13211–13219.
+[23] Yi-Lun Lee, Yi-Hsuan Tsai, Wei-Chen Chiu, and Chen-Yu Lee. 2023. Multimodal
+prompting with missing modalities for visual recognition. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition . 14943–14952.
+[24] Tianxing Li, Jin Huang, Erik Risinger, and Deepak Ganesan. 2021. Low-latency
+speculative inference on distributed multi-modal data streams. In Proceedings
+of the 19th Annual International Conference on Mobile Systems, Applications, and
+Services. 67–80.
+[25] Tao Liang, Guosheng Lin, Mingyang Wan, Tianrui Li, Guojun Ma, and Fengmao
+Lv. 2022. Expanding large pre-trained unimodal models with multimodal infor-
+mation injection for image-text multimodal classification. In Proceedings of the
+IEEE/CVF conference on computer vision and pattern recognition . 15492–15501.
+[26] Shengzhong Liu, Tomoyoshi Kimura, Dongxin Liu, Ruijie Wang, Jinyang Li, Suhas
+Diggavi, Mani Srivastava, and Tarek Abdelzaher. 2024. FOCAL: Contrastive
+learning for multimodal time-series sensing signals in factorized orthogonal
+latent space. Advances in Neural Information Processing Systems 36 (2024).
+[27] Shinan Liu, Tarun Mangla, Ted Shaowang, Jinjin Zhao, John Paparrizos, Sanjay
+Krishnan, and Nick Feamster. 2023. AMIR: Active Multimodal Interaction Recog-
+nition from Video and Network Traffic in Connected Environments. Proc. ACM
+Interact. Mob. Wearable Ubiquitous Technol. 7, 1, Article 21 (mar 2023), 26 pages.
+https://doi.org/10.1145/3580818
+[28] Tiantian Liu, Ming Gao, Feng Lin, Chao Wang, Zhongjie Ba, Jinsong Han, Wenyao
+Xu, and Kui Ren. 2021. Wavoice: A noise-resistant multi-modal speech recogni-
+tion system fusing mmwave and audio signals. In Proceedings of the 19th ACM
+Conference on Embedded Networked Sensor Systems . 97–110.
+[29] Shuang Ma, Daniel McDuff, and Yale Song. 2019. Unpaired image-to-speech
+synthesis with multimodal information bottleneck. InProceedings of the IEEE/CVF
+International Conference on Computer Vision . 7598–7607.
+[30] Mohammad Malekzadeh, Richard G Clegg, Andrea Cavallaro, and Hamed Had-
+dadi. 2019. Mobile sensor data anonymization. In Proceedings of the international
+conference on internet of things design and implementation . 49–58.
+[31] Fabio Manganaro, Stefano Pini, Guido Borghi, Roberto Vezzani, and Rita Cuc-
+chiara. 2019. Hand gestures for the human-car interaction: The briareo dataset. In
+Image Analysis and Processing–ICIAP 2019: 20th International Conference, Trento,
+Italy, September 9–13, 2019, Proceedings, Part II 20 . Springer, 560–571.
+[32] Xiaomin Ouyang, Xian Shuai, Yang Li, Li Pan, Xifan Zhang, Heming Fu, Sitong
+Cheng, Xinyan Wang, Shihua Cao, Jiang Xin, et al . 2024. ADMarker: A
+Multi-Modal Federated Learning System for Monitoring Digital Biomarkers
+of Alzheimer’s Disease. InProceedings of the 30th Annual International Conference
+on Mobile Computing and Networking . 404–419.
+[33] Xiaomin Ouyang, Xian Shuai, Jiayu Zhou, Ivy Wang Shi, Zhiyuan Xie, Guoliang
+Xing, and Jianwei Huang. 2022. Cosmo: contrastive fusion learning with small
+data for multimodal human activity recognition. InProceedings of the 28th Annual
+International Conference on Mobile Computing And Networking . 324–337.
+[34] Xiaomin Ouyang, Zhiyuan Xie, Heming Fu, Sitong Cheng, Li Pan, Neiwen Ling,
+Guoliang Xing, Jiayu Zhou, and Jianwei Huang. 2023. Harmony: Heterogeneous
+multi-modal federated learning through disentangled model training. In Proceed-
+ings of the 21st Annual International Conference on Mobile Systems, Applications
+and Services. 530–543.
+[35] Srinivas Parthasarathy and Shiva Sundaram. 2020. Training strategies to handle
+missing modalities for audio-visual expression recognition. In Companion Publi-
+cation of the 2020 International Conference on Multimodal Interaction . 400–404.
+[36] N Reimers. 2019. Sentence-BERT: Sentence Embeddings using Siamese BERT-
+Networks. arXiv preprint arXiv:1908.10084 (2019).
+[37] Attila Reiss and Didier Stricker. 2012. Introducing a new benchmarked dataset for
+activity monitoring. In 2012 16th international symposium on wearable computers .
+IEEE, 108–109.
+[38] Colin Samplawski, Shiwei Fang, Ziqi Wang, Deepak Ganesan, Mani Srivastava,
+and Benjamin M Marlin. 2023. Heteroskedastic geospatial tracking with dis-
+tributed camera networks. In Uncertainty in Artificial Intelligence. PMLR, 1805–
+1814.
+[39] Sirat Samyoun, Md Mofijul Islam, Tariq Iqbal, and John Stankovic. 2022. M3Sense:
+Affect-Agnostic Multitask Representation Learning Using Multimodal Wearable
+Sensors. Proc. ACM Interact. Mob. Wearable Ubiquitous Technol. 6, 2, Article 73
+(jul 2022), 32 pages. https://doi.org/10.1145/3534600
+[40] Shuyao Shi, Jiahe Cui, Zhehao Jiang, Zhenyu Yan, Guoliang Xing, Jianwei Niu, and
+Zhenchao Ouyang. 2022. VIPS: real-time perception fusion for infrastructure-
+assisted autonomous driving. In Proceedings of the 28th Annual International
+Conference on Mobile Computing And Networking . 133–146.
+[41] Muhammad Shoaib, Stephan Bosch, Ozlem Durmaz Incel, Hans Scholten, and
+Paul JM Havinga. 2014. Fusion of smartphone motion sensors for physical activity
+recognition. Sensors 14, 6 (2014), 10146–10176.
+
+
+--- PAGE 13 ---
+MMBind: Unleashing the Potential of Distributed and Heterogeneous Data for Multimodal Learning in IoT SenSys ’25, May 6–9, 2025, Irvine, CA, USA
+[42] Xian Shuai, Yulin Shen, Yi Tang, Shuyao Shi, Luping Ji, and Guoliang Xing. 2021.
+millieye: A lightweight mmwave radar and camera fusion system for robust
+object detection. In Proceedings of the International Conference on Internet-of-
+Things Design and Implementation . 145–157.
+[43] Nathan Silberman, Derek Hoiem, Pushmeet Kohli, and Rob Fergus. 2012. Indoor
+segmentation and support inference from rgbd images. InComputer Vision–ECCV
+2012: 12th European Conference on Computer Vision, Florence, Italy, October 7-13,
+2012, Proceedings, Part V 12 . Springer, 746–760.
+[44] Shuran Song, Samuel P Lichtenberg, and Jianxiong Xiao. 2015. Sun rgb-d: A
+rgb-d scene understanding benchmark suite. In Proceedings of the IEEE conference
+on computer vision and pattern recognition . 567–576.
+[45] Timo Sztyler and Heiner Stuckenschmidt. 2016. On-body localization of wearable
+devices: An investigation of position-aware activity recognition. In 2016 IEEE
+International Conference on Pervasive Computing and Communications (PerCom) .
+IEEE, 1–9.
+[46] Guan-An Wang, Tianzhu Zhang, Yang Yang, Jian Cheng, Jianlong Chang, Xu
+Liang, and Zeng-Guang Hou. 2020. Cross-modality paired-images generation for
+RGB-infrared person re-identification. In Proceedings of the AAAI conference on
+artificial intelligence, Vol. 34. 12144–12151.
+[47] Qi Wang, Fengchao Zhu, Guangming Zhu, Liang Zhang, Ning Li, and Eryang Gao.
+2023. A multimodal gesture recognition dataset for desk-top human-computer
+interaction. In 2023 International Conference on Sensing, Measurement & Data
+Analytics in the era of Artificial Intelligence (ICSMD) . IEEE, 1–6.
+[48] Xingchen Wang, Haoyu Wang, Feijie Wu, Tianci Liu, Qiming Cao, and Lu Su.
+2024. Towards efficient heterogeneous multi-modal federated learning with hier-
+archical knowledge disentanglement. In Proceedings of the 22nd ACM Conference
+on Embedded Networked Sensor Systems . 592–605.
+[49] Qiong Wu, Xu Chen, Zhi Zhou, and Junshan Zhang. 2022. FedHome: Cloud-Edge
+Based Personalized Federated Learning for In-Home Health Monitoring. IEEE
+Transactions on Mobile Computing 21, 8 (2022), 2818–2832. https://doi.org/10.
+1109/TMC.2020.3045266
+[50] Jianxiong Xiao, Andrew Owens, and Antonio Torralba. 2013. Sun3d: A database
+of big spaces reconstructed using sfm and object labels. In Proceedings of the IEEE
+international conference on computer vision . 1625–1632.
+[51] Maxwell Xu, Alexander Moreno, Hui Wei, Benjamin Marlin, and James Matthew
+Rehg. [n. d.]. REBAR: Retrieval-Based Reconstruction for Time-series Contrastive
+Learning. In The Twelfth International Conference on Learning Representations .
+[52] Jianfei Yang, He Huang, Yunjiao Zhou, Xinyan Chen, Yuecong Xu, Shenghai
+Yuan, Han Zou, Chris Xiaoxuan Lu, and Lihua Xie. 2024. Mm-fi: Multi-modal
+non-intrusive 4d human dataset for versatile wireless sensing.Advances in Neural
+Information Processing Systems 36 (2024).
+[53] Delu Zeng, Minyu Liao, Mohammad Tavakolian, Yulan Guo, Bolei Zhou, Dewen
+Hu, Matti Pietikäinen, and Li Liu. 2021. Deep learning for scene classification: A
+survey. arXiv preprint arXiv:2101.10531 (2021).
+[54] Bing Zhai, Ignacio Perez-Pozuelo, Emma A. D. Clifton, Joao Palotti, and Yu
+Guan. 2020. Making Sense of Sleep: Multimodal Sleep Stage Classification in
+a Large, Diverse Population Using Movement and Cardiac Sensing. Proc. ACM
+Interact. Mob. Wearable Ubiquitous Technol. 4, 2, Article 67 (jun 2020), 33 pages.
+https://doi.org/10.1145/3397325
+[55] Hanbin Zhang, Gabriel Guo, Chen Song, Chenhan Xu, Kevin Cheung, Jasleen
+Alexis, Huining Li, Dongmei Li, Kun Wang, and Wenyao Xu. 2020. PDLens:
+smartphone knows drug effectiveness among Parkinson’s via daily-life activity
+fusion. In Proceedings of the 26th Annual International Conference on Mobile
+Computing and Networking. 1–14.
+[56] Bin Zhu, Bin Lin, Munan Ning, Yang Yan, Jiaxi Cui, HongFa Wang, Yatian Pang,
+Wenhao Jiang, Junwu Zhang, Zongwei Li, et al. 2023. Languagebind: Extending
+video-language pretraining to n-modality by language-based semantic alignment.
+arXiv preprint arXiv:2310.01852 (2023).

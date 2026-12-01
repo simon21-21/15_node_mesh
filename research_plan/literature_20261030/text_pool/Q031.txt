@@ -1,0 +1,2210 @@
+
+--- PAGE 1 ---
+Layer-Wise Modality Decomposition for Interpretable
+Multimodal Sensor Fusion
+Jaehyun Park Konyul Park Daehun Kim Junseo Park Jun Won Choi ∗
+Seoul National University
+{jhpark, kypark, dhkim, jspark}@adr.snu.ac.kr
+junwchoi@snu.ac.kr
+Abstract
+In autonomous driving, transparency in the decision-making of perception models
+is critical, as even a single misperception can be catastrophic. Yet with multi-sensor
+inputs, it is difficult to determine how each modality contributes to a predic-
+tion because sensor information becomes entangled within the fusion network.
+We introduce Layer-Wise Modality Decomposition (LMD), a post-hoc, model-
+agnostic interpretability method that disentangles modality-specific information
+across all layers of a pretrained fusion model. To our knowledge, LMD is the
+first approach to attribute the predictions of a perception model to individual in-
+put modalities in a sensor-fusion system for autonomous driving. We evaluate
+LMD on pretrained fusion models under camera–radar, camera–LiDAR, and cam-
+era–radar–LiDAR settings for autonomous driving. Its effectiveness is validated
+using structured perturbation-based metrics and modality-wise visual decompo-
+sitions, demonstrating practical applicability to interpreting high-capacity multi-
+modal architectures. Code is available at https://github.com/detxter-jvb/
+Layer-Wise-Modality-Decomposition .
+1 Introduction
+There is a growing move toward perception models that leverage multimodal inputs to improve
+downstream task performance. In autonomous driving, for example, modern systems increasingly
+fuse diverse modalities to produce more accurate and contextually relevant outputs. Incorporating
+different sensor streams such as camera, radar, and LiDAR has consistently improved reliability. Yet
+this integration complicates interpretability and transparency: when the model makes a decision, it
+becomes hard to discern to what extent each modality contributed to the final outcome.
+This challenge is particularly pronounced in safety-critical domains such as autonomous driving,
+where model outputs directly affect safety and reliability. Consequently, improving the interpretability
+of multimodal perception models is essential. Although interpretable AI has advanced in various
+domains, its application to autonomous driving remains underexplored. To bridge this gap, it is
+necessary to explore how existing interpretability methods can be applied to sensor-fusion models.
+Current work in interpretable AI can be grouped into two categories: intrinsically interpretable
+models and post-hoc interpretation methods. Intrinsically interpretable models have been widely
+adopted to directly interpret input feature attributions to model predictions. Generalized Additive
+Models (GAMs) [1] represent outputs as sums of feature-wise functions, ensuring intrinsic inter-
+pretability. Recent variants [2, 3, 4, 5] improved flexibility while preserving this property. However,
+they require structural constraints, which make it difficult to model complex patterns. This inter-
+∗Corresponding author.
+39th Conference on Neural Information Processing Systems (NeurIPS 2025).
+
+
+--- PAGE 2 ---
+pretability–accuracy trade-off [6] limits their applicability to multimodal perception tasks, where
+capturing cross-modal interactions is essential.
+Post-hoc interpretation methods are particularly advantageous for high-capacity models, as they
+maintain predictive accuracy without necessitating architectural modifications. Local surrogate
+models, such as LIME and LORE [7, 8], enhance interpretability by approximating complex decision
+boundaries with low-capacity models. However, this simplification limits their ability to capture
+the intricate, high-dimensional dependencies inherent in large-scale perception networks. Global
+interpretation techniques, such as functional ANOV A (fANOV A) [9], are effective for tabular or
+low-dimensional data, but they encounter substantial challenges in scalability and decomposition
+fidelity when applied to multimodal perception models.
+Consequently, there is a need for a post-hoc interpretability method that can deliver layer-wise,
+modality-specific attributions for high-capacity models without compromising performance or re-
+quiring architectural modifications. In this study, we propose Layer-Wise Modality Decomposition
+(LMD), a framework that enables the interpretation of complex multimodal perception models while
+fully preserving their original performance.
+Our approach locally linearizes neural network operations to separate modality-specific information
+while forwarding it through the model to the final prediction. In particular, we formulate LMD
+within the Layer-Wise Relevance Propagation (LRP) [10, 11, 12, 13, 14, 15, 16, 17] and Deep Taylor
+Decomposition (DTD) [18] frameworks, which are widely adopted post-hoc methods in Explainable
+AI (XAI).
+Our LMD is grounded in a rigorous theoretical framework that separates modality-specific compo-
+nents at each layer. We validate its effectiveness on multi-sensor perception models using the widely
+adopted nuScenes benchmark [19]. More broadly, LMD is generalizable and can be readily applied
+to other multimodal architectures.
+Our key contributions are as follows:
+1. We propose LMD, a novel post-hoc interpretability method that decomposes the contribution
+of each sensor modality across all layers of a complex multimodal model. The decomposition
+process operates without any modification to the original architecture.
+2. We conduct both extensive qualitative and quantitative experiments to validate the proposed
+method. We introduce novel perturbation-based metrics to assess interpretability of our
+model.
+3. We investigate several LMD variants employing different bias-splitting strategies and assess
+their effectiveness from a modality separation perspective.
+2 Related Work
+2.1 Interpretation Methods
+Interpretable methods aim to provide transparency in model predictions by designing architectures
+in which feature contributions are explicitly traceable. Such models are inherently understandable,
+removing the need for external post-hoc explanations. Broadly, interpretable approaches can be
+grouped into two categories: intrinsically interpretable models and post-hoc interpretation methods.
+Intrinsically interpretable models—including Generalized Additive Models (GAMs) [ 1], Neural
+Additive Models (NAMs) [2], NODE-GAM [4], and Gaussian-NAM [5]—represent model outputs
+as the sum of feature-wise functions. This additive formulation enables fine-grained attribution
+and clearer interpretation of individual feature effects. However, the structural constraints that
+ensure interpretability also limit these models’ capacity to capture complex feature interactions and
+contextual dependencies.
+Post-hoc interpretation methods aim to explain the behavior of pretrained black-box models. The
+methods such as Functional ANOV A (fANOV A) [9] decompose the output variance of a trained
+model into contributions from individual features and their interactions. While fANOV A is effective
+for tabular or low-dimensional data, it faces scalability challenges in high-dimensional settings, where
+decomposed features may become unidentifiable [20].
+2
+
+
+--- PAGE 3 ---
+2.2 Post-hoc Explanation Methods
+Post-hoc explanation methods aim to interpret complex models without modifying their original
+architecture. By operating directly on pretrained black-box models, these approaches preserve
+predictive accuracy while providing interpretability.
+Backpropagation-based methods generate explanations by leveraging gradients or gradient-related
+signals within the model. For instance, Layer-Wise Relevance Propagation (LRP) [ 10] assigns
+relevance scores to input variables by decomposing layer-wise computations, thereby producing
+attention maps that can be interpreted as input-level contributions. The propagation rules in LRP
+are grounded in the Deep Taylor Decomposition (DTD) framework [ 18], which requires local
+linearization of each layer to remove non-linear biases. Building on this foundation, subsequent
+studies have proposed refined attribution schemes to ensure faithful relevance propagation across
+diverse network components such as residual connections, attention mechanisms, and normalization
+layers in modern deep architectures [11, 15, 13, 14, 17, 16, 12].
+2.3 Multi-sensor Perception
+Multi-modality perception leverages the complementary strengths of different modalities to achieve
+robust scene understanding in autonomous driving. Cameras offer rich semantic context, LiDAR
+provides precise 3D geometric information, and radar ensures reliable velocity and range estima-
+tion under adverse conditions. To harness these complementary signals, recent models explore
+intermediate fusion strategies that align features from different modalities [21, 22, 23, 24, 25].
+For instance, BEVFusion [22] employs modality-specific encoders for camera and LiDAR, followed
+by fusion via spatially consistent representations. RCBEVDet [25] introduces a radar-specific encoder
+and integrates its output with camera features using deformable cross-attention [ 26], facilitating
+effective cross-modal alignment.
+Despite their strong performance, these models often lack interpretability. During the fusion process,
+features from different sensors are aggregated, making it difficult to disentangle the contribution of
+each modality to the final prediction. This lack of transparency complicates failure diagnosis and
+system validation, highlighting the need for interpretable techniques in safety-critical applications.
+3 Background
+In this section, we briefly review the Deep Taylor Decomposition (DTD) [18], and the Layer-Wise
+Relevance Propagation (LRP) [10] before introducing our LMD method.
+Let f : RN → RM be a vector-valued function consisting of a deep network with the input neurons
+x = {xi}N
+i=1. Let fj be the j-th output neuron. DTD decomposes fj into contributions from N input
+variables using first-order Taylor expansion offj(x)
+fj(x) = fj(˜x) +
+X
+i
+Jji (xi − ˜xi) + ϵ =
+X
+i
+Jjixi + fj(˜x) −
+X
+i
+Jji ˜xi + ϵ
+| {z }
+bias ˜bj
+,
+(1)
+where ˜x is a reference point, Jji = ∂fj
+∂xi
+
+x=˜x
+is the Jacobian at ˜x and ϵ is the first-order approximation
+error. The summation term containing xi represents the first-order contributions of input variables to
+the output fj(x). With ˜x treated as a constant, the bias ˜bj consists of constant terms and ϵ, which
+represents high-order interactions determined by the order of differentiability of the function along
+the line segment joining x and ˜x.
+Prior LRP studies [18, 10, 14, 13, 17, 11, 15] developed local linearizations of non-linear network
+layers to attribute predictions to input variables. Within the DTD framework, two core design choices
+arise: (i) selecting the root point at which the local Jacobian Jji is computed, and (ii) specifying
+how the bias term is redistributed to the inputs. For element-wise non-linear activations, Jji was
+typically set to the identity [11, 13] to enforce the conservation property—i.e., that the sum of input
+attributions is preserved across layers. For LayerNorm, prior work notes that the true Jacobian entries
+are near zero, rendering direct linearization uninformative [11, 13]. A common workaround treats
+LayerNorm as effectively element-wise by assuming (local) variance to be constant.
+3
+
+
+--- PAGE 4 ---
+Bias handling has been central to maintaining conservation and differentiates LRP variants. For
+LayerNorm or other local renormalization operations, some methods distributed the bias uniformly
+over inputs [14, 15], whereas others applied the identity rule and excluded the bias from redistribution
+[17, 13]. An alternative was to omit the bias altogether, as [11] argues, based on observed numerical
+instabilities in prior schemes.
+4 Method
+In this section, we describe the details of the proposed LMD method. The overall process of LMD
+is depicted in Figure 1. For clarity, we derive the formulation for two modalities (e.g., camera and
+radar) without loss of generality; the extension to an M-modality setting is provided in Appendix F.
+4.1 Formulation of Layer-Wise Modality Decomposition
+We first show that, using first-order Taylor approximation, the features of a fusion model at each
+layer can be decomposed into modality-specific terms. Let f 1, . . . , fN be a set of N layer functions
+consisting of the camera-radar sensor fusion model performing perception tasks. Suppose the
+composition of layer functions from the first layer to the l-th layer is given by
+F l(xc, xr) = f l ◦ · · · ◦ f 2 ◦ f 1(xc, xr), (2)
+where l ∈ { 1, . . . , N}, xc = {xci}D1
+i=1 and xr = {xr i}D2
+i=1 denote D1 and D2 dimensional inputs
+from the camera and radar modalities, respectively. Notice that j-th output neuron of the perception
+model becomes F N
+j (xc, xr).
+4.1.1 Handling Fusion Layer
+Beginning at the first fusion layer (l = 1 ), where aggregation of each modality information takes
+place, the first-order Taylor expansion off 1
+j is applied
+f 1
+j (xc, xr) =
+X
+i
+X
+m∈{c,r}
+J 1
+mjixmi +
+
+f 1
+j (˜xc, ˜xr) −
+X
+i
+X
+m∈{c,r}
+J 1
+mji ˜xmi + ϵ
+
+
+| {z }
+b1
+j
+, (3)
+where m indexes the modality, ˜xc, ˜xr represent reference points for camera and radar data, respec-
+tively, and J 1
+mji denotes the Jacobian calculated at the reference points for the modality m.
+To assess the contribution of each modality to a function output, we try setting the input values of
+camera and radar data to zero, yielding the following results
+f 1
+j (xc, or) =
+X
+i
+J 1
+cjixci + b1
+j , f 1
+j (oc, xr) =
+X
+i
+J 1
+rji xri + b1
+j , f 1
+j (oc, or) = b1
+j . (4)
+We let hl
+cj, hl
+rj and hl
+bj indicate the modality-specific features from the camera data, radar data and
+bias at l-th layer respectively, i.e., h1
+cj =P
+i
+J 1
+cjixci, h1
+rj =P
+i
+J 1
+rji xri, and h1
+bj = b1
+j. Then, we
+can show that
+f 1
+j (xc, xr) =
+X
+m∈{c,r,b}
+h1
+mj. (5)
+4.1.2 Handling Subsequent Layers
+For subsequent layers with l = 2, . . . , N, the l-th layer function takesP
+m∈{c,r,b} hl−1
+mj and produces
+the output
+f l
+j
+
+ X
+m∈{c,r,b}
+hl−1
+mj
+
+ =
+X
+i
+X
+m∈{c,r,b}
+J l
+mjihl−1
+mi + bl
+j =
+X
+m∈{c,r,b}
+hl
+mj (6)
+It shows that each layer output results from the summation of the camera, radar, and bias components.
+4
+
+
+--- PAGE 5 ---
+From (6), we can show inductively that the following equation holds
+F l
+j (xc, xr) = f l
+j
+
+ X
+m∈{c,r,b}
+hl−1
+mj
+
+ =
+X
+m∈{c,r,b}
+hl
+mj (7)
+Through modality decomposition, (7) is strictly satisfied across all layers. To effectively decouple
+the contributions of different modalities, two conditions must be met. First, the decomposition should
+preserve the functional behavior of the original model. Second, each modality-specific feature must
+remain unaffected by the others—a condition we refer to as the separation property.
+4.2 Linearization of Deep Networks
+In Section 4.1, we showed that LMD can be derived using a first-order Taylor decomposition.
+However, when higher-order terms remain, the modality decomposition is difficult to achieve. To
+circumvent this, we linearize every layer of the fusion model. For the linearized layer functions
+ˆf 1, . . . , ˆf N , our linearization process should preserve the functional behavior of the original network,
+F l
+j (xc, xr) = ˆF l
+j (xc, xr), (8)
+for l ∈ 1, . . . , N, where ˆF l
+j (xc, xr) = [ ˆf l ◦· · ·◦ ˆf 2 ◦ ˆf 1(xc, xr)]j. In other words, our decomposition
+is designed to satisfy the constraint in (8), ensuring that the linearized network behaves identically to
+the original one.
+In typical neural networks, non-linearities primarily arise from activation and normalization layers.
+Section 4.2.1 and 4.2.2 describe how these layers are linearized for activation and normalization
+operations, respectively.
+4.2.1 Linearizing Activation Layers
+We first linearize the activation layers. Specifically, we transform the activation operation into a
+(linear) element-wise multiplication operation which enables modality decomposition. This process
+consists of two forward passes.
+From the first forward pass, we store the output-to-input ratio cl
+j for l-th layer before the linearization.
+For ReLU [27], this ratio degenerates to a binary mask cl
+j ∈ {0, 1} that records whether j-th neuron
+in the ReLU function f l was active or not. The main purpose of the first forward pass is to record
+the activation behavior under the full multimodal input (e.g., camera and radar), which is the target
+configuration for decomposition.
+Then in the second pass, we replace the activation layer f l with the linearized layer ˆf l, which
+multiplies the input neuron by cl
+j. The ultimate goal of the second forward pass is to follow the f l’s
+behavior even when the input from the specific modality is set to zero to compute the other modality
+contributions. In other words, the linearization enables the decomposition of the modality features
+for the target function output which we want to interpret.
+Proposition 1. Let ˆf l be the locally linearized activation function,
+ˆf l
+j
+ 
+h l−1
+mj
+
+= cl
+j · h l−1
+mj , c l
+j := F l
+j (xc, xr)
+F l−1
+j (xc, xr) + ε
+. (9)
+This construction is equivalent to setting the diagonal entries of the Jl
+ji in (3) with the slope of the
+line or segment joining the two operating points
+ 
+F l−1
+j (xc, xr), F l
+j (xc, xr)
+
+, thereby satisfying (8)
+exactly.
+The proof can be found in Appendix B.1.
+4.2.2 Linearizing Normalization Layers
+The non-linearity in BatchNorm [ 28] originates from the bias term. In the case of BatchNorm,
+statistics stored during the training phase are used as fixed values in the evaluation mode. Thus, aside
+5
+
+
+--- PAGE 6 ---
+from the activation layer, it is not needed to store the behavior of the layer f l from the forward pass.
+Consequently, we can linearize the BatchNorm simply by excluding the bias term from the modality
+features while satisfying (8).
+Proposition 2. If f l is BatchNorm, linearizing f l yields the following decomposition rule
+ˆf l
+j
+ 
+hl−1
+mj
+
+=
+hl−1
+mj − δmµl
+jq
+σl
+j
+2
++ ε
+γl
+j + δmβl
+j = γl
+jq
+σl
+j
+2
++ ε
+hl−1
+mj
+| {z }
+modality specific term
++ δm (βl
+j − µl
+j γl
+jq
+σl
+j
+2
++ ε
+)
+| {z }
+bias term
+(10)
+where m ∈ {c, r, b}, ε, µl
+j, σl
+j, γl
+j, βl
+j ∈ R, µl
+j and σl
+j denote the batch mean and standard deviation,
+and γl
+j, βl
+j are the affine parameters. In our LMD configuration,δc, δ r = 0 and δb = 1, satisfying
+(8).
+The proof can be found in Appendix B.2.
+In contrast to BatchNorm, LayerNorm [29] computes normalization statistics from the current input
+in both training and evaluation. As noted in [13], LayerNorm can be decomposed into a centering
+step and a rescaling step. Since the Jacobian in the centering step of LayerNorm is a linear projection
+matrix I − 1
+d 11⊤, where I is the identity matrix and 1 is an all-one vector, no additional linearization
+is required.
+For the rescaling step, the variance σl2
+= Var[ F l(xc, xr)] is assumed to be a constant, as the
+Jacobian entries in rescaling step are near zero, as shown in [13]. Hence, the variance is saved from a
+single forward pass, and used for the linearized LayerNorm. Even if the interaction effect between
+modalities remains, modality features maintain their meanings since the rescaling process is applied
+across all modality features, not altering the importance relationship of modality features. We refer to
+this approach as the ratio rule, which is adopted in the variants of LMD.
+Proposition 3. If f l is LayerNorm, linearizing f l yields the following decomposition rule
+ˆf l
+j
+ 
+hl−1
+mj
+
+=
+hl−1
+mj − E[hl−1
+mj ]q
+σl
+j
+2
++ ε
+γl
+j + δmβl
+j = γl
+jq
+σl
+j
+2
++ ε
+(hl−1
+mj − E[hl−1
+mj ])
+| {z }
+modality specific term
++ δm βl
+j|{z}
+bias term
+(11)
+where m ∈ { c, r, b}, ε, σl
+j, γl
+j, βl
+j ∈ R, σl
+j denote the standard deviation, and γl
+j, βl
+j are the affine
+parameters. In our LMD configuration, the expectation is computed over the spatial dimensions
+(height and width) for each modality and δc, δ r = 0 and δb = 1, satisfying (8).
+The proof is given in Appendix B.3. In a similar way, we can also linearize InstanceNorm as shown
+in Appendix B.3.
+4.2.3 From Linearization to Modality Decomposition
+In this subsection, we formally show that the output of each layer in LMD can be decomposed
+into modality-specific components. This modality decomposition is possible because all non-linear
+operations in the network have been replaced with the linear operations as described in Section 4.2.1–
+4.2.2. As a result, the LMD framework becomes fully linear, allowing the exact separation of modality
+contributions across all layers in the entire network.
+Here, ˆf denotes the linearized layer function obtained from the original non-linear functionf. Eq. (12)
+thus represents the unified layer formulation after linearization, where activation and normalization
+operations are already expressed in their linearized forms. Let h1
+cj = ˆf 1
+j (xc, or), h1
+rj = ˆf 1
+j (oc, xr),
+and h1
+bj = ˆf 1
+j (oc, or) be the first layer’s modality features. Then, with all the linearized layers in a
+network, the following equation holds.
+hl
+mj = ˆf l
+j(hl−1
+mj ) (12)
+for all l ∈ 2, . . . , N and m ∈ {c, r, b}.
+6
+
+
+--- PAGE 7 ---
+Figure 1: Overall Process of LMD.LMD decomposes the multimodal features into modality-specific
+components through a two-stage process.
+Since each layer function ˆf becomes linear after applying the linearization process described in
+Section 4.2.1—4.2.2, the superposition property holds as shown in (13).
+ˆf l
+j
+
+ X
+m∈{c,r,b}
+hl−1
+mj
+
+ =
+X
+m∈{c,r,b}
+ˆf l
+j(hl−1
+mj ) (13)
+for all l ∈ 2, . . . , N.
+When the entire network is fully linearized as ˆF = ˆf N ◦ · · · ◦ ˆf 1, the decomposition extends to the
+whole network, leading to (14).
+ˆF l
+j (xc, xr) = ˆF l
+j (xc, or)
+| {z }
+hl
+cj
++ ˆF l
+j (oc, xr)
+| {z }
+hl
+rj
++ ˆF l
+j (oc, or)
+| {z }
+hl
+bj
+(14)
+for all l ∈ 1, . . . , N.
+This guarantees that the LMD framework satisfies both the constraint (8) and the separation property
+throughout the whole linearized network.
+4.2.4 Exploring LMD Variants
+This section presents linearization schemes for normalization layers that satisfy our constraints –
+Eq.(8) and the separation property. For the BatchNorm layer, Proposition 2 excludes the bias term
+from each modality feature that we call the identity rule. Alternatively, the uniform rule can be applied
+by uniformly distributing the bias term across all modality features, defined by setting δm = 1/M
+where m ∈ { c, r, b}, and M = |{c, r, b}| from (10). To linearize the LayerNorm, in addition to
+the ratio rule in (11), one can adjust them to operate similarly to BatchNorm from stored statistics
+calculated from a single forward pass of the original fusion model, where the statistics become
+µl = E[F l(xc, xr)], and σl2
+= Var[F l(xc, xr)]. Then the identity and uniform rules can also be
+applied. In Section 5.3, we quantitatively evaluate separability across these variants.
+4.3 Post-hoc Interpretation through LMD
+In practice, the LMD is implemented with two forward passes. We store the behaviors of non-linear
+layer, cl
+j for activation layer and variance in LayerNorm. Then in the second forward pass, we
+replace the original layer into linearized layer with the cached values. The overall process of LMD is
+described in Figure 1.
+We present the post-hoc interpretation method that uses LMD for the multi-sensor perception model.
+Specifically, the visualizations in Figure 2 represent F N (xc, xr), ˆF N (oc, xr), ˆF N (xc, or), and
+ˆF N (oc, or) for the prediction from fused modality and prediction from each modality. Since the
+prediction from the original model is perfectly decomposed into the prediction from each sensor data,
+7
+
+
+--- PAGE 8 ---
+Figure 2: Post-hoc Interpretation through LMD : In the first row, a comparison between (c) and
+(d) shows that the model successfully detects the vehicle using radar data, as indicated by the green
+marker, whereas the camera-based prediction lacks confidence. Similarly, in the second row, the
+green marker in (d) highlights either a correct or incorrect prediction made by one modality that was
+not captured by the other. The prediction from bias in (e) exhibits a certain degree of perceptual
+capability. This component includes constant effect and high-order interactions largely originated
+from linearization of activation layers.
+Figure 2 shows not just an explanation but an exact description of how pretrained model produces
+its output exploiting each sensor data. Note that visualizations in Figure 2 extract the positive
+components of each prediction and then normalize to maximum values to effectively visualize the
+high-confidence regions. Additional visualizations containing negative values are included in the
+Appendix D.3.
+5 Experiments
+In this section, we validate the proposed LMD method built on SimpleBEV [23], where modalities are
+integrated to perform vehicle perception tasks. To demonstrate the generalizability of our approach,
+we apply LMD to radar-camera, LiDAR-camera and radar-LiDAR-camera fusion models. Details
+regarding model configurations and the dataset [19] are provided in Appendix A. Also, quantitative
+results with three-modality settings are provided in Appendix D.1.
+Table 1: Comparison of Pearson Correlation and Mean Squared Error for Linearization Experiments.
+Modality Method Act. Norm. Pearson Correlation Mean Squared Error
+Rp/R (↓) R p/C (↑) C p/R (↑) C p/C (↓) R p/R (↑) R p/C (↓) C p/R (↓) C p/C (↑)
+Radar + CameraBaseline
+0.22±0.10 0.76±0.07 0.22±0.070.09±0.06 1.46±0.86 8.51±19.73 1.46±1.18 40.05±23.14
+✓ 0.56±0.09 0.80±0.07 0.22±0.07 0.12±0.07 2.26±0.82 7.53±16.54 3.75±1.25 34.92±25.52
+✓ 0.50±0.08 0.99±0.00 0.93±0.05 0.38±0.13 8.40±4.49 0.48±0.37 0.74±0.59 41.05±20.79
+LMD (Ratio Rule)✓ ✓ 0.05±0.021.00±0.001.00±0.00 0.15±0.049.05±2.340.00±0.000.00±0.0054.49±22.15
+LiDAR + CameraBaseline
+0.41±0.08 0.77±0.05 0.31±0.070.11±0.04 1.46±10.08 8.51±10.20 1.46±8.51 40.05±11.32
+✓ 0.56±0.08 0.80±0.05 0.22±0.07 0.12±0.05 2.26±6.77 7.53±6.83 3.75±8.81 34.92±34.17
+✓ 0.50±0.07 0.99±0.00 0.93±0.01 0.38±0.13 8.40±5.93 0.48±0.20 0.74±0.3341.05±31.79
+LMD (Ratio Rule)✓ ✓ 0.09±0.031.00±0.001.00±0.00 0.44±0.0616.17±3.390.00±0.000.00±0.00 36.38±14.52
+5.1 Metrics to Evaluate the Constraints in LMD
+Existing studies rarely attempt modality decomposition in fusion networks, and there is no standard
+evaluation method to validate such a decomposition. To bridge the gap, we introduce a metric
+designed to assess how each modality contributes to the model prediction.
+We evaluate the model by replacing the input for one modality with an uncorrelated sample while
+keeping the other modality fixed. Then we compare the linearized predictions before and after
+8
+
+
+--- PAGE 9 ---
+substitution to assess whether the model reflects the change and remains stable for the unchanged
+modality.
+We define two criteria for the assessment: (1) The prediction associated with the perturbed modality
+should change noticeably, ensuring that the model output reflects the new input rather than being
+dominated by modality-independent bias. (2) The prediction associated with the unperturbed modality
+should remain unchanged, indicating that each modality is decoupled from the other modality.
+For example, when the radar input is perturbed, the radar-based prediction should present low
+correlation with its original output, while the camera-based prediction should remain highly correlated
+with the original prediction. To quantify these effects, we employ the Pearson Correlation Coefficient
+[30, 31, 32] and Mean Squared Error (MSE) to measure both similarity and distance between
+modality-specific predictions. Detailed metric formulations and sampling strategy are provided in
+Appendix D.3.
+5.2 Evaluating the Linearization Effects in LMD
+We evaluate the impact of linearization by comparing the modality-specific predictions before and
+after the input perturbation. Specifically, Rp/R measures how much the radar-based prediction
+changes when the radar input is replaced. Since the baseline model lacks decomposition, it requires
+separate forward passes for clean and perturbed inputs. In contrast, LMD applies a single linearized
+model derived from clean inputs, ensuring consistent behavior across perturbations. In partial variants,
+only specific components such as activation layers or normalization parameters are fixed, while the
+rest of the model remains responsive to input changes. This setup enables a fair comparison, despite
+architectural differences.
+As shown in Table 1, LMD with the ratio rule satisfies both evaluation criteria. When the radar
+input is replaced, the radar-based output shows a Pearson correlation of 0.05 with its original output
+and a mean squared error of 9.05, indicating a strong response to the perturbation. Meanwhile, the
+camera-based output remains unaffected, with a correlation of 1.00. Similar results are observed
+when perturbing the camera input. These findings demonstrate that LMD effectively isolates the
+influence of each modality, as each output responds only to changes in its corresponding input. In
+contrast, baseline models show residual correlation across modalities, implying that the predictions
+remain entangled and fail to achieve modality separation.
+Table 2: Comparison of Pearson Correlation and Mean Squared Error using different LMD variants.
+Modality BN-LN Pearson Correlation Mean Squared Error
+Rp/R (↓) R p/C (↑) C p/R (↑) C p/C (↓) R p/R (↑) R p/C (↓) C p/R (↓) C p/C (↑)
+Radar + Camera
+Uniform - Identity 0.50±0.04 1.00±0.00 1.00±0.00 0.42±0.05 9.58±2.71 0.00±0.00 0.00±0.00 38.89±10.80
+Identity - Identity 0.15±0.22 1.00±0.00 1.00±0.00 0.38±0.04 9.58±2.71 0.00±0.00 0.00±0.00 38.89±10.80
+Identity - Uniform 0.18±0.03 1.00±0.00 0.99±0.00 0.38±0.04 9.56±2.71 0.00±0.00 0.04±0.01 38.55±10.71
+Identity - Ratio0.05±0.021.00±0.001.00±0.000.15±0.04 9.05±2.34 0.00±0.000.00±0.0054.49±22.15
+LiDAR + Camera
+Uniform - Identity 0.41±0.05 1.00±0.00 1.00±0.00 0.48±0.07 15.82±3.63 0.08±0.02 0.00±0.00 31.77±15.37
+Identity - Identity0.08±0.04 1.00±0.00 1.00±0.00 0.60±0.07 15.82±3.63 0.08±0.02 0.00±0.00 31.77±15.37
+Identity - Uniform 0.09±0.04 1.00±0.00 1.00±0.00 0.59±0.07 15.82±3.61 0.04±0.01 0.01±0.00 31.92±15.39
+Identity - Ratio 0.09±0.031.00±0.001.00±0.000.44±0.0616.17±3.390.00±0.000.00±0.0036.38±14.52
+5.3 Quantitative Analysis of Separation Property on LMD Variants
+Table 2 presents the quantitative results of applying different variants of LMD in both radar-camera
+and LiDAR-camera fusion models. We evaluate four combinations:uniform-identity, identity-identity,
+identity-uniform, and identity-ratio, while the same metrics applied as in Section 5.2.
+Among the tested configurations, the combination of the identity rule for BatchNorm and the ratio rule
+for LayerNorm exhibits the clearest separation effect. In the radar-camera setting, this configuration
+yields the lowest correlation for the perturbed modality, with values of 0.05 for Rp/R and 0.15
+for Cp/C, while maintaining full stability in the unperturbed modality, with Rp/C and Cp/R both
+equal to 1.00. It also produces zero mean squared error for the fixed modality. Similar behavior is
+observed in the LiDAR-camera fusion case. Other configurations such as using uniform-identity and
+identity-uniform rules result in higher cross-modality correlations and smaller error between clean
+9
+
+
+--- PAGE 10 ---
+and perturbed inputs. This indicates that the outputs are not well separated. These findings suggest
+that applying the ratio rule is essential for preserving the separation property in LMD.
+6 Discussion
+Computational Efficiency and Scalability Table 3 summarizes the computational complexity and
+memory consumption from a single forward pass. LMD requires two forward passes maintaining
+O(1) auxiliary state by caching information for linearization, which are discarded immediately after
+decomposition. LRP-based explanations necessitate an additional backward pass under gradient
+checkpointing, retain O(√Nℓ) activations across Nℓ layers. Shapley-based approaches preserve low
+memory but incur exponential computation in the number of modalities, requiring O(2M ) forward
+passes to enumerate all coalitions over M modalities.
+Table 3: Computational Complexity and Memory
+Consumption (Single Forward-pass Measurement).
+M : number of modalities, NL : number of layers
+Methods Passes ComputationalComplexity MemoryConsumption
+LRP [10] 2 FWD + 1 BWD O(1) O(√Nℓ)
+Shapley-based [33]2MFWD O(2M) O(1)
+LMD 2 FWD O(1) O(1)
+Table 4: Correlation under Modality Replacement:
+SHAP vs LMD + SHAP.
+Modality Metric ↑ SHAP LMD + SHAP
+Radar + Camera Rp/C 0.6909±0.11 0.9385±0.04
+Cp/R 0.6746±0.07 0.8942±0.05
+LiDAR + Camera Lp/C 0.7062±0.12 0.9210±0.04
+Cp/L 0.7205±0.06 0.9095±0.02
+Radar + LiDAR + Camera RpLp/C 0.7108±0.11 0.8790±0.05
+CpLp/R 0.7066±0.08 0.9574±0.01
+CpRp/L 0.7025±0.07 0.9389±0.02
+LMD + SHAP As SHAP [ 33] provides lo-
+cal explanations under an independence as-
+sumption among features, stability under cross-
+modal interactions is examined by the modality-
+replacement experiment and measuring cross-
+modality correlations of the resulting predic-
+tions, thereby quantifying the consistency of
+SHAP interpretations in the presence of interac-
+tions.
+A combination of LMD and SHAP was also eval-
+uated. LMD first decomposes the model predic-
+tion into modality-specific components; SHAP
+is then applied to the bias term, and the result-
+ing attribution is redistributed to the modality-
+specific predictions. In modality-replacement
+experiments, this LMD + SHAP better satisfied
+modality-level separability than SHAP alone.
+Quantitative results are summarized in Table 4.
+Applicability to Attention-based Model LMD can also be applied to an attention-based fusion
+model. For example, based on the Appendix D.2, we demonstrate LMD on an attention-based
+radar–camera fusion network, CRN [ 21] and extract the main term for each modality. Appendix
+D.2 details how the non-linearities of the attention block’s— (bilinear) matrix multiplication, and
+softmax, can be treated. We also note a limitation: the attention module inevitably introduces bilinear
+cross–modal terms that cannot be fully assigned to a single modality under LMD framework. Hence,
+the assessment of the bilinear component requires deeper investigation by future works.
+7 Conclusions
+In this study, we introduced LMD, a framework designed to enhance the interpretability of multimodal
+fusion models, with a particular focus on multi-sensor perception in autonomous driving context.
+LMD provides a model-agnostic approach that clearly attributes model predictions to individual
+sensor modalities. By disentangling modality-specific contributions across network layers, LMD
+offers deeper insights into how each modality influences the fusion process. Our qualitative and
+quantitative evaluations demonstrated the effectiveness of LMD in identifying modality-dependent
+behaviors, revealing when and where fusion improves—or potentially degrades—model performance.
+Overall, this work underscored the critical role of interpretability in autonomous driving systems,
+contributing to greater transparency in model decision-making and laying the groundwork for future
+research on interpretable multimodal learning.
+10
+
+
+--- PAGE 11 ---
+Acknowledgments
+This work was supported by 1) Institute of Information & communications Technology Planning &
+Evaluation (IITP) grant funded by the Korea government (MSIT) [NO.RS-2021-II211343, Artificial
+Intelligence Graduate School Program (Seoul National University)] and 2) the Ministry of Trade,
+Industry and Energy (MOTIE, Korea) (No.RS-2024-00443216, Development and PoC of On-Device
+AI Computing based AI Fusion Mobility Device).
+References
+[1] Trevor Hastie and Robert Tibshirani. Generalized additive models.Statistical science, 1(3):297–
+310, 1986.
+[2] Rishabh Agarwal, Levi Melnick, Nicholas Frosst, Xuezhou Zhang, Ben Lengerich, Rich
+Caruana, and Geoffrey E Hinton. Neural additive models: Interpretable machine learning with
+neural nets. Advances in Neural Information Processing Systems, 34:4699–4711, 2021.
+[3] Filip Radenovic, Abhimanyu Dubey, and Dhruv Mahajan. Neural basis models for interpretabil-
+ity. Advances in Neural Information Processing Systems, 35:8414–8426, 2022.
+[4] Chun-Hao Chang, Rich Caruana, and Anna Goldenberg. Node-gam: Neural generalized additive
+model for interpretable deep learning. InInternational Conference on Learning Representations
+(ICLR), 2022.
+[5] Wei Zhang, Brian Barr, and John Paisley. Gaussian process neural additive models. In
+Proceedings of the AAAI Conference on Artificial Intelligence, volume 38, pages 16865–
+16872, 2024.
+[6] Sajid Ali, Tamer Abuhmed, Shaker El-Sappagh, Khan Muhammad, Jose M Alonso-Moral,
+Roberto Confalonieri, Riccardo Guidotti, Javier Del Ser, Natalia Díaz-Rodríguez, and Francisco
+Herrera. Explainable artificial intelligence (xai): What we know and what is left to attain
+trustworthy artificial intelligence. Information fusion, 99:101805, 2023.
+[7] Saumitra Mishra, Bob L Sturm, and Simon Dixon. Local interpretable model-agnostic explana-
+tions for music content analysis. In ISMIR, volume 53, pages 537–543, 2017.
+[8] Riccardo Guidotti, Anna Monreale, Salvatore Ruggieri, Dino Pedreschi, Franco Turini, and
+Fosca Giannotti. Local rule-based explanations of black box decision systems. arXiv preprint
+arXiv:1805.10820, 2018.
+[9] Wassily Hoeffding. A class of statistics with asymptotically normal distribution. Breakthroughs
+in statistics: Foundations and basic theory, pages 308–334, 1992.
+[10] Sebastian Bach, Alexander Binder, Grégoire Montavon, Frederick Klauschen, Klaus-Robert
+Müller, and Wojciech Samek. On pixel-wise explanations for non-linear classifier decisions by
+layer-wise relevance propagation. PloS one, 10(7):e0130140, 2015.
+[11] Reduan Achtibat, Sayed Mohammad Vakilzadeh Hatefi, Maximilian Dreyer, Aakriti Jain,
+Thomas Wiegand, Sebastian Lapuschkin, and Wojciech Samek. AttnLRP: Attention-aware
+layer-wise relevance propagation for transformers. In Ruslan Salakhutdinov, Zico Kolter,
+Katherine Heller, Adrian Weller, Nuria Oliver, Jonathan Scarlett, and Felix Berkenkamp,
+editors, Proceedings of the 41st International Conference on Machine Learning, volume 235 of
+Proceedings of Machine Learning Research, pages 135–168. PMLR, 21–27 Jul 2024.
+[12] Seitaro Otsuki, Tsumugi Iida, Félix Doublet, Tsubasa Hirakawa, Takayoshi Yamashita, Hi-
+ronobu Fujiyoshi, and Komei Sugiura. Layer-wise relevance propagation with conservation
+property for resnet. In European Conference on Computer Vision (ECCV), pages 349–364.
+Springer, 2024.
+[13] Ameen Ali, Thomas Schnake, Oliver Eberle, Grégoire Montavon, Klaus-Robert Müller, and
+Lior Wolf. Xai for transformers: Better explanations through conservative propagation. In
+International Conference on Machine Learning (ICML), pages 435–451. PMLR, 2022.
+11
+
+
+--- PAGE 12 ---
+[14] Elena V oita, Rico Sennrich, and Ivan Titov. Analyzing the source and target contributions
+to predictions in neural machine translation. In Proceedings of the 59th Annual Meeting of
+the Association for Computational Linguistics and the 11th International Joint Conference on
+Natural Language Processing (V olume1: Long Papers), pages 1126–1140. Association for
+Computational Linguistics, 2021.
+[15] Alexander Binder, Grégoire Montavon, Sebastian Lapuschkin, Klaus-Robert Müller, and Wo-
+jciech Samek. Layer-wise relevance propagation for neural networks with local renormal-
+ization layers. In Artificial Neural Networks and Machine Learning–ICANN 2016: 25th
+International Conference on Artificial Neural Networks, Barcelona, Spain, September 6-9,
+2016, Proceedings, Part II 25, pages 63–71. Springer, 2016.
+[16] Yanzhuo Ding, Yang Liu, Huanbo Luan, and Maosong Sun. Visualizing and understanding
+neural machine translation. In Proceedings of the 55th Annual Meeting of the Association for
+Computational Linguistics (V olume1: Long Papers), pages 1150–1159, 2017.
+[17] Hila Chefer, Shir Gur, and Lior Wolf. Transformer interpretability beyond attention visualization.
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 782–791, 2021.
+[18] Grégoire Montavon, Sebastian Lapuschkin, Alexander Binder, Wojciech Samek, and Klaus-
+Robert Müller. Explaining nonlinear classification decisions with deep taylor decomposition.
+Pattern recognition, 65:211–222, 2017.
+[19] Holger Caesar, Varun Bankiti, Alex H. Lang, Sourabh V ora, Venice Erin Liong, Qiang Xu,
+Anush Krishnan, Yu Pan, Giancarlo Baldan, and Oscar Beijbom. nuscenes: A multimodal
+dataset for autonomous driving. In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), 2020.
+[20] Benjamin Lengerich, Sarah Tan, Chun-Hao Chang, Giles Hooker, and Rich Caruana. Purifying
+interaction effects with the functional anova: An efficient algorithm for recovering identifiable
+additive models. In International Conference on Artificial Intelligence and Statistics, pages
+2402–2412. PMLR, 2020.
+[21] Youngseok Kim, Juyeb Shin, Sanmin Kim, In-Jae Lee, Jun Won Choi, and Dongsuk Kum. Crn:
+Camera radar net for accurate, robust, efficient 3d perception. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), pages 17615–17626, 2023.
+[22] Zhijian Liu, Haotian Tang, Alexander Amini, Xinyu Yang, Huizi Mao, Daniela L Rus, and Song
+Han. Bevfusion: Multi-task multi-sensor fusion with unified bird’s-eye view representation. In
+2023 IEEE International Conference on Robotics and Automation (ICRA), pages 2774–2781.
+IEEE, 2023.
+[23] Adam W. Harley, Zhaoyuan Fang, Jie Li, Rares Ambrus, and Katerina Fragkiadaki. Simple-
+BEV: What really matters for multi-sensor bev perception? In IEEE International Conference
+on Robotics and Automation (ICRA), 2023.
+[24] Lianqing Zheng, Sen Li, Bin Tan, Long Yang, Sihan Chen, Libo Huang, Jie Bai, Xichan Zhu,
+and Zhixiong Ma. Rcfusion: Fusing 4d radar and camera with bird’s-eye view features for 3d
+object detection. IEEE Transactions on Instrumentation and Measurement, 2023.
+[25] Zhiwei Lin, Zhe Liu, Zhongyu Xia, Xinhao Wang, Yongtao Wang, Shengxiang Qi, Yang Dong,
+Nan Dong, Le Zhang, and Ce Zhu. Rcbevdet: radar-camera fusion in bird’s eye view for 3d
+object detection. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 14928–14937, 2024.
+[26] Xizhou Zhu, Weijie Su, Lewei Lu, Bin Li, Xiaogang Wang, and Jifeng Dai. Deformable detr:
+Deformable transformers for end-to-end object detection. arXiv preprint arXiv:2010.04159,
+2020.
+[27] Vinod Nair and Geoffrey E Hinton. Rectified linear units improve restricted boltzmann machines.
+In Proceedings of the 27th International Conference on Machine Learning (ICML-10), pages
+807–814, 2010.
+12
+
+
+--- PAGE 13 ---
+[28] Sergey Ioffe and Christian Szegedy. Batch normalization: Accelerating deep network training
+by reducing internal covariate shift. In International Conference on Machine Learning (ICML),
+pages 448–456. pmlr, 2015.
+[29] Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E Hinton. Layer normalization. arXiv preprint
+arXiv:1607.06450, 2016.
+[30] Jignesh N Sarvaiya, Suprava Patnaik, and Salman Bombaywala. Image registration by template
+matching using normalized cross-correlation. In 2009 international conference on advances in
+computing, control, and telecommunication technologies, pages 819–822. IEEE, 2009.
+[31] Kai Briechle and Uwe D Hanebeck. Template matching using fast normalized cross correlation.
+In Optical pattern recognition XII, volume 4387, pages 95–102. SPIE, 2001.
+[32] Jae-Chern Yoo and Tae Hee Han. Fast normalized cross-correlation. Circuits, systems and
+signal processing, 28:819–843, 2009.
+[33] Scott M Lundberg and Su-In Lee. A unified approach to interpreting model predictions.
+Advances in Neural Information Processing Systems, 30, 2017.
+[34] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual learning for im-
+age recognition. In Proceedings of the IEEE Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 770–778, 2016.
+[35] Olaf Ronneberger, Philipp Fischer, and Thomas Brox. U-net: Convolutional networks
+for biomedical image segmentation. In Medical Image Computing and Computer-Assisted
+Intervention–MICCAI 2015: 18th International Conference, Munich, Germany, October 5-9,
+2015, Proceedings, Part III 18, pages 234–241. Springer, 2015.
+[36] Ramprasaath R Selvaraju, Michael Cogswell, Abhishek Das, Ramakrishna Vedantam, Devi
+Parikh, and Dhruv Batra. Grad-cam: Visual explanations from deep networks via gradient-based
+localization. In Proceedings of the IEEE International Conference on Computer Vision (ICCV),
+pages 618–626, 2017.
+[37] Aditya Chattopadhay, Anirban Sarkar, Prantik Howlader, and Vineeth N Balasubramanian. Grad-
+cam++: Generalized gradient-based visual explanations for deep convolutional networks. In
+2018 IEEE Winter Conference on Applications of Computer Vision (W ACV), pages 839–847.
+IEEE, 2018.
+[38] Haofan Wang, Zifan Wang, Mengnan Du, Fan Yang, Zijian Zhang, Sirui Ding, Piotr Mardziel,
+and Xia Hu. Score-cam: Score-weighted visual explanations for convolutional neural networks.
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition
+Workshops (CVPRW), pages 24–25, 2020.
+[39] Kira Vinogradova, Alexandr Dibrov, and Gene Myers. Towards interpretable semantic segmen-
+tation via gradient-weighted class activation mapping (student abstract). In Proceedings of the
+AAAI Conference on Artificial Intelligence, volume 34, pages 13943–13944, 2020.
+[40] Tianqi Chen, Bing Xu, Chiyuan Zhang, and Carlos Guestrin. Training deep nets with sublinear
+memory cost. arXiv preprint arXiv:1604.06174, 2016.
+13
+
+
+--- PAGE 14 ---
+NeurIPS Paper Checklist
+1. Claims
+Question: Do the main claims made in the abstract and introduction accurately reflect the paper’s
+contributions and scope?
+Answer: [Yes]
+Justification: The abstract and introduction clearly represent three core contributions, namely, the
+introduction of Layer-Wise Modality Decomposition (LMD), its theoretical generalization, and both
+qualitative and quantitative evaluations. These contributions are consistently substantiated by the
+experimental results and theoretical analyses presented in section 4, and the appendix.
+Guidelines:
+• The answer NA means that the abstract and introduction do not include the claims made in the
+paper.
+• The abstract and/or introduction should clearly state the claims made, including the contributions
+made in the paper and important assumptions and limitations. A No or NA answer to this
+question will not be perceived well by the reviewers.
+• The claims made should match theoretical and experimental results, and reflect how much the
+results can be expected to generalize to other settings.
+• It is fine to include aspirational goals as motivation as long as it is clear that these goals are not
+attained by the paper.
+2. Limitations
+Question: Does the paper discuss the limitations of the work performed by the authors?
+Answer: [Yes]
+Justification: In section 6, the paper presents the limitations of apply LMD in attention module: bilinear
+cross-modal interactions introduced in (bilinear) matrix multiplication cannot be fully assigned to
+single modality under LMD’s linearization.
+Guidelines:
+• The answer NA means that the paper has no limitation while the answer No means that the paper
+has limitations, but those are not discussed in the paper.
+• The authors are encouraged to create a separate "Limitations" section in their paper.
+• The paper should point out any strong assumptions and how robust the results are to violations of
+these assumptions (e.g., independence assumptions, noiseless settings, model well-specification,
+asymptotic approximations only holding locally). The authors should reflect on how these
+assumptions might be violated in practice and what the implications would be.
+• The authors should reflect on the scope of the claims made, e.g., if the approach was only tested
+on a few datasets or with a few runs. In general, empirical results often depend on implicit
+assumptions, which should be articulated.
+• The authors should reflect on the factors that influence the performance of the approach. For
+example, a facial recognition algorithm may perform poorly when image resolution is low or
+images are taken in low lighting. Or a speech-to-text system might not be used reliably to provide
+closed captions for online lectures because it fails to handle technical jargon.
+• The authors should discuss the computational efficiency of the proposed algorithms and how
+they scale with dataset size.
+• If applicable, the authors should discuss possible limitations of their approach to address problems
+of privacy and fairness.
+• While the authors might fear that complete honesty about limitations might be used by reviewers
+as grounds for rejection, a worse outcome might be that reviewers discover limitations that
+aren’t acknowledged in the paper. The authors should use their best judgment and recognize
+that individual actions in favor of transparency play an important role in developing norms that
+preserve the integrity of the community. Reviewers will be specifically instructed to not penalize
+honesty concerning limitations.
+3. Theory assumptions and proofs
+Question: For each theoretical result, does the paper provide the full set of assumptions and a complete
+(and correct) proof?
+Answer: [Yes]
+Justification: We provide all the proofs for propositions in Ch.4 in Appendix B.
+Guidelines:
+14
+
+
+--- PAGE 15 ---
+• The answer NA means that the paper does not include theoretical results.
+• All the theorems, formulas, and proofs in the paper should be numbered and cross-referenced.
+• All assumptions should be clearly stated or referenced in the statement of any theorems.
+• The proofs can either appear in the main paper or the supplemental material, but if they appear in
+the supplemental material, the authors are encouraged to provide a short proof sketch to provide
+intuition.
+• Inversely, any informal proof provided in the core of the paper should be complemented by
+formal proofs provided in appendix or supplemental material.
+• Theorems and Lemmas that the proof relies upon should be properly referenced.
+4. Experimental result reproducibility
+Question: Does the paper fully disclose all the information needed to reproduce the main experimental
+results of the paper to the extent that it affects the main claims and/or conclusions of the paper
+(regardless of whether the code and data are provided or not)?
+Answer: [Yes]
+Justification: section 5 and appendix A provide detailed descriptions of the experimental setup,
+including the architecture of the models used, the configuration of the nuScenes dataset, the definitions
+of evaluation metrics, and the perturbation strategies employed for analysis.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• If the paper includes experiments, a No answer to this question will not be perceived well by the
+reviewers: Making the paper reproducible is important, regardless of whether the code and data
+are provided or not.
+• If the contribution is a dataset and/or model, the authors should describe the steps taken to make
+their results reproducible or verifiable.
+• Depending on the contribution, reproducibility can be accomplished in various ways. For
+example, if the contribution is a novel architecture, describing the architecture fully might suffice,
+or if the contribution is a specific model and empirical evaluation, it may be necessary to either
+make it possible for others to replicate the model with the same dataset, or provide access to
+the model. In general. releasing code and data is often one good way to accomplish this, but
+reproducibility can also be provided via detailed instructions for how to replicate the results,
+access to a hosted model (e.g., in the case of a large language model), releasing of a model
+checkpoint, or other means that are appropriate to the research performed.
+• While NeurIPS does not require releasing code, the conference does require all submissions
+to provide some reasonable avenue for reproducibility, which may depend on the nature of the
+contribution. For example
+(a) If the contribution is primarily a new algorithm, the paper should make it clear how to
+reproduce that algorithm.
+(b) If the contribution is primarily a new model architecture, the paper should describe the
+architecture clearly and fully.
+(c) If the contribution is a new model (e.g., a large language model), then there should either be
+a way to access this model for reproducing the results or a way to reproduce the model (e.g.,
+with an open-source dataset or instructions for how to construct the dataset).
+(d) We recognize that reproducibility may be tricky in some cases, in which case authors are
+welcome to describe the particular way they provide for reproducibility. In the case of
+closed-source models, it may be that access to the model is limited in some way (e.g.,
+to registered users), but it should be possible for other researchers to have some path to
+reproducing or verifying the results.
+5. Open access to data and code
+Question: Does the paper provide open access to the data and code, with sufficient instructions to
+faithfully reproduce the main experimental results, as described in supplemental material?
+Answer: [Yes]
+Justification: We plan to publicly release the full training and inference code, pretrained models, and
+data processing scripts under an open-source license (e.g., MIT) immediately after paper acceptance
+and camera-ready submission. Due to anonymity constraints during review, we do not provide code
+during the review phase. All experiments use publicly available datasets under their original licenses.
+This plan ensures reproducibility while respecting double-blind review policies.
+Guidelines:
+• The answer NA means that paper does not include experiments requiring code.
+15
+
+
+--- PAGE 16 ---
+• Please see the NeurIPS code and data submission guidelines ( https://nips.cc/public/
+guides/CodeSubmissionPolicy) for more details.
+• While we encourage the release of code and data, we understand that this might not be possible,
+so “No” is an acceptable answer. Papers cannot be rejected simply for not including code, unless
+this is central to the contribution (e.g., for a new open-source benchmark).
+• The instructions should contain the exact command and environment needed to run to reproduce
+the results. See the NeurIPS code and data submission guidelines (https://nips.cc/public/
+guides/CodeSubmissionPolicy) for more details.
+• The authors should provide instructions on data access and preparation, including how to access
+the raw data, preprocessed data, intermediate data, and generated data, etc.
+• The authors should provide scripts to reproduce all experimental results for the new proposed
+method and baselines. If only a subset of experiments are reproducible, they should state which
+ones are omitted from the script and why.
+• At submission time, to preserve anonymity, the authors should release anonymized versions (if
+applicable).
+• Providing as much information as possible in supplemental material (appended to the paper) is
+recommended, but including URLs to data and code is permitted.
+6. Experimental setting/details
+Question: Does the paper specify all the training and test details (e.g., data splits, hyperparameters,
+how they were chosen, type of optimizer, etc.) necessary to understand the results?
+Answer: [Yes]
+Justification: appendix A provides detailed experimental settings, including the datasets used for
+training and evaluation (nuScenes), model architecture, and modality configurations (camera, radar,
+LiDAR).
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The experimental setting should be presented in the core of the paper to a level of detail that is
+necessary to appreciate the results and make sense of them.
+• The full details can be provided either with the code, in appendix, or as supplemental material.
+7. Experiment statistical significance
+Question: Does the paper report error bars suitably and correctly defined or other appropriate informa-
+tion about the statistical significance of the experiments?
+Answer: [Yes]
+Justification: Tables 1 and 2 report the mean, and standard deviation of Pearson correlation and Mean
+Squared Error, providing statistical reliability for the experimental results.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The authors should answer "Yes" if the results are accompanied by error bars, confidence
+intervals, or statistical significance tests, at least for the experiments that support the main claims
+of the paper.
+• The factors of variability that the error bars are capturing should be clearly stated (for example,
+train/test split, initialization, random drawing of some parameter, or overall run with given
+experimental conditions).
+• The method for calculating the error bars should be explained (closed form formula, call to a
+library function, bootstrap, etc.)
+• The assumptions made should be given (e.g., Normally distributed errors).
+• It should be clear whether the error bar is the standard deviation or the standard error of the
+mean.
+• It is OK to report 1-sigma error bars, but one should state it. The authors should preferably report
+a 2-sigma error bar than state that they have a 96% CI, if the hypothesis of Normality of errors is
+not verified.
+• For asymmetric distributions, the authors should be careful not to show in tables or figures
+symmetric error bars that would yield results that are out of range (e.g. negative error rates).
+• If error bars are reported in tables or plots, The authors should explain in the text how they were
+calculated and reference the corresponding figures or tables in the text.
+8. Experiments compute resources
+16
+
+
+--- PAGE 17 ---
+Question: For each experiment, does the paper provide sufficient information on the computer
+resources (type of compute workers, memory, time of execution) needed to reproduce the experiments?
+Answer: [Yes]
+Justification: Details regarding computational resources, such as GPU/CPU specifications and training
+time, are provided in appendix.
+Guidelines:
+• The answer NA means that the paper does not include experiments.
+• The paper should indicate the type of compute workers CPU or GPU, internal cluster, or cloud
+provider, including relevant memory and storage.
+• The paper should provide the amount of compute required for each of the individual experimental
+runs as well as estimate the total compute.
+• The paper should disclose whether the full research project required more compute than the
+experiments reported in the paper (e.g., preliminary or failed experiments that didn’t make it into
+the paper).
+9. Code of ethics
+Question: Does the research conducted in the paper conform, in every respect, with the NeurIPS Code
+of Ethics https://neurips.cc/public/EthicsGuidelines?
+Answer: [Yes]
+Justification: This work strictly follows the NeurIPS Code of Ethics. We rely solely on publicly
+available datasets, which contain no personally identifiable information. No human or animal subjects
+were involved. All experiments were carried out on de-identified sensor data, and the potential
+societal impacts—such as erroneous perception in safety-critical systems—are discussed. Source
+code, pretrained checkpoints, and evaluation scripts will be released under an open-source license to
+facilitate transparency and reproducibility while respecting dataset terms of use.
+Guidelines:
+• The answer NA means that the authors have not reviewed the NeurIPS Code of Ethics.
+• If the authors answer No, they should explain the special circumstances that require a deviation
+from the Code of Ethics.
+• The authors should make sure to preserve anonymity (e.g., if there is a special consideration due
+to laws or regulations in their jurisdiction).
+10. Broader impacts
+Question: Does the paper discuss both potential positive societal impacts and negative societal impacts
+of the work performed?
+Answer: [Yes]
+Justification: The broader impacts of our method are suggested in appendix E. Its potential positive
+societal impacts also given in main paper.
+Guidelines:
+• The answer NA means that there is no societal impact of the work performed.
+• If the authors answer NA or No, they should explain why their work has no societal impact or
+why the paper does not address societal impact.
+• Examples of negative societal impacts include potential malicious or unintended uses (e.g.,
+disinformation, generating fake profiles, surveillance), fairness considerations (e.g., deploy-
+ment of technologies that could make decisions that unfairly impact specific groups), privacy
+considerations, and security considerations.
+• The conference expects that many papers will be foundational research and not tied to particular
+applications, let alone deployments. However, if there is a direct path to any negative applications,
+the authors should point it out. For example, it is legitimate to point out that an improvement in
+the quality of generative models could be used to generate deepfakes for disinformation. On the
+other hand, it is not needed to point out that a generic algorithm for optimizing neural networks
+could enable people to train models that generate Deepfakes faster.
+• The authors should consider possible harms that could arise when the technology is being used
+as intended and functioning correctly, harms that could arise when the technology is being used
+as intended but gives incorrect results, and harms following from (intentional or unintentional)
+misuse of the technology.
+• If there are negative societal impacts, the authors could also discuss possible mitigation strategies
+(e.g., gated release of models, providing defenses in addition to attacks, mechanisms for monitor-
+ing misuse, mechanisms to monitor how a system learns from feedback over time, improving the
+efficiency and accessibility of ML).
+17
+
+
+--- PAGE 18 ---
+11. Safeguards
+Question: Does the paper describe safeguards that have been put in place for responsible release of
+data or models that have a high risk for misuse (e.g., pretrained language models, image generators, or
+scraped datasets)?
+Answer: [NA]
+Justification: The paper does not involve the release of high-risk models or sensitive datasets, nor does
+it indicate any plans for future model or data release.
+Guidelines:
+• The answer NA means that the paper poses no such risks.
+• Released models that have a high risk for misuse or dual-use should be released with necessary
+safeguards to allow for controlled use of the model, for example by requiring that users adhere to
+usage guidelines or restrictions to access the model or implementing safety filters.
+• Datasets that have been scraped from the Internet could pose safety risks. The authors should
+describe how they avoided releasing unsafe images.
+• We recognize that providing effective safeguards is challenging, and many papers do not require
+this, but we encourage authors to take this into account and make a best faith effort.
+12. Licenses for existing assets
+Question: Are the creators or original owners of assets (e.g., code, data, models), used in the paper,
+properly credited and are the license and terms of use explicitly mentioned and properly respected?
+Answer: [Yes]
+Justification: The paper utilizes the nuScenes dataset [ 19], which is properly cited and based on a
+publicly available license.
+Guidelines:
+• The answer NA means that the paper does not use existing assets.
+• The authors should cite the original paper that produced the code package or dataset.
+• The authors should state which version of the asset is used and, if possible, include a URL.
+• The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+• For scraped data from a particular source (e.g., website), the copyright and terms of service of
+that source should be provided.
+• If assets are released, the license, copyright information, and terms of use in the package should
+be provided. For popular datasets, paperswithcode.com/datasets has curated licenses for
+some datasets. Their licensing guide can help determine the license of a dataset.
+• For existing datasets that are re-packaged, both the original license and the license of the derived
+asset (if it has changed) should be provided.
+• If this information is not available online, the authors are encouraged to reach out to the asset’s
+creators.
+13. New assets
+Question: Are new assets introduced in the paper well documented and is the documentation provided
+alongside the assets?
+Answer: [NA]
+Justification: The paper does not release any new datasets or code assets.
+Guidelines:
+• The answer NA means that the paper does not release new assets.
+• Researchers should communicate the details of the dataset/code/model as part of their sub-
+missions via structured templates. This includes details about training, license, limitations,
+etc.
+• The paper should discuss whether and how consent was obtained from people whose asset is
+used.
+• At submission time, remember to anonymize your assets (if applicable). You can either create an
+anonymized URL or include an anonymized zip file.
+14. Crowdsourcing and research with human subjects
+Question: For crowdsourcing experiments and research with human subjects, does the paper include
+the full text of instructions given to participants and screenshots, if applicable, as well as details about
+compensation (if any)?
+Answer: [NA]
+18
+
+
+--- PAGE 19 ---
+Justification: This work does not involve any crowdsourcing or human subject research.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research with human
+subjects.
+• Including this information in the supplemental material is fine, but if the main contribution of the
+paper involves human subjects, then as much detail as possible should be included in the main
+paper.
+• According to the NeurIPS Code of Ethics, workers involved in data collection, curation, or other
+labor should be paid at least the minimum wage in the country of the data collector.
+15. Institutional review board (IRB) approvals or equivalent for research with human subjects
+Question: Does the paper describe potential risks incurred by study participants, whether such
+risks were disclosed to the subjects, and whether Institutional Review Board (IRB) approvals (or an
+equivalent approval/review based on the requirements of your country or institution) were obtained?
+Answer: [NA]
+Justification: The paper does not include any experiments involving human subjects.
+Guidelines:
+• The answer NA means that the paper does not involve crowdsourcing nor research with human
+subjects.
+• Depending on the country in which research is conducted, IRB approval (or equivalent) may be
+required for any human subjects research. If you obtained IRB approval, you should clearly state
+this in the paper.
+• We recognize that the procedures for this may vary significantly between institutions and
+locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the guidelines for
+their institution.
+• For initial submissions, do not include any information that would break anonymity (if applica-
+ble), such as the institution conducting the review.
+16. Declaration of LLM usage
+Question: Does the paper describe the usage of LLMs if it is an important, original, or non-standard
+component of the core methods in this research? Note that if the LLM is used only for writing,
+editing, or formatting purposes and does not impact the core methodology, scientific rigorousness, or
+originality of the research, declaration is not required.
+Answer: [NA]
+Justification: The research does not involve the use of LLMs in its methodology.
+Guidelines:
+• The answer NA means that the core method development in this research does not involve LLMs
+as any important, original, or non-standard components.
+• Please refer to our LLM policy ( https://neurips.cc/Conferences/2025/LLM) for what
+should or should not be described.
+19
+
+
+--- PAGE 20 ---
+Appendix
+A Implementation Details
+This section introduces the details utilized to implement LMD. First, we describe the dataset used for the BEV
+perception model employed to demonstrate our method, as well as the configuration of the fusion model utilized
+in the experiments.
+A.1 Dataset
+The nuScenes dataset [ 19] is a large-scale, multimodal dataset designed for autonomous driving tasks. It
+encompasses 1000 scenes, segmented into 700 for training, 150 for validation, and 150 for testing, each lasting
+about 20 seconds. The dataset captures a 360° horizontal field of view (FOV) through the use of six surround-view
+cameras, one lidar, and five radars, providing comprehensive environmental perception.
+Notably, the nuScenes dataset stands out due to its high annotation frequency of every 0.5 seconds, translating to
+a 2 Hz rate, which includes over 1.4 million 3D bounding boxes across ten object categories. This extensive
+annotation facilitates advanced tasks like 3D object detection and tracking.
+For evaluating detection performance, the dataset introduces unique metrics, including mean Average Precision
+(mAP) and five true positive (TP) metrics (ATE, ASE, AOE, A VE, and AAE) to measure errors in translation,
+scale, orientation, velocity, and attribute, respectively. These metrics are aggregated into the nuScenes Detection
+Score (NDS) to provide a comprehensive performance overview.
+Furthermore, for the task like the Bird’s Eye View (BEV) segmentation, the dataset follows specific settings
+proposed in prior research, leveraging its rich radar point cloud data among other modalities. The nuScenes
+dataset not only facilitates the development of advanced autonomous driving technologies but also sets a
+benchmark for evaluating the performance of these systems through its detailed and nuanced evaluation metrics.
+A.2 Model Architecture & Hyper-Parameters
+The basic settings of the camera-radar fusion model follow those of SimpleBEV [ 23]. The camera branch
+processes input from six view images, each of which is passed through a backbone network, such as ResNet
+[34], to extract image features. These image features, along with radar point cloud information, are subsequently
+mapped onto the BEV coordinate system to facilitate perception tasks in the BEV space. The camera features
+and radar features in the BEV representation are concatenated and processed using convolutional operations
+to generate latent features. In this paper, this convolution process is defined as the fusion operation performed
+by the layer function (l = 1). The latent features are then passed through a U-Net [ 35] decoder, after which
+the prediction head carries out a segmentation task focused on identifying vehicle regions. table 5 presents
+radar-camera and LiDAR-camera configuration details used for the SimpleBEV framework.
+Table 5: Detailed configuration of modality-specific fusion setups
+Parameter Radar / LiDAR - Camera
+Backbone ResNet101
+Fusion Operation Concat & Conv
+Sweeps 5
+Input Size (224, 400)
+BEV Coordinate (200, 8, 200)
+A.3 Experiments Compute Resources
+We employed pre-trained encoders for camera, radar, and LiDAR modalities. Our method was evaluated for
+6019 iterations with a batch size of 1 on 4 x NVIDIA RTX 3090 GPUs, which required approximately 3 hours
+in total.
+20
+
+
+--- PAGE 21 ---
+B Proofs on LMD
+B.1 Proposition 1: Handling Activation Layers
+Let Aj = F l−1
+j (xc, xr) denote the total input to the activation function for neuron j in layer l. Let Oj =
+F l
+j(xc, xr) denote the original output of this activation function for neuron j in layer l. The linearized activation
+function for a modality-specific component hl−1
+mj is defined as ˆf l
+j(hl−1
+mj ) = cj · hl−1
+mj . The constant cj is given
+by cj =
+Oj
+Aj +ε .
+The total input to the activation function is the sum of its decomposed modality-specific components: Aj =P
+m∈{c,r,b} hl−1
+mj . The output of the linearized layer ˆF l
+j(xc, xr) is obtained by summing the outputs of the
+linearized activation function applied to each component (due to the linearity of h 7→ cjh and as implied by
+eq. (12) and eq. (13) which state hl
+mj = ˆf l
+j(hl−1
+mj ) and ˆf l
+j(P
+m∈{c,r,b} hl−1
+mj ) =P
+m∈{c,r,b}
+ˆf l
+j(hl−1
+mj )):
+ˆF l
+j(xc, xr) =
+X
+m∈{c,r,b}
+ˆf l
+j(hl−1
+mj ) =
+X
+m∈{c,r,b}
+cjhl−1
+mj = cj
+X
+m∈{c,r,b}
+hl−1
+mj = cjAj.
+Substituting the definition of cj:
+ˆF l
+j(xc, xr) =
+ Oj
+Aj + ε
+
+Aj.
+eq. (8) requires that the linearized model’s output equals the original model’s output at the operating point:
+ˆF l
+j(xc, xr) = F l
+j(xc, xr), which is ˆF l
+j(xc, xr) = Oj. Therefore, we must have:
+Oj =
+ Oj
+Aj + ε
+
+Aj.
+We analyze this equation in different cases:
+• Case 1: Oj ̸= 0. In this case, we can divide both sides by Oj:
+1 = Aj
+Aj + ε .
+This implies Aj + ϵ = Aj, which means ϵ = 0. Thus, if Oj ̸= 0, eq. (8) is satisfied when ϵ = 0.
+• Case 2: Oj = 0. The equation becomes:
+0 =
+ 0
+Aj + ε
+
+Aj.
+This simplifies to 0 = 0, provided that Aj + ε ̸= 0. This condition typically holds as ε is a small
+constant used to prevent division by zero. This case covers scenarios such as:
+– Aj = 0 and Oj = 0 (e.g., ReLU(0)=0, GELU(0)=0). Here cj = 0 /(0 + ε) = 0 . Then
+ˆF l
+j(xc, xr) = 0 · 0 = 0, which equals Oj. eq. (8) holds.
+– Aj ̸= 0 but Oj = 0 (e.g., ReLU applied to a negative input). Here cj = 0 /(Aj + ε) = 0
+(assuming Aj + ε ̸= 0). Then ˆF l
+j(xc, xr) = 0 · Aj = 0, which equals Oj. eq. (8) holds.
+The connection to DTD, where cj is interpreted as the slope of the segment joining (Aj, Oj) (and possibly
+the origin, if the activation passes through it), underpins this choice. If cj = Oj/Aj (for Aj ̸= 0 ), then
+ˆF l
+j = (Oj/Aj)Aj = Oj, directly satisfying eq. (8). The formulation with ϵ makes this robust.
+Thus, the proposed construction for the linearized activation function ˆf l
+j ensures that eq. (8) is satisfied under the
+conditions discussed.
+B.2 Proposition 2: Handling BatchNorm Layers
+The linearized output of the layer is the sum over modality components:
+ˆF l
+j (xc, xr) =
+X
+m∈{c,r,b}
+ˆf l
+j
+ 
+h l−1
+mj
+
+.
+Camera (m = c) and radar (m = r) components. Because δc = δr = 0,
+ˆf l
+j
+ 
+h l−1
+mj
+
+= γl
+jq
+(σl
+j)2 + ε
+h l−1
+mj (m ∈ {c, r}).
+21
+
+
+--- PAGE 22 ---
+Bias component (m = b). With δb = 1,
+ˆf l
+j
+ 
+h l−1
+bj
+
+= γl
+jq
+(σl
+j)2 + ε
+ 
+h l−1
+bj − µl
+j
+
++ βl
+j.
+Summing the three parts yields
+ˆF l
+j (xc, xr) = γl
+jq
+(σl
+j)2 + ε
+
+h l−1
+cj + h l−1
+rj + h l−1
+bj − µl
+j
+
++ βl
+j.
+Because the LMD framework guarantees F l−1
+j (xc, xr) =P
+m∈{c,r,b} h l−1
+mj , we can rewrite the above as
+ˆF l
+j (xc, xr) = γl
+jq
+(σl
+j)2 + ε
+ 
+F l−1
+j (xc, xr) − µl
+j
+
++ βl
+j,
+which is the BatchNorm forward pass F l
+j (xc, xr) in evaluation mode. Hence ˆF l
+j = F l
+j , satisfying eq. (8).
+B.3 Proposition 3: Handling InstanceNorm Layers
+Let F l−1(xc, xr) denote the input of the feature map to the InstanceNorm layer in layer l. For a specific channel
+j within this feature map, let H l−1
+j represent the activations for the channel j. The standard InstanceNorm
+operation for this channel is defined as:
+F l
+j = γl
+j
+H l−1
+j − E[H l−1
+j ]q
+Var[H l−1
+j ] + ε
++ βl
+j
+where E[H l−1
+j ] and Var[H l−1
+j ] are the mean and variance of H l−1
+j computed over its spatial dimensions,
+respectively. γj and βj are learnable scaling and shifting parameters for channel j.
+In the LMD framework, the input to the l-th layer, F l−1(xc, xr), is decomposed into modality-specific compo-
+nents:
+F l−1(xc, xr) =
+X
+m∈{c,r,b}
+hl−1
+m
+where hl−1
+m represents the feature map attributed to the modality m (camera, radar, or bias) at layer l − 1. For
+channel j, this means:
+H l−1
+j =
+X
+m∈{c,r,b}
+hl−1
+mj
+The LMD framework requires that the linearized layer function ˆf l satisfies the property that the sum of the
+decomposed outputs equals the output of the linearized function applied to the sum of inputs, which in turn must
+match the original function output at the operating point from eq. (8).
+For InstanceNorm, we state that the variance σl
+j = Var[H l−1
+j ] is treated as a constant, saved from a single
+forward pass of the original fusion model.
+By considering the proposed decomposition rule for ˆf l
+j(hl−1
+mj ):
+ˆf l
+j(hl−1
+mj ) = hl−1
+mj − E[hl−1
+mj ]q
+σl
+j
+2 + ε
+γl
+j + δmβl
+j
+To sum these decomposed outputs over all modalities m ∈ { c, r, b} to see if they reconstruct the original
+InstanceNorm output F l
+j :
+X
+m∈{c,r,b}
+ˆf l
+j(hl−1
+mj ) =
+X
+m∈{c,r,b}
+
+ hl−1
+mj − E[hl−1
+mj ]q
+σl
+j
+2 + ε
+γl
+j + δmβl
+j
+
+
+22
+
+
+--- PAGE 23 ---
+By splitting the summation:
+= γl
+jq
+σl
+j
+2 + ε
+X
+m∈{c,r,b}
+(hl−1
+mj − E[hl−1
+mj ]) +
+X
+m∈{c,r,b}
+δmβl
+j
+For the first term, we use the linearity of expectation:
+X
+m∈{c,r,b}
+(hl−1
+mj − E[hl−1
+mj ]) =
+X
+m∈{c,r,b}
+hl−1
+mj −
+X
+m∈{c,r,b}
+E[hl−1
+mj ]
+= H l−1
+j − E
+
+ X
+m∈{c,r,b}
+hl−1
+mj
+
+
+= H l−1
+j − E[H l−1
+j ]
+For the second term, within the definition of δm: δm = 0 for m ∈ {c, r} and δm = 1 for m ∈ {b}. Therefore:
+X
+m∈{c,r,b}
+δmβl
+j = δcβl
+j + δrβl
+j + δbβl
+j = 0 · βl
+j + 0 · βl
+j + 1 · βl
+j = βl
+j
+Substituting these back into the summed expression:
+X
+m∈{c,r,b}
+ˆf l
+j(hl−1
+mj ) = γl
+j(H l−1
+j − E[H l−1
+j ])q
+σl
+j
+2 + ε
++ βl
+j
+Since σl
+j is taken as the fixed variance Var[H l−1
+j ] from the first forward pass, this expression is the original
+InstanceNorm output F l
+j . Since each modality is processed independently except for the shared, fixed scale, the
+resulting features adhere to the intendedseparation property. The proposed decomposition rule for InstanceNorm
+layers ensures that the sum of the modality-specific outputs from the linearized layer perfectly reconstructs the
+output of the original InstanceNorm layer, satisfying eq. (8) of the LMD framework.
+C Variants on Activation Layers
+Necessities of considering the bias-splitting rules in activation layers, aside from cases where a constant term is
+inevitably introduced (e.g., normalization layers), is as follows. When a model is linearized, a bias’ prediction
+can be obtained by inputting zeros into all data points. As shown in Figure 2, it is evident that bias features also
+exhibit perception capabilities. Therefore, the process of appropriately distributing the bias contribution between
+the camera and radar can be considered. Particularly in the activation layers, if a specific neuron is activated by
+the camera, adding a positive bias to the camera feature at that neuron could enhance the camera’s contribution.
+Conversely, if a neuron is activated by the radar, adding a positive bias to the radar feature could strengthen the
+radar’s contribution. This idea led to the development of the sum rule introduced in appendix C.1. The modality
+predictions based on various bias-splitting rules need to be extensively explored in future experiments.
+While the sum rule adds the entire bias to whichever modality actually triggers a ReLU, it disregards how strongly
+the two modalities contribute in magnitude. Empirically this may still blur modality separation when both camera
+and radar deliver noticeable—but differently scaled—signals. The ratio splitting rule therefore apportions the
+bias term hl−1
+bj proportionally to the absolute pre-activations of camera and radar. The impact of sum and ratio
+splitting rules can be assessed via the four perturbation-based metrics ( Rp/R, Rp/C, Cp/R, Cp/C). These
+rules modulate how sensitively and independently each modality responds to perturbation, offering an empirical
+basis for bias handling in activation layers.
+C.1 Sum Splitting Rule
+For the most common activation function, ReLU, if a camera feature value is less than zero but a radar feature
+value is greater than zero, resulting in the activation of a specific neuron, it is reasonable to interpret that the
+neuron was activated by the radar. In such cases, a splitting rule can be applied where the bias feature is added to
+the radar feature when the bias feature value is greater than zero. Conversely, if both a camera feature value
+and a bias feature value are greater than zero while the radar feature value is less than zero, distributing the bias
+feature to the camera feature strengthen the camera’s contribution to that neuron. The sum condition tested in
+our experiments are derived from this idea. The related equations are as follows:
+23
+
+
+--- PAGE 24 ---
+Cam − Condition = hl−1
+cj < 0, hl−1
+rj > 0, hl−1
+bj < 0
+and hl−1
+cj > 0, hl−1
+rj < 0, hl−1
+bj > 0
+Rad − Condition = hl−1
+cj < 0, hl−1
+rj > 0, hl−1
+bj > 0
+and hl−1
+cj > 0, hl−1
+rj < 0, hl−1
+bj < 0
+ˆf l(hl−1
+cj ) =
+(
+c
+
+hl−1
+cj + hl−1
+bj
+
+, for Cam − Condition,
+c
+ 
+hl−1
+cj
+
+, otherwise.
+ˆf l(hl−1
+rj ) =
+(
+c
+
+hl−1
+rj + hl−1
+bj
+
+, for Rad − Condition,
+c
+ 
+hl−1
+rj
+
+, otherwise.
+ˆf l(hl−1
+bj ) =
+(
+0, for Cam &Rad − Condition,
+c
+
+hl−1
+bj
+
+, otherwise.
+, where c = F l
+j(xc, xr)
+F l−1
+j (xc, xr) + ε .
+(15)
+C.2 Ratio Splitting Rule
+In activation layers a bias term hl−1
+bj can enhance the modality responsible for the neuron’s activation. The ratio
+splitting rule redistributes that bias to the camera and radar features in proportion to their absolute magnitudes,
+while leaving neurons that fail the ratio conditions unchanged. This preserves the conservation property in eq. (8)
+and generalizes the identity and uniform rules introduced earlier.
+Ratio − Condition =
+ 
+hl−1
+cj > 0, h l−1
+rj > 0, h l−1
+bj > 0
+
+or
+ 
+hl−1
+cj < 0, h l−1
+rj < 0, h l−1
+bj < 0
+
+,
+Ratio − Condition2 =
+ 
+hl−1
+cj > 0, h l−1
+rj > 0, h l−1
+bj < 0
+
+or
+ 
+hl−1
+cj < 0, h l−1
+rj < 0, h l−1
+bj > 0
+
+.
+αj = |hl−1
+rj |
+|hl−1
+cj | + |hl−1
+rj | + ε , α j ∈ [0, 1],
+with a small ε > 0 for numerical stability.
+Let c = F l
+j(xc, xr)
+F l−1
+j (xc, xr) + ε be the slope from proposition 1. Then
+ˆf l(hl−1
+cj ) =
+
+
+
+c
+ 
+hl−1
+cj + (1 − αj) hl−1
+bj
+
+, Ratio − Condition,
+c
+ 
+hl−1
+cj + αj hl−1
+bj
+
+, Ratio − Condition2,
+c hl−1
+cj , otherwise,
+ˆf l(hl−1
+rj ) =
+
+
+
+c
+ 
+hl−1
+rj + αj hl−1
+bj
+
+, Ratio − Condition,
+c
+ 
+hl−1
+rj + (1 − αj) hl−1
+bj
+
+, Ratio − Condition2,
+c hl−1
+rj , otherwise,
+ˆf l(hl−1
+bj ) =
+(
+0, Ratio − ConditionorRatio − Condition2,
+c hl−1
+bj , otherwise.
+Because hl−1
+bj is only re-partitioned, the eq. (8) is strictly preserved.
+The ratio rule thus interpolates smoothly between existing bias-handling strategies while adapting to the
+magnitude of each modality’s evidence, leading to the stability improvements reported in section 5.
+24
+
+
+--- PAGE 25 ---
+Table 6: Comparison of Pearson Correlation and Mean Squared Error for selected LMD rules (Radar
++ Camera)
+Modality Method Pearson Correlation Mean Squared Error
+Rp/R (↓) R p/C (↑) C p/R (↑) C p/C (↓) R p/R (↑) R p/C (↓) C p/R (↓) C p/C (↑)
+Radar + Camera
+Activation
+Sum-Splitting 0.12±0.04 1.00±0.00 1.00±0.00 0.23±0.059.63±2.34 0.00±0.00 0.00±0.0040.43±19.35
+Ratio-Splitting0.08±0.061.00±0.001.00±0.000.18±0.04 4.46±1.450.00±0.000.00±0.00 30.35±4.19
+D Further Experiments
+D.1 Three Modality Experiments
+We extend LMD to a three-sensor setting (camera + radar + LiDAR) and performed a comprehensive variant
+study on bias-splitting strategies. This experiment is expected to further demonstrate the generality of LMD. For
+brevity, we share the correlation results in tables 7 and 8 using the same metrics as in the main paper. Consistent
+with the main text, we verify that perturbing one modality does not affect the other. You can refer to the relevant
+theoretical formulation in Appendix F.
+Table 7: Three-modality (R+L+C) ablation of LMD versus baselines
+Method Act. Norm.CpRp/L(↑) CpRp/C(↓) CpRp/R(↓) CpLp/R(↑) CpLp/C(↓) CpLp/L(↓) RpLp/C(↑) RpLp/R(↓) RpLp/L(↓)Baseline 1 0.3606±0.095 0.0679±0.069 0.1103±0.095 0.1957±0.092 0.0955±0.069 0.2265±0.094 0.6794±0.099 0.4755±0.092 0.4663±0.104Baseline 2✓ 0.9764±0.018 0.5459±0.118 0.6565±0.134 0.9717±0.029 0.5488±0.117 0.5360±0.103 0.9865±0.009 0.6722±0.107 0.5384±0.092Baseline 3 ✓ 0.3685±0.089 0.0669±0.072 0.1245±0.086 0.2165±0.084 0.0570±0.073 0.2289±0.098 0.6880±0.098 0.4751±0.092 0.4678±0.104LMD (Ratio Rule)✓ ✓ 1.0000±0.000 0.1385±0.232 0.0279±0.042 1.0000±0.000 0.1488±0.132 0.2310±0.057 1.0000±0.000 0.0373±0.091 0.2023±0.097
+Table 8: Three-modality (R+L+C) ablation of LMD variants.
+Method CpRp/L(↑) CpRp/C(↓) CpRp/R(↓) CpLp/R(↑) CpLp/C(↓) CpLp/L(↓) RpLp/C(↑) RpLp/R(↓) RpLp/L(↓)
+Uniform - Identity1.0000±0.0000.3224±0.148 0.5572±0.1141.0000±0.0000.3164±0.168 0.3162±0.0431.0000±0.0000.5572±0.114 0.3322±0.089Identity - Identity1.0000±0.0000.3315±0.170 0.0971±0.0561.0000±0.0000.3305±0.161 0.0039±0.1391.0000±0.0000.0926±0.080 0.0042±0.113Identity - Uniform0.9994±0.008 0.3332±0.160 0.0807±0.008 0.9903±0.079 0.3182±0.145 0.0087±0.1125 0.9999±0.000 0.0870±0.078 0.0085±0.113Identity - Ratio1.0000±0.000 0.1385±0.2320.0279±0.0421.0000±0.000 0.1488±0.1320.2310±0.0571.0000±0.000 0.0373±0.0910.2023±0.097
+D.2 Application to Attention-based Model
+Here, we present the experimental results and limitations of applying LMD to attention-based model [21]. In
+attention operation, two major sources of nonlinearity must be considered : the (bilinear) matrix multiplication
+and the softmax. For matrix multiplications, we treat a term as a modality feature only when it multiplies
+same-modality features or a modality feature with a constant; otherwise, it is assigned to the bias features. For
+the softmax function, we use the same procedure as for linearizing activation layers.
+We successfully decomposed modality-specific terms in CRN and observed that high-order term remains due to
+matrix multiplication between input variables.
+Table 9: Comparison (Pearson Correlation) of LMD Variants with CRN [21]
+Modality Method Rp/R(↓) Rp/C(↑) Cp/R(↑) Cp/C(↓)
+Camera + Radar
+Uniform – Identity0.6123±0.043 1 .0000±0.000 1 .0000±0.000 0 .5912±0.052
+Identity – Identity 0.2184±0.125 1 .0000±0.000 1 .0000±0.000 0 .3891±0.043
+Identity – Uniform0.2572±0.067 1 .0000±0.000 0 .9882±0.010 0 .3827±0.046
+Identity – Ratio 0.0552±0.0213 1 .0000±0.000 1 .0000±0.000 0 .1571±0.045
+Table 10: Comparison (Mean Squared Error) of LMD Variants with CRN [21]
+Modality Method Rp/R(↑) Rp/C(↓) Cp/R(↓) Cp/C(↑)
+Camera + Radar
+Uniform – Identity8.9732±2.142 0 .0000±0.000 0 .0000±0.000 39 .4135±19.802
+Identity – Identity9.4676±2.295 0 .0000±0.000 0 .0000±0.000 28 .8149±18.801
+Identity – Uniform10.5438±1.714 0 .0000±0.000 0 .0087±0.041 27 .5582±16.711
+Identity – Ratio 11.5812±2.712 0 .0000±0.000 0 .0000±0.000 54 .4890±22.151
+D.3 Further Post-hoc Interpretation
+This section presents additional examples of applying LMD to the BEV perception task. Through further
+visualizations, we expect that our proposed method is validated with sufficient consistency to reliably interpret
+the model.
+25
+
+
+--- PAGE 26 ---
+fig. 3 and fig. 4 show further visualization results for the reliability of the proposed LMD on the BEV perception
+benchmark. fig. 3 normalizes each modality-specific feature map with a sigmoid transform before projection,
+so only positive activations remain; the bright regions therefore mark locations where a single sensor delivers
+decisive, supportive cues to the detector, making the saliency of true objects immediately apparent. By contrast,
+fig. 4 retains the full signed output and colour-codes positive and negative responses, allowing us to see not only
+where a modality reinforces the final prediction but also where it actively suppresses prediction.
+Figure 3: Visualizations of using Sigmoid.
+Figure 4: Visualizations of both Positive and Negative Values.
+Interpreting the Perceptual Capability of the Bias Component In our setting, the prediction from
+bias is generated solely from the internal constants without any modality input. Its perceptual capability mainly
+stems from the linearized activation layers: internal constant components follow the pre-determined activation
+patterns, yielding structured responses. On the other hand, linearized normalization layers are responsible only
+for scaling of features and thus they are unlikely to contribute to perceptual expressivity of the bias term.
+D.4 Metric Formulas
+To evaluate the separation property of the modality-specific decomposition, we introduce four perturbation-based
+metrics. Here, perturbation refers to the replacement of one modality input with an uncorrelated sample. These
+metrics assess how much each modality-specific output responds to changes in its own input and remains
+invariant to others. Each metric is computed using the Pearson Correlation Coefficient (PCC) and Mean Squared
+Error (MSE).
+Pearson Correlation Coefficient (PCC). Briefly, for pearson correlation coefficient, we define:
+PCCk,m =
+P
+i
+ 
+Pk[i] − ¯Pk
+
+P(k+500m)mod
+N
+[i] − ¯P(k+500m)mod
+N
+
+rP
+i
+ 
+Pk[i] − ¯Pk
+2P
+i
+
+P(k+500m)mod
+N
+[i] − ¯P(k+500m)mod
+N
+2
+, (16)
+where N = 6019 , Pk and P(k+500m)mod
+N
+are the predictions for the sample spaced by 500m from k, ¯Pk
+and ¯P(k+500m)mod
+N
+are their respective mean values, and m ∈ {1, 2, . . . ,12} ensures 12 distinct comparisons.
+PCC measures the similarity between two prediction vectors by first subtracting their respective means (mean-
+centering), computing the dot product of the centered vectors, and normalizing it by the product of their standard
+deviations. The resulting value lies in the range [−1, 1], where 1 indicates perfect correlation, 0 indicates no
+correlation, and −1 indicates perfect inverse correlation.
+26
+
+
+--- PAGE 27 ---
+Mean Squared Error (MSE). In addition to PCC, we compute the mean squared error to quantify absolute
+differences:
+MSEk,m = 1
+M
+MX
+i=1
+(Pk[i] − P(k+500m)mod
+N
+[i])2, (17)
+where M denotes the total number of pixels in the BEV feature map.
+Perturbation-based Metrics. Let xc and xr denote the clean camera and radar inputs, and xpert
+c , xpert
+r their
+respective perturbed versions. Let Fcamera(xc, xr) and Fradar(xc, xr) denote the modality-specific predictions.
+We define the following four metrics:
+• Rp/R. Radar prediction change under radar perturbation:
+PCCk,m(Fradar(xc, xpert
+r ), Fradar(xc, xr)), MSEk,m(Fradar(xc, xpert
+r ), Fradar(xc, xr))
+Lower PCC and higher MSE are better, indicating sensitivity to radar input.
+• Rp/C. Camera prediction change under radar perturbation:
+PCCk,m(Fcamera(xc, xpert
+r ), Fcamera(xc, xr)), MSEk,m(Fcamera(xc, xpert
+r ), Fcamera(xc, xr))
+Higher PCC and lower MSE are better, indicating invariance of the camera modality.
+• Cp/R. Radar prediction change under camera perturbation:
+PCCk,m(Fradar(xpert
+c , xr), Fradar(xc, xr)), MSEk,m(Fradar(xpert
+c , xr), Fradar(xc, xr))
+Higher PCC and lower MSE are better, indicating invariance of the radar modality.
+• Cp/C. Camera prediction change under camera perturbation:
+PCCk,m(Fcamera(xpert
+c , xr), Fcamera(xc, xr)), MSEk,m(Fcamera(xpert
+c , xr), Fcamera(xc, xr))
+Lower PCC and higher MSE are better, indicating sensitivity to camera input.
+These metrics are averaged over the entire test set using uniformly sampled perturbations. Together, they
+verify whether the decomposition satisfies: (1) sensitivity to the perturbed modality and (2) invariance to the
+unperturbed modality — key indicators of successful modality separation.
+E Further Discussion
+E.1 Broader Impact
+LMD introduces the first post-hoc framework capable of attributing the predictions of each layer in a multi-sensor
+fusion model to its respective modalities, without modifying the original architecture.
+Positive societal impacts may include:
+• Enhanced safety in autonomous systems. By revealing the sensor modality (camera, LiDAR, or
+radar) primarily responsible for each prediction, LMD enables identification of single-sensor failures
+before they propagate into critical errors.
+• Accelerated certification and debugging. Modality-level attributions can support system audits and
+facilitate the generation of safety evidence, in line with emerging regulatory requirements for ADAS
+systems.
+• Extension of interpretability to other multi-modal domains. Since LMD is agnostic to model
+architecture, it can be applied to a wide range of multimodal perception systems beyond autonomous
+driving, such as medical image–text fusion or surveillance video analysis, to clearly attribute the role
+of each input modality in the model’s decision-making process.
+• Commitment to open science. We will publicly release our codebase, pretrained checkpoints, and
+evaluation scripts under an open-source license to promote reproducibility and rigorous external
+validation.
+Potential risks include:
+• Misleading reassurance. Users may over-trust visual explanations; a clear modality-wise attribution
+does not guarantee that the fused decision is accurate.
+• Bias amplification. LMD uncovers but does not correct dataset imbalances, and naive use of its
+explanations may perpetuate structural biases.
+27
+
+
+--- PAGE 28 ---
+• Residual opacity. The interpretability of high-order interactions and root-point selections in activation
+layers remains an open challenge for future work.
+To mitigate these risks, we recommend pairing LMD with the perturbation-based metrics introduced in this paper
+to quantitatively assess explanation fidelity prior to deployment. We also encourage conducting independent
+reproducibility audits on geographically and demographically diverse datasets, and suggest applying the same
+level of scrutiny—augmented by domain-specific expertise and operational context—when extending LMD
+to other multimodal domains, such as medical imaging or service robotics. LMD sets a new benchmark for
+interpretability in multimodal domains and provides a solid foundation for future research and real-world
+deployment.
+E.2 Model-Wise Explanation
+Understanding the extent to which we can perform model-wise explanations by comparing the camera-only
+model and the fusion model is a critical issue. Interpreting the contributions of each modality based on the
+results of these two models for specific data is highly challenging. This difficulty arises, for the two models are
+trained on different input distributions.
+For instance, if a fusion model successfully detects an object that camera-only model fails to detect, it would be
+a clear error to attribute this success to radar data. Predictions from the camera-only model should be utilized
+only for references. For example, if the camera-only model successfully detects a particular vehicle, it can be
+inferred that the information captured by the camera sensor for that region is sufficient. This insight can be
+considered when analyzing the fusion model using the LMD approach.
+Nonetheless, it is crucial to recognize that LMD is designed to provide post-hoc interpretations for a single
+trained model, not to be a tool for interpreting two different models trained on different data distributions.
+E.3 GradCAM Experiments
+Since LMD enables access to internal activation maps, it is possible to compute activation maps from radar data
+and subsequently apply the Grad-CAM [36] approach.
+Figure 5: Visualizations of Radar-GradCAM Using Radar’s Activations from LMD.
+Grad-CAM [36] leverages gradient information to highlight relevant areas, Grad-CAM++ [ 37] introduces
+modified approach by taking positive gradients of target functions, and Score-CAM [38] bypasses the need for
+gradient information altogether, instead relying on activation scores to determine feature significance. Seg-Grad-
+CAM [39] is an adaptation of the Grad-CAM method, applied to the task of image segmentation by treating the
+segmentation output as the target function while maintaining the original mechanism of Grad-CAM for visual
+explanations. This approach enables a focused analysis of regions relevant to segmentation tasks, leveraging the
+gradients of the target output with respect to the feature maps. The Grad-CAM is calculated by :
+Lc
+Grad-CAM = ReLU
+ X
+k
+αc
+kAlk
+!
+(18)
+where Lc
+Grad-CAM is the class activation map for class c, αc
+k are the weights for the k-th feature map in l-th layer
+Alk, computed as the global average of the gradients flowing back from the output unit for class c. ReLU is
+28
+
+
+--- PAGE 29 ---
+Table 11: Comparison of LRP and LMD methods.
+Method Target Result Direction Computation Element-wise Op. Property
+LRP Output Segment Input Segment Backward 2 FWD + 1 BWD Direct pass Conservation ruleLMD Input Segment Output Segment Forward 2 FWD Scaled pass Eq.(8)
+applied to focus on features that have a positive influence on the class of interest. The weight of k-th feature
+map for class c is computed as follows.
+αc
+k = 1
+Z
+X
+i
+X
+j
+∂y c
+∂Alk
+ij
+(19)
+where yc, Alk
+ij , and Z denote the score for class c, (i, j)-th entry in k-th activation map, and normalization factor
+respectively. In Seg-Grad-CAM, yc is replaced byP
+(i,j)∈R yc
+ij, where R is a set of pixel indices of interest in
+the output mask.
+Through obtained activations which are derived solely from the radar data with LMD, it becomes possible to use
+the conventional CAM method based on the activations at the intermediate layer, which we call Radar-GradCAM.
+The Radar-GradCAM is calculated by :
+Lc
+Radar-GradCAM = ReLU
+ X
+k
+αc
+k( ˆAlk(oc, xr) − ˆAlk(oc, or))
+!
+(20)
+, where ˆAlk(oc, xr) and ˆAlk(oc, or) are the activations of linearized fusion model ˆF and αc
+k is calculated in
+the same manner as in eq. (19).
+αc
+k = 1
+Z
+X
+i
+X
+j
+∂P
+(i,j)∈R
+ˆF l
+j(xc, xr)
+∂Alk
+ij(xc, xr) (21)
+Based on this calculation, the Radar-GradCAM shown in Figure 5 reveals which parts of the fusion model are
+relevant to the radar data points, by taking the radar-only activations that are crucial to the perception task.
+E.4 Positioning LMD
+In Table 11, we compare LMD with LRP to clarify its positioning. In LRP, for element-wise operations, such
+as normalization or activation layers, relevance scores are directly assigned to input neurons with distinct bias
+splitting rules [14, 16, 17, 11]. In contrast, LMD adheres to original function behavior by retaining the scale
+information used in element-wise operations. Also, LRP requires two forward passes and one backward pass
+with gradient checkpointing [40], while LMD requires one forward pass to store the information, allowing it
+to be implemented with a total of two forward passes. Lastly, LRP must satisfy the conservation rule during
+the backward pass to ensure that the output relevance score is correctly interpreted. In contrast, LMD follows
+the original function behavior, focusing on modality decomposition and adheres to Eq. (8). These different
+constraints arise from the distinct goals of each method.
+F Extension to General Multimodal Model
+In this section, we demonstrate that the LMD method can be generalized to multimodal models. We achieve this
+by extending the formulation to accommodate M modalities.
+Beginning at the fusion layer (l = 1), the first-order Taylor expansion off 1
+j becomes :
+f 1
+j (xm1 , . . . ,xmM) =
+X
+i
+X
+m∈{m1,...,mM }
+J 1
+mjixmi+
+
+f 1
+j (˜xm1 , . . . ,˜xmM ) −
+X
+i
+X
+m∈{m1,...,mM }
+Jmji ˜xmi + ϵ
+
+
+| {z }
+b1
+j
+(22)
+where m indexes the modality, ˜xm1, . . . ,˜xmM represent reference points for M modalities, and Jmji denotes
+the Jacobian calculated at the reference points for modality m.
+29
+
+
+--- PAGE 30 ---
+For subsequent layer with l = 2, . . . , N, suppose l-th layer function takesP
+m∈{m1,...,mM ,b} hl−1
+mj as inputs,
+the following holds :
+f l
+j
+
+ X
+m∈{m1,...,mM ,b}
+hl−1
+mj
+
+ =
+X
+i
+X
+m∈{m1,...,mM ,b}
+J l−1
+mji(hl−1
+mi ) + bl
+j =
+X
+m∈{m1,...,mM ,b}
+hl
+mj
+(23)
+We define all modality features that all layers in fusion model be decomposed into them.
+F l
+j(xm1 , . . . ,xmM) = f l
+j
+
+ X
+m∈{m1,...,mM ,b}
+hl−1
+mj
+
+ =
+hl
+m1j + · · · + hl
+mM j + hl
+bj
+(24)
+From eq. (24), we can confirm inductively that the following holds. For the linearized layer functionsˆf 1, . . . , ˆf N
+with bias-splitting rules applied, F l
+j(xm1 , . . . ,xmM) = ˆF l
+j(xm1 , . . . ,xmM) for l ∈ { 1, . . . , N}, where
+ˆF l(xm1 , . . . ,xmM) be ˆf l ◦ · · · ◦ ˆf 2 ◦ ˆf 1(xm1 , . . . ,xmM), forcing the epsilon in eq. (22) to zero. Based on
+all the layer functions, ˆf 1, . . . , ˆf N , the modality features are computed as follows :
+hl
+mj = ˆf l
+j(hl−1
+mj ) , m ∈ {m1, . . . , mM , b} (25)
+Furthermore, the following arithmetic is satisfied for layer function ˆf l
+j :
+ˆf l
+j
+
+ X
+m∈{m1,...,mM ,b}
+hl−1
+mj
+
+
+= ˆf l
+j(hl−1
+m1j) + · · · + ˆf l
+j(hl−1
+mM j) + ˆf l
+j(hl−1
+bj )
+(26)
+From eq. (25) and eq. (26), the following property holds for every layers :
+ˆF l
+j(xm1 , . . . ,xmM) = ˆF l
+j(xm1 , om2 , . . . ,omM)| {z }
+hl
+m1 j
++ · · · + ˆF l
+j(om1 , . . . ,omM−1 , xmM)
+| {z }
+hl
+mM j
++ ˆF l
+mM (om1 , . . . ,omM)| {z }
+hl
+bj
+.
+(27)
+The linearization and bias-splitting rules applied to the normalization and activation layers are consistent with
+those described in the main paper.
+30
