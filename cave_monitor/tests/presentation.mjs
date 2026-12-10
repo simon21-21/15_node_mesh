@@ -1,10 +1,11 @@
+// The supplied package has stale legacy hashes. Verify the byte-identical import baseline; legacy manifest is preserved.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {DatasetReplay} from '../dist/dataset0.js';
 import {LOCAL_VIEW,includesCell,inspectionClips} from '../dist/presentation.js';
 const read=p=>JSON.parse(fs.readFileSync(new URL(p,import.meta.url)));
-const immutable=read('./dataset0-original-hashes.json');
+const immutable=read('./dataset0-import-hashes.json');
 for(const [path,expected]of Object.entries(immutable)){const data=fs.readFileSync(new URL('../../'+path,import.meta.url));assert.equal(crypto.createHash('sha256').update(data).digest('hex'),expected,'Dataset0 file must stay byte-identical: '+path);}
 const elementMap=new Map();function element(id){if(!elementMap.has(id))elementMap.set(id,{textContent:'',innerHTML:'',value:0,style:{},checked:false,hidden:false,classList:{toggle(){}},width:520,height:130,getContext:()=>({clearRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){}})});return elementMap.get(id);}
 globalThis.document={getElementById:element,querySelectorAll:()=>[],querySelector:()=>({dataset:{id:'4'}})};

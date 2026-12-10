@@ -18,12 +18,16 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+
+
 try:
     from .risk_analyzer import RiskAnalyzer
     from .dataset_session import DatasetSession
+    from .visual_inspection import InspectionCoordinator
 except ImportError:
     from risk_analyzer import RiskAnalyzer
     from dataset_session import DatasetSession
+    from visual_inspection import InspectionCoordinator
 
 
 GATEWAY_FIELDS = (
@@ -137,6 +141,53 @@ def parse_gear_ack(line: str) -> dict[str, int] | None:
     }
 
 
+def parse_inspection_status(line):
+    parts=line.strip().split(',')
+    if len(parts)!=7 or parts[0] not in ('IACK','ISTATE'):return None
+    try:values=list(map(int,parts[1:]))
+    except ValueError:return None
+    if parts[0]=='IACK':
+        node,request,status,remaining,mask,demand=values;uptime=None
+        if status not in (0,1,2):return None
+    else:
+        node,uptime,request,remaining,mask,demand=values;status=0
+        if not 0<=uptime<=0xFFFFFFFF:return None
+    if not (1<=node<=15 and 0<=request<=65535 and 0<=remaining<=120 and 1<=mask<=7 and 1<=demand<=100):return None
+    return dict(kind='ack' if parts[0]=='IACK' else 'status',node_id=node,request_id=request,status=status,
+                remaining_seconds=remaining,sensor_mask=mask,demand_percent=demand,node_uptime_ms=uptime)
+
+
+SAMPLING_FIELDS = (
+    "node_id", "node_uptime_ms", "sensor_id", "requested_millihz",
+    "applied_hz", "poll_ms", "age_ms", "learned_samples",
+    "risk_percent", "flags", "vibration_mode", "applied_setting",
+)
+
+
+def parse_sampling_status(line: str) -> dict[str, object] | None:
+    parts = line.strip().split(",")
+    if len(parts) not in (12, 13) or parts[0] != "SCTRL":
+        return None
+    try:
+        values = list(map(int, parts[1:]))
+    except ValueError:
+        return None
+    if len(values) == 11:
+        values.append(255)  # original gateway status has no per-device setting
+    node, uptime, sensor, target, applied, poll, age, count, risk, flags, mode, setting = values
+    if (not 1 <= node <= 15 or not 0 <= sensor < 5 or
+            not 0 <= uptime <= 0xFFFFFFFF or not 0 <= target <= 32000000 or
+            not 0 <= applied <= 32000 or not 1 <= poll <= 65535 or
+            not 0 <= age <= 65535 or not 0 <= count <= 65535 or
+            not 0 <= risk <= 100 or not 0 <= flags <= 255 or
+            mode not in (0, 1, 2, 255) or setting not in (*range(10), 254, 255) or
+            (setting == 254 and sensor not in (3, 4)) or
+            (sensor == 1 and setting not in (0, 1, 2, 255)) or
+            (sensor == 2 and setting not in (*range(7), 255))):
+        return None
+    return {"pc_time_iso": local_time_iso(), **dict(zip(SAMPLING_FIELDS, values))}
+
+
 class DashboardState:
     def __init__(self, output_dir: pathlib.Path, history_size: int = 1000) -> None:
         self.lock = threading.RLock()
@@ -154,7 +205,7 @@ class DashboardState:
         self.node_configs: dict[int, dict[str, object]] = {
             node_id: {
                 "node_id": node_id,
-                "mode": "risk",
+                "mode": "fixed",
                 "interval_ms": 1000,
                 "status": "unknown",
                 "request_id": None,
@@ -162,6 +213,14 @@ class DashboardState:
             }
             for node_id in range(1, 16)
         }
+        self.sampling_states: dict[int, dict[int, dict[str, object]]] = {}
+        self.sampling_log_path: pathlib.Path | None = None
+        self._sampling_file = None
+        self._sampling_writer = None
+        self.output_path: pathlib.Path | None = None
+        self._output_file = None
+        self._writer: csv.writer | None = None
+
         self.risk_states: dict[int, dict[str, object]] = {
             node_id: {
                 "node_id": node_id,
@@ -177,10 +236,8 @@ class DashboardState:
             }
             for node_id in range(1, 16)
         }
-        self.output_path: pathlib.Path | None = None
-        self._output_file = None
-        self._writer: csv.writer | None = None
         self.dataset: DatasetSession | None = None
+        self.inspection = None
 
     def set_connection(
         self,
@@ -265,29 +322,41 @@ class DashboardState:
                 "updated_at": local_time_iso(),
             })
 
-    def update_risk(self, node_id: int, values: dict[str, object]) -> None:
+    def add_sampling_status(self, record: dict[str, object]) -> None:
+        # This is node telemetry, not a server decision. Keep it in a sidecar
+        # log so the original 31-column measurement CSV remains compatible.
         with self.lock:
-            self.risk_states[node_id].update(values)
-            if values.get("enabled"):
-                self.node_configs[node_id]["mode"] = "risk"
-            applied = values.get("applied_interval_ms")
-            if isinstance(applied, int) and applied in ALLOWED_REPORT_INTERVALS:
-                self.node_configs[node_id]["active_interval_ms"] = applied
+            self._ensure_writer()
+            node_id = int(record["node_id"])
+            sensor_id = int(record["sensor_id"])
+            self.sampling_states.setdefault(node_id, {})[sensor_id] = record.copy()
+            if self._sampling_writer is None:
+                assert self.output_path is not None
+                self.sampling_log_path = self.output_path.with_name(
+                    self.output_path.stem + "_sampling.csv"
+                )
+                self._sampling_file = self.sampling_log_path.open(
+                    "w", newline="", encoding="utf-8-sig"
+                )
+                self._sampling_writer = csv.DictWriter(
+                    self._sampling_file, fieldnames=("pc_time_iso",) + SAMPLING_FIELDS
+                )
+                self._sampling_writer.writeheader()
+            self._sampling_writer.writerow(record)
+            self._sampling_file.flush()
 
-    def set_risk_enabled(self, node_id: int, enabled: bool) -> None:
+    def update_risk(self, node_id: int, values: dict[str, object]) -> None:
+        # Ground-station rule labels are observational; node learning owns sampling.
         with self.lock:
-            self.risk_states[node_id]["enabled"] = enabled
-            self.node_configs[node_id]["mode"] = "risk" if enabled else "fixed"
-            self.risk_states[node_id]["command_status"] = (
-                "waiting_data" if enabled else "disabled"
-            )
+            if node_id in self.risk_states:
+                self.risk_states[node_id].update(values)
+                self.risk_states[node_id]["command_status"] = "monitor_only"
 
     def snapshot(self, limit: int) -> dict[str, object]:
         with self.lock:
             nodes = [self.latest[node_id].copy() for node_id in sorted(self.latest)]
             readings = list(self.readings)[-limit:]
             configs = [self.node_configs[node_id].copy() for node_id in range(1, 16)]
-            risks = [self.risk_states[node_id].copy() for node_id in range(1, 16)]
             occupancy = 0.0
             for config in configs:
                 interval = int(config.get("active_interval_ms") or
@@ -303,22 +372,30 @@ class DashboardState:
                     "last_serial_line": self.last_serial_line,
                     "received": self.received,
                     "malformed": self.malformed,
+                    "sampling_log_file": str(self.sampling_log_path) if self.sampling_log_path else None,
                     "output_file": str(self.output_path.resolve()) if self.output_path else None,
                 },
                 "nodes": nodes,
                 "readings": readings,
                 "configs": configs,
-                "risks": risks,
+                "risks": [r.copy() for r in self.risk_states.values()],
+                "inspection": self.inspection.snapshot() if self.inspection else None,
+                "sampling": [record.copy() for sensors in self.sampling_states.values()
+                             for record in sensors.values()],
                 "channel": {
                     "estimated_occupancy_pct": round(occupancy, 1),
                     "packet_airtime_ms": COMPACT_PACKET_AIRTIME_MS,
-                    "note": "单跳数据包估算，不含Beacon、配置包和Mesh中继",
+                    "note": "单跳数据包估算，不含Beacon、配置、学习状态包和Mesh中继",
                 },
                 "server_time": local_time_iso(),
             }
 
     def close(self) -> None:
         with self.lock:
+            if self._sampling_file is not None:
+                self._sampling_file.close()
+                self._sampling_file = None
+                self._sampling_writer = None
             if self._output_file is not None:
                 self._output_file.close()
                 self._output_file = None
@@ -388,9 +465,9 @@ class SerialCollector:
             f"CFG,{node_id},{mode_value},{interval_ms},{request_id}\n"
         )
 
-    def send_risk_gear(self, node_id: int, interval_ms: int,
-                       request_id: int) -> None:
-        self._commands.put(f"GEAR,{node_id},{interval_ms},{request_id}\n")
+    def send_inspection(self,node,request,mask,demand,seconds,deadline):
+        # Expiring queue entries cannot replay stale visual requests after reconnect.
+        self._commands.put((f"INSPECT,{node},{seconds},{mask},{demand},{request}\n",deadline,self._configuration()[2]))
 
     def _configuration(self) -> tuple[str | None, bool, int]:
         with self._lock:
@@ -449,7 +526,11 @@ class SerialCollector:
                         self.state.set_connection(f"{device} 不是 gateway 或暂无输出")
                         return False
                     while not self._commands.empty():
-                        port.write(self._commands.get_nowait().encode("ascii"))
+                        command=self._commands.get_nowait()
+                        if isinstance(command,tuple):
+                            command,expires,issued_generation=command
+                            if time.monotonic()>=expires or issued_generation!=generation or not header_seen:continue
+                        port.write(command.encode("ascii"))
                         port.flush()
                     raw = port.readline()
                     if not raw:
@@ -458,14 +539,17 @@ class SerialCollector:
                     if not line:
                         continue
                     self.state.note_line(line)
+                    external=parse_inspection_status(line)
+                    if external is not None:
+                        if self.state.inspection:self.state.inspection.acknowledge(external)
+                        continue
                     ack = parse_config_ack(line)
                     if ack is not None:
                         self.state.config_ack(ack)
                         continue
-                    gear_ack = parse_gear_ack(line)
-                    if gear_ack is not None:
-                        if self.risk_analyzer is not None:
-                            self.risk_analyzer.handle_ack(gear_ack)
+                    sampling = parse_sampling_status(line)
+                    if sampling is not None:
+                        self.state.add_sampling_status(sampling)
                         continue
                     kind, record = parse_gateway_line(line)
                     if kind == "header" or "node=240" in line:
@@ -516,6 +600,9 @@ class DemoCollector:
     def disconnect(self) -> None:
         self.state.set_connection("演示已暂停")
 
+    def send_inspection(self,*args):
+        return  # No simulated acknowledgement presented as real execution.
+
     def send_report_config(self, node_id: int, mode: str, interval_ms: int,
                            request_id: int) -> None:
         self.state.config_ack({
@@ -525,16 +612,6 @@ class DemoCollector:
             "interval_ms": interval_ms,
             "status": 0,
         })
-
-    def send_risk_gear(self, node_id: int, interval_ms: int,
-                       request_id: int) -> None:
-        if self.risk_analyzer is not None:
-            self.risk_analyzer.handle_ack({
-                "node_id": node_id,
-                "request_id": request_id,
-                "interval_ms": interval_ms,
-                "status": 0,
-            })
 
     def _run(self) -> None:
         self.state.set_connection("演示数据运行中", connected=True, port="DEMO")
@@ -576,6 +653,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/api/inspection":
+            self._send_json(self.server.state.inspection.snapshot() if self.server.state.inspection else {"enabled":False})
+            return
         if parsed.path == "/api/dataset":
             query = parse_qs(parsed.query)
             try:
@@ -671,7 +751,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path not in {"/api/connect", "/api/disconnect", "/api/report-config"}:
+        if parsed.path not in {"/api/connect", "/api/disconnect", "/api/report-config", "/api/inspection/source", "/api/inspection/telemetry"}:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         if parsed.path == "/api/disconnect":
@@ -685,6 +765,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             self._send_json({"ok": False, "error": "请求格式错误"}, HTTPStatus.BAD_REQUEST)
             return
+        if not isinstance(body,dict):
+            self._send_json({"error":"请求必须为对象"},HTTPStatus.BAD_REQUEST);return
+        if parsed.path == "/api/inspection/telemetry":
+            if self.server.state.inspection is None:
+                self._send_json({"error":"联动服务未启动"},HTTPStatus.SERVICE_UNAVAILABLE);return
+            self._send_json(self.server.state.inspection.ingest(body));return
+        if parsed.path == "/api/inspection/source":
+            try:
+                if self.server.state.inspection is None:raise ValueError("联动服务未启动")
+                if isinstance(self.server.collector,DemoCollector) and body.get('enabled') is True:
+                    raise ValueError("演示数据模式不能启用硬件联动")
+                result=self.server.state.inspection.configure(uav_url=body.get('uav_url'),enabled=body.get('enabled'))
+                self._send_json(result)
+            except (ValueError,OSError,KeyError) as exc:
+                self._send_json({"error":str(exc)},HTTPStatus.BAD_REQUEST)
+            return
         if parsed.path == "/api/report-config":
             try:
                 node_id = int(body.get("node_id"))
@@ -693,17 +789,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 self._send_json({"ok": False, "error": "配置参数无效"}, HTTPStatus.BAD_REQUEST)
                 return
-            if (not 1 <= node_id <= 15 or mode not in {"fixed", "risk"} or
+            if (not 1 <= node_id <= 15 or mode != "fixed" or
                     interval_ms not in ALLOWED_REPORT_INTERVALS):
                 self._send_json({"ok": False, "error": "仅支持节点1–15及0.5/1/3秒档位"}, HTTPStatus.BAD_REQUEST)
                 return
-            if mode == "risk":
-                self.server.state.set_risk_enabled(node_id, True)
-                self.server.risk_analyzer.set_enabled(node_id, True)
-                self._send_json({"ok": True, "request_id": None})
-                return
-            self.server.state.set_risk_enabled(node_id, False)
-            self.server.risk_analyzer.set_enabled(node_id, False)
             request_id = int(time.time_ns() // 1_000_000) & 0xFFFF
             self.server.state.config_pending(node_id, mode, interval_ms, request_id)
             self.server.collector.send_report_config(
@@ -736,12 +825,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
 class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, state, collector, risk_analyzer, static_dir) -> None:
+    def __init__(self, address, state, collector, static_dir, legacy_static_dir=None) -> None:
         super().__init__(address, DashboardHandler)
         self.state = state
         self.collector = collector
-        self.risk_analyzer = risk_analyzer
-        self.static_dir = static_dir
+        self.risk_analyzer = static_dir if legacy_static_dir is not None else None
+        self.static_dir = legacy_static_dir if legacy_static_dir is not None else static_dir
 
 
 def parse_args() -> argparse.Namespace:
@@ -758,6 +847,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器")
     parser.add_argument("--demo", action="store_true", help="使用模拟数据预览界面")
+    parser.add_argument("--uav-url",default="http://100.78.101.166:8090",help="无人机位姿/病害桥接地址")
+    parser.add_argument("--node-map",type=pathlib.Path,help="固定节点坐标 JSON（nodes 数组，和无人机同坐标系）")
+    parser.add_argument("--no-visual-control",action="store_true",help="停用视觉病害加强监测联动")
     return parser.parse_args()
 
 
@@ -770,12 +862,16 @@ def main() -> int:
     collector = DemoCollector(state, risk_analyzer) if args.demo else SerialCollector(
         state, args.serial_port, args.baud, risk_analyzer
     )
-    risk_analyzer.set_gear_sender(collector.send_risk_gear)
+    # Rule labels still have no gear sender. Visual evidence uses a separate bounded lease.
+    state.inspection=InspectionCoordinator(collector.send_inspection,
+        lambda:state.connected and state.serial_port!='DEMO',uav_url=args.uav_url,
+        node_map=args.node_map,enabled=not (args.demo or args.no_visual_control))
     static_dir = pathlib.Path(__file__).with_name("gateway_dashboard")
     if not (static_dir / "index.html").is_file():
         raise SystemExit(f"前端文件不存在：{static_dir}")
     server = DashboardServer((args.host, args.http_port), state, collector,
                              risk_analyzer, static_dir)
+    state.inspection.start()
     risk_analyzer.start()
     collector.start()
     url = f"http://{args.host}:{args.http_port}"
@@ -788,6 +884,7 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nDashboard stopped.")
     finally:
+        state.inspection.stop()
         collector.stop()
         risk_analyzer.stop()
         state.close()

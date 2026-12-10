@@ -58,20 +58,76 @@ function metricsFor(def, data) {
   ];
 }
 
-function nodeCard(def, data, config, risk, now, packetAirtime) {
+function samplingView(rows = [], now) {
+  const names = ['振动 WTVB02', '位移 / 距离', '倾角', '温湿度', '渗水'];
+  if (!rows.length) return '<div class="sampling-panel">节点端独立学习采集 · 等待采集状态（约15秒一次）</div>';
+  return '<div class="sampling-panel">' + rows.map(s => {
+    const internal = (s.flags & 4) !== 0;
+    const measurementMode = s.sensor_id === 1 && (s.flags & 128) !== 0;
+    const filterBandwidth = s.sensor_id === 2 && (s.flags & 128) !== 0;
+    const fixedPolling = s.applied_setting === 254;
+    const verified = (s.flags & 8) !== 0;
+    const fault = (s.flags & 16) !== 0;
+    const stale = now - new Date(s.pc_time_iso).getTime() > 45000;
+    const trained = (s.flags & 2) !== 0;
+    const settling = (s.flags & 64) !== 0;
+    const state = stale ? '状态过期' : fault ? '读取异常' : fixedPolling ? '固定读取' :
+      !trained ? (settling && s.sensor_id === 0 ? '启动频带探测 / 正常基准尚未建立' : '启动正常基准学习') :
+      !verified && (internal || filterBandwidth) ? '唯一正常基准已保留 / 配置未确认，暂停评分' :
+      settling ? '唯一正常基准已保留 / 探测或切档稳定中，暂停评分' : '在线学习 / 使用启动唯一正常基准';
+    const sgfModes = ['高精度', '标准', '高速'];
+    const modeName = verified && sgfModes[s.applied_setting] ? sgfModes[s.applied_setting] : '未确认';
+    const bandwidths = [256, 188, 98, 42, 20, 10, 5];
+    const bandwidthName = verified && bandwidths[s.applied_setting] ? bandwidths[s.applied_setting] + ' Hz' : '未确认';
+    const actual = fixedPolling ? '固定周期' : internal && verified ? number(s.applied_hz, 0) + ' Hz' :
+      internal ? '内部频率未确认' : filterBandwidth ? '滤波带宽 ' + bandwidthName : measurementMode ? '测量模式 ' + modeName :
+      [2, 3, 4].includes(s.sensor_id) ? '公开协议未提供内部调频' : '内部调频协议待确认';
+    const request = internal ? '频率需求 + 有限异常裕量 ' + number(s.requested_millihz / 1000, 1) + ' Hz · ' : '';
+    const limited = s.flags & 32 ? ' · 传感器频带限制（限档或保持原率）' : '';
+    const modes = ['时域低频', '时域高频', '频域'];
+    const algorithm = internal ? ' · 算法 ' + (modes[s.vibration_mode] || '未确认') :
+      filterBandwidth ? ' · 带宽控制，非内部采样率' : measurementMode ? ' · 内部 Hz 未标定' : '';
+    return '<div class="sampling-row ' + (fault || stale ? 'sampling-fault' : '') + '">' +
+      '<strong>' + names[s.sensor_id] + ' · ' + actual + '</strong>' +
+      '<span>' + state + (fixedPolling ? ' · 不参与学习与调频' :
+        fault || stale ? ' · 未评分' : !trained ? ' · ' + s.learned_samples + ' / 64 有效样本' :
+        settling || (!verified && (internal || filterBandwidth)) ? ' · 已学习 ' + s.learned_samples + ' 条' :
+        ' · 异常分数 ' + s.risk_percent + '/100 · ' + s.learned_samples + ' 条') + '</span>' +
+      '<small>' + request + '读取 ' + s.poll_ms + ' ms' + limited + algorithm + '</small></div>';
+  }).join('') + '</div>';
+}
+
+function ruleRiskView(risk) {
+  if (!risk?.updated_at) return '';
+  const names = { normal: '正常', warning: '关注', high: '高风险' };
+  return `<div class="risk-strip ${escapeHtml(risk.level || 'normal')}">
+    <strong>地面端规则参考 · ${names[risk.level] || '待判定'} · ${number(risk.score || 0, 0)}分</strong>
+    <span>${escapeHtml((risk.reasons || []).join('、') || '暂无异常')}</span>
+    <small>用于数据集规则标签；采集仍由节点独立学习控制</small></div>`;
+}
+
+function inspectionView(state) {
+  if (!state) return '';
+  const labels={waiting_ack:'等待节点确认',applied:'节点已接受加强监测',rejected:'节点拒绝',timeout:'确认超时',expired:'临时请求已结束',unconfirmed:'节点状态未刷新'};
+  return `<div class="sampling-panel inspection-node"><strong>无人机联动 · ${escapeHtml(labels[state.status] || state.status)}</strong><br>
+    ${escapeHtml(state.reason)} · 剩余约 ${integer(state.remaining_seconds)} s
+    <small>实际执行档位见下方采集状态；正常基准保持不变</small></div>`;
+}
+
+function renderInspection(info) {
+  if (!info || !$('inspectionStatus')) return;
+  const input=$('inspectionUav');
+  if (input && document.activeElement!==input) input.value=info.uav_url;
+  $('inspectionStatus').textContent=(info.enabled?'后台联动开启 · ':'后台联动停用 · ')+info.message;
+  $('inspectionDisable').disabled=!info.enabled;
+}
+
+function nodeCard(def, data, config, sampling, now, packetAirtime, risk, inspection) {
   const online = isOnline(data, now);
   const metrics = metricsFor(def, data);
-  const draft = configDrafts.get(def.id) || config || { mode: 'risk', interval_ms: 1000 };
+  const draft = configDrafts.get(def.id) || config || { mode: 'fixed', interval_ms: 1000 };
   const activeInterval = Number(config?.active_interval_ms || draft.interval_ms || 1000);
   const occupancy = packetAirtime / activeInterval * 100;
-  const riskLevel = risk?.level || 'normal';
-  const riskNames = { normal: '正常', warning: '关注', high: '高风险' };
-  const riskReasons = risk?.reasons?.length ? risk.reasons.join('、') : '暂无异常';
-  const commandNames = {
-    waiting_data: '等待数据', pending: '档位下发中', retrying: '正在重试',
-    applied: '档位已确认', timeout: '档位确认超时', rejected: '节点拒绝',
-    disabled: '固定模式', idle: '档位已同步'
-  };
   const configStatus = config?.status === 'pending' ? '等待节点确认' :
     config?.status === 'applied' ? '已生效' : config?.status === 'rejected' ? '节点拒绝' : '尚未确认';
   return `
@@ -95,23 +151,12 @@ function nodeCard(def, data, config, risk, now, packetAirtime) {
         <span>${data ? `MASK 0x${Number(data.valid_mask).toString(16).padStart(2, '0')}` : 'NO DATA'}</span>
         <span>${data ? timeOnly(data.pc_time_iso) : '等待数据'}</span>
       </div>
-      <div class="risk-strip ${riskLevel}">
-        <strong>${riskNames[riskLevel] || riskLevel} · ${number(risk?.score || 0, 0)}%</strong>
-        <span title="${escapeHtml(riskReasons)}">${escapeHtml(riskReasons)}</span>
-        <small>目标 ${integer(risk?.desired_interval_ms)} ms · 实际 ${integer(risk?.applied_interval_ms)} ms · ${commandNames[risk?.command_status] || '等待判定'}</small>
-      </div>
+      ${inspectionView(inspection)}
+      ${ruleRiskView(risk)}
+      ${samplingView(sampling, now)}
       <div class="report-control" data-node-id="${def.id}">
-        <label>控制模式
-          <select class="report-mode">
-            <option value="risk" ${draft.mode === 'risk' ? 'selected' : ''}>风险自适应</option>
-            <option value="fixed" ${draft.mode === 'fixed' ? 'selected' : ''}>固定上报</option>
-          </select>
-        </label>
-        <label>采样模式
-          <span class="control-value">自适应</span>
-        </label>
         <label>固定上报周期
-          <select class="report-period" ${draft.mode === 'risk' ? 'disabled' : ''}>
+          <select class="report-period">
             <option value="500" ${Number(draft.interval_ms) === 500 ? 'selected' : ''}>0.5 s</option>
             <option value="1000" ${Number(draft.interval_ms) === 1000 ? 'selected' : ''}>1 s</option>
             <option value="3000" ${Number(draft.interval_ms) === 3000 ? 'selected' : ''}>3 s</option>
@@ -132,11 +177,14 @@ function keyReading(row) {
 }
 
 function render(snapshot) {
-  const { status, nodes, readings, ports, configs = [], risks = [], channel = {}, server_time: serverTime } = snapshot;
+  const { status, nodes, readings, ports, configs = [], sampling = [], risks = [], inspection = null, channel = {}, server_time: serverTime } = snapshot;
+  renderInspection(inspection);
+  const inspectionMap=new Map((inspection?.nodes || []).map(item=>[item.node_id,item]));
   const now = new Date(serverTime).getTime();
   const latest = new Map(nodes.map((item) => [item.node_id, item]));
   const configMap = new Map(configs.map((item) => [item.node_id, item]));
   const riskMap = new Map(risks.map((item) => [item.node_id, item]));
+  const samplingMap = new Map(NODE_DEFS.map(def => [def.id, sampling.filter(item => item.node_id === def.id)]));
   const onlineNodes = nodes.filter((item) => isOnline(item, now));
   const avgRssi = onlineNodes.length ? onlineNodes.reduce((sum, item) => sum + Number(item.rssi_dbm || 0), 0) / onlineNodes.length : null;
 
@@ -155,13 +203,13 @@ function render(snapshot) {
   const nodeGrid = $('nodeGrid');
   const activeElement = document.activeElement;
   const periodSelectorOpen = activeElement && nodeGrid.contains(activeElement) &&
-    activeElement.matches('.report-period, .report-mode');
+    activeElement.matches('.report-period');
   // Replacing innerHTML destroys an open native <select>. Keep the node cards
   // mounted while a period selector has focus; the rest of the dashboard still
   // refreshes, and cards catch up as soon as the user leaves the selector.
   if (!periodSelectorOpen) {
     nodeGrid.innerHTML = NODE_DEFS.map((def) =>
-      nodeCard(def, latest.get(def.id), configMap.get(def.id), riskMap.get(def.id), now, Number(channel.packet_airtime_ms || 25.664))
+      nodeCard(def, latest.get(def.id), configMap.get(def.id), samplingMap.get(def.id), now, Number(channel.packet_airtime_ms || 25.664), riskMap.get(def.id), inspectionMap.get(def.id))
     ).join('');
   }
   $('lastRefresh').textContent = `刷新于 ${timeOnly(serverTime)}`;
@@ -234,8 +282,7 @@ $('nodeGrid').addEventListener('change', (event) => {
   const control = event.target.closest('.report-control');
   if (!control) return;
   const nodeId = Number(control.dataset.nodeId);
-  const mode = control.querySelector('.report-mode').value;
-  control.querySelector('.report-period').disabled = mode === 'risk';
+  const mode = 'fixed';
   configDrafts.set(nodeId, {
     mode,
     interval_ms: Number(control.querySelector('.report-period').value),
@@ -249,7 +296,7 @@ $('nodeGrid').addEventListener('click', async (event) => {
   const nodeId = Number(control.dataset.nodeId);
   const body = {
     node_id: nodeId,
-    mode: control.querySelector('.report-mode').value,
+    mode: 'fixed',
     interval_ms: Number(control.querySelector('.report-period').value),
   };
   button.disabled = true;
@@ -273,7 +320,18 @@ $('nodeGrid').addEventListener('click', async (event) => {
 
 render({
   status: { connected: false, connection_state: '正在启动本地服务', serial_port: null, last_error: null, received: 0, malformed: 0, output_file: null },
-  nodes: [], readings: [], configs: [], risks: [], channel: {}, ports: [], server_time: new Date().toISOString()
+  nodes: [], readings: [], configs: [], sampling: [], channel: {}, ports: [], server_time: new Date().toISOString()
 });
 refresh();
 setInterval(refresh, 1000);
+
+async function configureInspection(enabled) {
+  try {
+    const response=await fetch('/api/inspection/source',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({enabled,uav_url:$('inspectionUav').value.trim()})});
+    const result=await response.json();if(!response.ok)throw Error(result.error || '配置失败');
+    renderInspection(result);toast(enabled?'后台联动已开启':'已停用联动，并请求释放临时档位');
+  } catch(error) { toast(error.message); }
+}
+$('inspectionEnable')?.addEventListener('click',()=>configureInspection(true));
+$('inspectionDisable')?.addEventListener('click',()=>configureInspection(false));

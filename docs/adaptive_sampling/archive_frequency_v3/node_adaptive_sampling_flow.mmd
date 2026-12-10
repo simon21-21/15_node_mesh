@@ -1,0 +1,32 @@
+flowchart TD
+    boot[节点启动：1–15 共用 frequency_v3] --> schedule[各物理设备独立期限；RS485轮询到期设备]
+    schedule --> read[一次读取一个设备；单次Modbus仍同步等待]
+    read --> valid{读数有效？}
+    valid -- 否 --> fault[无效位/故障；不训练；仅学习设备加快读取]
+    valid -- 是 --> kind{设备类型}
+    kind -- 温湿度/水浸 --> fixed[固定1000ms；不参与学习]
+    kind -- 振动/SGF/倾角 --> calibrated{5秒预热及64条稳定样本已完成？}
+    calibrated -- 否 --> baseline[中位数/MAD；窗口不稳定则继续标定]
+    calibrated -- 是 --> settling{振动探测或切档稳定期？}
+    settling -- 是 --> skip[跳过模型训练；正常维护读取与状态]
+    settling -- 否 --> model[固定安装基准 + RLS时序预测]
+    model --> demand[基准偏离/预测误差/单步变化生成独立需求d]
+    demand --> poll[更新对应设备的ESP32读取间隔]
+    demand --> actuator{执行器}
+    actuator -- WTVB02 --> rate[综合学习需求和8倍确认频率；频带/探测/保持→SR十档→读回]
+    actuator -- SGF --> mode[高精度/标准/高速模式→读回；内部Hz未知]
+    actuator -- 倾角 --> tilt[仅更新轮询；内部采样接口未确认]
+    kind -- 有效振动频率 --> frequency[幅值门槛/当前频带/连续3次一致性确认]
+    frequency --> rate
+    fault --> cache[每设备最新值/有效位/数据年龄]
+    fixed --> cache
+    baseline --> cache
+    skip --> cache
+    poll --> cache
+    rate --> cache
+    mode --> cache
+    tilt --> cache
+    cache --> schedule
+    cache -. 独立LoRa任务 .-> report[按0.5/1/3s固定周期调度最新汇集值]
+    report --> gateway[网关/网页只显示及保存；采集状态约15s一次]
+    cache -. 独立显示任务 .-> eink[墨水屏约30s刷新]

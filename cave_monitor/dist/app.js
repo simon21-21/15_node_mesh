@@ -299,9 +299,30 @@ async function pollUav(){
  }
  uavLive.busy=false;
 }
+async function configureVisualInspection(enabled){
+ const message=$('uav-inspection-status');
+ try{
+  const response=await fetch('/api/inspection/source',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({enabled,uav_url:$('uav-url')?.value?.trim()||'http://100.78.101.166:8090'})});
+  const data=await response.json();if(!response.ok)throw Error(data.error||'网关联动服务不可用');
+  if(message)message.textContent=enabled?'后台联动已开启；关闭画面后继续监测':'后台联动停用，已请求释放临时档位';
+ }catch(error){if(message)message.textContent='病害联动配置失败：'+error.message;}
+}
+let lastInspectionPoll=0;
+async function pollVisualInspection(){
+ if(performance.now()-lastInspectionPoll<2000)return;lastInspectionPoll=performance.now();
+ try{
+  const response=await fetch('/api/inspection');if(!response.ok)return;
+  const info=await response.json();const message=$('uav-inspection-status');
+  const labels={waiting_ack:'等待节点确认',applied:'已接受加强监测',expired:'已结束',timeout:'确认超时',rejected:'节点拒绝',unconfirmed:'状态未刷新'};
+  if(message)message.textContent=(info.enabled?'联动开启 · ':'联动停用 · ')+info.message+
+   (info.nodes||[]).map(n=>' · N'+n.node_id+' '+(labels[n.status]||n.status)+' '+n.remaining_seconds+'s').join('');
+ }catch(error){/* A missing gateway cannot manufacture a successful node confirmation. */}
+}
 function connectUav(url){
  if(url&&$('uav-url'))$('uav-url').value=url;
  uavLive.enabled=true;uavLive.failures=0;
+ configureVisualInspection(true);
  if($('connect-uav')){$('connect-uav').textContent='断开无人机';$('connect-uav').classList.add('active');}
  if($('uav-live-hud'))$('uav-live-hud').hidden=false;
  pollUav();
@@ -383,6 +404,8 @@ function bind(){
  $('source-mode').onchange=e=>{if(e.target.value==='dataset'){enterDataset();return;}if(s.mode==='dataset'){s.nodes=s.beforeDataset.map(n=>({...n}));document.body.classList.remove('dataset-active','inspection-active');robotGroup.visible=true;routeGroup.visible=$('toggle-routes').checked;$('dataset-panel').hidden=true;document.querySelectorAll('[data-planner]').forEach(b=>b.disabled=false);$('record-demo').disabled=false;$('import-config').disabled=false;datasetSpatial=null;s.mode=e.target.value;buildFields();buildGrid();}s.mode=e.target.value;s.playing=false;s.connected=false;s.job++;$('live-settings').hidden=s.mode!=='live';if(s.mode==='demo')reset(false);else{clearEvidence();clearRoutes();s.routes=null;s.nodes.forEach(n=>{n.risk=s.mode==='live'?0:n.initialRisk;n.known=s.mode!=='live'})}sourceLabels();playIcon();summary();if(s.mode==='live')poll();if(s.mode==='manual')plan(true)};
  $('connect-live').onclick=poll;
  if($('connect-uav'))$('connect-uav').onclick=()=>uavLive.enabled?disconnectUav():connectUav();
+ if($('disable-uav-inspection'))$('disable-uav-inspection').onclick=()=>configureVisualInspection(false);
+ setTimeout(function updateInspection(){pollVisualInspection();setTimeout(updateInspection,2000);},2000);
  if($('clear-uav-trail'))$('clear-uav-trail').onclick=clearUavTrail;
  if($('uav-hud-capture'))$('uav-hud-capture').onclick=captureUavFrame;
  if($('uav-hud-toggle'))$('uav-hud-toggle').onclick=()=>{const body=$('uav-hud-body');if(!body)return;body.hidden=!body.hidden;$('uav-hud-toggle').textContent=body.hidden?'+':'−'};

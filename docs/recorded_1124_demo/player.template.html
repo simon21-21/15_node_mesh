@@ -1,0 +1,58 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>data/1124 实际录制回灌</title>
+<style>
+:root{--blue:#5689b3;--gold:#b2a06b;--ink:#23364a;--soft:#617185}*{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:14px/1.55 "Microsoft YaHei",sans-serif}main{max-width:1320px;margin:26px auto;padding:0 22px}h1{font-size:27px;margin:7px 0}h2{font-size:16px;margin:0 0 12px}.eyebrow{color:#537e9f;letter-spacing:2px;font-size:12px}.intro{color:var(--soft);margin:6px 0 20px}.panel{background:white;border:1px solid #dce4ec;border-radius:12px;padding:18px;margin:14px 0}.controls{display:flex;gap:14px;flex-wrap:wrap;align-items:end}label{display:block;color:var(--soft);font-size:12px}select,button{font:inherit;border:1px solid #c7d4df;border-radius:7px;padding:7px 10px;background:white;color:var(--ink);cursor:pointer}button.primary{background:#416f94;color:white;border-color:#416f94}.timeline{display:flex;align-items:center;gap:13px;margin-top:18px}input[type=range]{flex:1;accent-color:#5689b3}.time{min-width:115px;font-variant-numeric:tabular-nums}#sourceInfo{font-size:12px;color:var(--soft);margin-top:12px;overflow-wrap:anywhere}.legend{display:flex;gap:22px;color:var(--soft);font-size:12px}.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}.dot.gold{background:var(--gold)}.dot.blue{background:var(--blue)}canvas{display:block;width:100%;height:185px}.chart-label{font-size:12px;color:var(--soft);margin:10px 0 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.method{border-top:3px solid var(--gold)}.method.deep{border-top-color:var(--blue)}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.metric b{display:block;font-size:24px;line-height:1.3;font-weight:600;font-variant-numeric:tabular-nums}.metric span{font-size:11px;color:var(--soft)}.sub{font-size:12px;color:var(--soft);margin-top:13px}.values{width:100%;border-collapse:collapse;font-size:12px}.values td,.values th{text-align:right;padding:7px 12px;border-bottom:1px solid #e5ebf1}.values td:first-child,.values th:first-child{text-align:left}.foot{font-size:12px;color:var(--soft);padding:2px 0 20px}.source-panel{overflow:auto}button:focus-visible,select:focus-visible{outline:2px solid #5c94bd;outline-offset:2px}@media(max-width:760px){main{padding:0 12px;margin:16px auto}.grid{grid-template-columns:1fr}.metrics{gap:9px}.metric b{font-size:21px}h1{font-size:23px}.panel{padding:13px}}
+</style></head><body><main>
+<div class="eyebrow">真实录制 · C++ SIL</div><h1>固定阈值与深度学习的采集过程</h1>
+<p class="intro">用 data/1124 的实际记录回灌，观察两种策略何时加快、何时降低结果读取频率。</p>
+<section class="panel"><div class="controls">
+<div><label for="kind">测量输入</label><select id="kind"><option value="tilt">倾角 · 节点4</option><option value="vibration6">振动V/D · 节点4</option><option value="distance">距离 · 节点13</option></select></div>
+<div><label for="mode">回灌方式</label><select id="mode"><option value="zoh">帧间保持上一值</option><option value="record_ceiling">原记录限制</option></select></div>
+<div><label for="service">单次服务时间</label><select id="service"><option value="0">0 ms</option><option value="50">50 ms</option></select></div>
+<div><label for="phase">初始相位</label><select id="phase"><option value="0">0 ms</option><option value="250">250 ms</option><option value="500">500 ms</option><option value="750">750 ms</option></select></div>
+<div><label for="threshold">固定高阈值</label><select id="threshold"><option value="3.5">3.5</option></select></div>
+<div><label for="speed">播放速度</label><select id="speed"><option value="1">1×</option><option value="5">5×</option><option value="20" selected>20×</option><option value="50">50×</option></select></div>
+<button id="play" class="primary">播放</button><button id="reset">回到起点</button></div>
+<div class="timeline"><input id="slider" type="range" min="0" max="1" step="0.01" value="0" aria-label="回灌时间"><span id="time" class="time"></span></div><div id="sourceInfo"></div></section>
+<div class="grid"><section class="panel method"><h2>固定阈值</h2><div id="fixedMetrics" class="metrics"></div><div id="fixedState" class="sub"></div></section><section class="panel method deep"><h2>深度学习</h2><div id="deepMetrics" class="metrics"></div><div id="deepState" class="sub"></div></section></div>
+<section class="panel"><div class="legend"><span><i class="dot gold"></i>固定阈值</span><span><i class="dot blue"></i>深度学习</span></div>
+<div class="chart-label">共同参考分数 g(B) · 虚线0.2为高分判据</div><canvas id="referenceChart"></canvas>
+<div class="chart-label">控制器给出的下一次读取间隔 · ms</div><canvas id="intervalChart"></canvas>
+<div class="chart-label">实际虚拟读取时刻 · 每条短线代表一次读取</div><canvas id="readChart"></canvas></section>
+<section class="panel source-panel"><h2>虚拟传感器此刻可读的源记录</h2><table class="values"><thead><tr><th>特征 / 单位</th><th>唯一正常基准</th><th>尺度</th><th>源记录当前值</th><th>固定阈值最近读取</th><th>深度学习最近读取</th></tr></thead><tbody id="values"></tbody></table></section>
+<p class="foot">计数从留出测试窗口开始，启动历史已预热。高分来自冻结正常基准，不是故障标签；覆盖率按当前时刻已经出现的高分源行计算。重复访问同一记录不会补回缺失的物理波形。本页显示结果轮询间隔，未模拟内部ADC采样率、共享总线、配置稳定过程或真实功耗。</p>
+</main><script id="payload" type="application/json">__PAYLOAD__</script>
+<script id="app">
+(()=>{'use strict';
+const D=JSON.parse(document.getElementById('payload').textContent),$=id=>document.getElementById(id),colors=['#b2a06b','#5689b3'];
+$('threshold').innerHTML=(D.thresholds||[3.5]).map(v=>`<option value="${v}">${v}</option>`).join('');$('threshold').value=String(D.defaultThreshold||3.5);
+let c,runs,at=0,playing=false,lastFrame=null,stats=[];
+const fmt=(n,d=2)=>Number.isFinite(n)?n.toLocaleString('zh-CN',{maximumFractionDigits:d}):'—';
+function last(rows,t){let lo=0,hi=rows.length;while(lo<hi){const mid=(lo+hi)>>1;if(rows[mid][0]<=t)lo=mid+1;else hi=mid;}return lo-1;}
+function select(){c=D.cases[$('kind').value];const key=`${$('mode').value}:${$('service').value}:${$('phase').value}`,high=$('threshold').value;runs={...c.runs[key]};if(high!=='3.5')runs.fixed_threshold=c.thresholdRuns[high][key];at=0;playing=false;lastFrame=null;$('slider').max=c.duration;$('sourceInfo').textContent=`${c.recording} · 测试窗口 ${fmt(c.duration)} s · 读取范围 ${c.limits[0]}–${c.limits[1]} ms · 固定阈值 ${high} / ${(Number(high)*.6).toFixed(1)}`;paint();}
+function metrics(tr){const end=last(tr,at),visited=new Set(),eligible=new Set();let high=0,inferences=0,updates=0;
+for(let i=0;i<c.source.length;i++){const s=c.source[i];if(s[0]>=0&&s[0]<=at&&s[3]>=.2)eligible.add(i);}
+for(let i=0;i<=end;i++){const r=tr[i];visited.add(r[1]);if(c.source[r[1]][3]>=.2)high++;updates+=r[6];inferences+=r[7];}
+let captured=0;for(const i of visited)if(eligible.has(i))captured++;
+const n=end+1;return {reads:n,unique:visited.size,highShare:n?high/n:null,coverage:eligible.size?captured/eligible.size:null,duplicates:n?1-visited.size/n:null,inferences,updates,current:end>=0?tr[end]:null};}
+function card(target,state,s){const entries=[['读取次数',fmt(s.reads,0)],['不同源记录',fmt(s.unique,0)],['当前读取间隔',s.current?fmt(s.current[5],0)+' ms':'—'],['高分读取占比',s.highShare===null?'—':fmt(s.highShare*100)+'%'],['高分源行覆盖',s.coverage===null?'—':fmt(s.coverage*100)+'%'],['重复比例',s.duplicates===null?'—':fmt(s.duplicates*100)+'%']];
+$(target).innerHTML=entries.map(([label,value])=>`<div class="metric"><b>${value}</b><span>${label}</span></div>`).join('');$(state).textContent=s.current?`最近读取 t=${fmt(s.current[0])}s · 需求 d=${fmt(s.current[4],3)} · 推理 ${s.inferences} 次 · RLS更新 ${s.updates} 次`:'等待首次计分读取';}
+function setup(id,ymax,ticks){const canvas=$(id),rect=canvas.getBoundingClientRect(),ratio=window.devicePixelRatio||1;canvas.width=Math.round(rect.width*ratio);canvas.height=Math.round(rect.height*ratio);const ctx=canvas.getContext('2d');ctx.scale(ratio,ratio);const w=rect.width,h=rect.height,L=52,R=14,T=12,B=25;
+ctx.font='11px "Microsoft YaHei",sans-serif';ctx.lineWidth=1;ctx.strokeStyle='#e5ebf0';ctx.fillStyle='#66778a';
+const X=t=>L+(w-L-R)*t/c.duration,Y=y=>h-B-(h-B-T)*y/ymax;
+for(const y of ticks){ctx.beginPath();ctx.moveTo(L,Y(y));ctx.lineTo(w-R,Y(y));ctx.stroke();ctx.fillText(String(y),4,Y(y)+4);}
+for(let i=0;i<=5;i++){const t=c.duration*i/5;ctx.fillText(fmt(t,0),X(t)-9,h-7);}
+ctx.strokeStyle='#8c9caf';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(X(at),T);ctx.lineTo(X(at),h-B);ctx.stroke();ctx.setLineDash([]);return {ctx,X,Y,w,h,L,R,T,B};}
+function step(p,rows,xIndex,yIndex,color){const {ctx,X,Y}=p;ctx.strokeStyle=color;ctx.lineWidth=1.6;ctx.beginPath();let active=false,previous=0;
+for(const r of rows){const t=r[xIndex];if(t<0)continue;if(t>at)break;const y=r[yIndex];if(!active){ctx.moveTo(X(t),Y(y));active=true;}else{ctx.lineTo(X(t),Y(previous));ctx.lineTo(X(t),Y(y));}previous=y;}
+if(active)ctx.lineTo(X(at),Y(previous));ctx.stroke();}
+function paint(){stats=D.methods.map(m=>metrics(runs[m]));$('slider').value=at;$('time').textContent=`${fmt(at,1)} / ${fmt(c.duration,1)} s`;$('play').textContent=playing?'暂停':'播放';card('fixedMetrics','fixedState',stats[0]);card('deepMetrics','deepState',stats[1]);
+let p=setup('referenceChart',1,[0,.2,.5,1]);step(p,c.source.map(s=>[s[0],s[3]]),0,1,'#647f96');p.ctx.setLineDash([5,4]);p.ctx.strokeStyle='#a56c57';p.ctx.beginPath();p.ctx.moveTo(p.L,p.Y(.2));p.ctx.lineTo(p.w-p.R,p.Y(.2));p.ctx.stroke();
+p=setup('intervalChart',c.limits[1],[c.limits[0],Math.round((c.limits[0]+c.limits[1])/2),c.limits[1]]);D.methods.forEach((m,i)=>step(p,runs[m],0,5,colors[i]));
+p=setup('readChart',3,[1,2]);D.methods.forEach((m,i)=>{p.ctx.strokeStyle=colors[i];p.ctx.lineWidth=1;for(const r of runs[m]){if(r[0]>at)break;p.ctx.beginPath();p.ctx.moveTo(p.X(r[0]),p.Y(i+1)-9);p.ctx.lineTo(p.X(r[0]),p.Y(i+1)+9);p.ctx.stroke();}});
+const source=c.source[Math.max(0,last(c.source,at))];$('values').innerHTML=c.fields.map((name,i)=>{const values=[c.reference[i],c.scale[i],source[2][i],...stats.map(s=>s.current?c.source[s.current[1]][2][i]:NaN)];return '<tr><td>'+name+'</td>'+values.map(v=>'<td>'+fmt(v,4)+'</td>').join('')+'</tr>';}).join('');}
+$('play').onclick=()=>{if(at>=c.duration)at=0;playing=!playing;lastFrame=null;paint();};$('reset').onclick=()=>{at=0;playing=false;lastFrame=null;paint();};$('slider').oninput=()=>{at=Number($('slider').value);playing=false;paint();};for(const id of ['kind','mode','service','phase','threshold'])$(id).onchange=select;window.addEventListener('resize',paint);
+function frame(time){if(playing){if(lastFrame!==null)at=Math.min(c.duration,at+Math.min(.2,(time-lastFrame)/1000)*Number($('speed').value));lastFrame=time;if(at>=c.duration)playing=false;paint();}requestAnimationFrame(frame);}
+window.__RECORDED_DEMO__={setTime(t){at=Math.max(0,Math.min(c.duration,t));paint();},setThreshold(high){$('threshold').value=String(high);select();},setCase(kind,mode,service,phase){$('kind').value=kind;$('mode').value=mode;$('service').value=String(service);$('phase').value=String(phase);select();},snapshot(){return {kind:$('kind').value,mode:$('mode').value,service:Number($('service').value),phase:Number($('phase').value),high:Number($('threshold').value),time:at,duration:c.duration,stats};}};
+select();requestAnimationFrame(frame);
+})();
+</script></body></html>

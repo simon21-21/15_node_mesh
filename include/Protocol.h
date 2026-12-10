@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <Arduino.h>
 #include <cmath>
 #include <cstring>
@@ -14,11 +15,13 @@ enum class PacketType : uint8_t {
   ConfigSet = 3,
   ConfigAck = 4,
   RiskGearSet = 5,
-  RiskGearAck = 6
+  RiskGearAck = 6,
+  SamplingStatus = 7,
+  InspectionSet = 8, InspectionAck = 9, InspectionStatus = 10
 };
 // Adaptive remains reserved in the wire format so older configuration packets
 // can be rejected explicitly. ConfigSet accepts fixed reporting; RiskGearSet
-// separately overrides sampling and reporting together.
+// is retained only for explicit rejection. InspectionSet is a bounded external hint.
 enum class ReportMode : uint8_t { Adaptive = 0, Fixed = 1 };
 enum class ConfigStatus : uint8_t { Applied = 0, Invalid = 1 };
 enum class NodeKind : uint8_t {
@@ -115,10 +118,8 @@ struct ConfigAckPayload {
   uint16_t intervalMs;
 };
 
-// Runtime-only performance gear selected by the gateway risk analyzer. Unlike
-// ConfigSet, this controls both acquisition and reporting and is deliberately
-// not persisted: a normal fixed-report command returns the node to its local
-// adaptive sampling policy.
+// Legacy server-selected gear payloads retained only to reject older senders
+// explicitly. Acquisition is now exclusively controlled by node-local models.
 struct RiskGearSetPayload {
   uint8_t targetNode;
   uint16_t intervalMs;
@@ -130,7 +131,70 @@ struct RiskGearAckPayload {
   uint8_t status;
   uint16_t intervalMs;
 };
+
+// Temporary visual-inspection lease. No calibration or model state on wire.
+struct InspectionSetPayload {
+  uint8_t targetNode;
+  uint8_t sensorMask; // bits 0..2: vibration, distance, tilt (only present devices)
+  uint8_t demandPercent;
+  uint16_t durationSeconds; // 0=release, 1..120=volatile lease
+  uint16_t requestId;
+};
+struct InspectionAckPayload {
+  uint16_t requestId;
+  uint8_t status; // 0=accepted lease, 1=invalid, 2=busy; actual settings via SCTRL
+  uint16_t remainingSeconds;
+  uint8_t sensorMask;
+  uint8_t demandPercent;
+};
+struct InspectionStatusPayload {
+  uint32_t uptimeMs;
+  uint16_t requestId;
+  uint16_t remainingSeconds;
+  uint8_t sensorMask;
+  uint8_t demandPercent;
+};
+
+enum SamplingFlags : uint8_t {
+  SAMPLE_PRESENT = 1, SAMPLE_TRAINED = 2, SAMPLE_INTERNAL = 4,
+  SAMPLE_CONFIG_VERIFIED = 8, SAMPLE_FAULT = 16, SAMPLE_BAND_LIMITED = 32,
+  SAMPLE_SETTLING = 64, SAMPLE_MEASUREMENT_MODE = 128,
+  // Bit 128 is interpreted by sensor id: SGF mode (1), tilt filter (2).
+  SAMPLE_FILTER_BANDWIDTH = 128
+};
+constexpr uint8_t SAMPLING_SENSOR_COUNT = 5; // vibration,distance,tilt,T/H,leak
+constexpr uint8_t SAMPLING_SETTING_FIXED_POLL = 254; // T/H and leak, no learner
+struct SensorSamplingState {
+  uint32_t requestedMilliHz;
+  uint16_t appliedHz; // internal rate only; 0 means unknown/not configurable
+  uint16_t pollMs;
+  uint16_t ageMs; // 65535 = no valid sample or older than 65 s
+  uint16_t learnedSamples;
+  uint8_t riskPercent; // novelty score; NOT a calibrated danger probability
+  uint8_t flags;
+};
+struct SamplingStatusPayload {
+  uint32_t uptimeMs;
+  uint8_t vibrationMode; // WTVB02 MODE, 255 unknown
+  SensorSamplingState sensors[SAMPLING_SENSOR_COUNT];
+  // Appended to the original 75-byte status prefix. Not an Hz value:
+  // WTVB02 SR code, SGF mode, or HWT BANDWIDTH code (sensor 2);
+  // 254 fixed polling, 255 unverified/unavailable. appliedHz remains internal SR.
+  uint8_t appliedSettings[SAMPLING_SENSOR_COUNT];
+};
 #pragma pack(pop)
+constexpr size_t SAMPLING_STATUS_V1_SIZE = 75;
+static_assert(sizeof(SamplingStatusPayload) == 80, "sampling status wire size changed");
+static_assert(offsetof(SamplingStatusPayload,appliedSettings) == SAMPLING_STATUS_V1_SIZE,
+              "preserve legacy sampling status prefix");
+
+inline bool decodeSamplingStatus(const uint8_t* bytes,size_t length,SamplingStatusPayload& out) {
+  if (!bytes || (length != SAMPLING_STATUS_V1_SIZE && length != sizeof(out))) return false;
+  out = {};
+  memset(out.appliedSettings,255,sizeof(out.appliedSettings));
+  memcpy(&out,bytes,length);
+  return true;
+}
 
 static_assert(sizeof(CompactSensorPayload) == 38,
               "unexpected compact sensor payload size");

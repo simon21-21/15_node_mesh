@@ -31,10 +31,17 @@ class SensorDrivers {
   explicit SensorDrivers(ModbusRtuMaster& bus) : bus_(bus) {}
   bool readWtvb01(uint8_t address, VibrationReading& out, uint32_t timeoutMs);
   bool readWtvb02(uint8_t address, VibrationReading& out, uint32_t timeoutMs);
+  bool readWtvb02Sampling(uint8_t address, uint8_t& sr, uint8_t& mode,
+                          uint32_t timeoutMs);
+  bool setWtvb02Sampling(uint8_t address, uint8_t sr, uint32_t timeoutMs);
   const char* lastVibrationError() const { return vibrationError_; }
   bool readSgfDistance(uint8_t address, float& distanceMm, uint32_t timeoutMs);
+  bool readSgfMode(uint8_t address, uint8_t& mode, uint32_t timeoutMs);
+  bool setSgfMode(uint8_t address, uint8_t mode, uint32_t timeoutMs);
   bool readHwt901B485(uint8_t address, InclinationReading& out,
                       uint32_t timeoutMs);
+  bool readHwt901B485Bandwidth(uint8_t address,uint8_t& code,uint32_t timeoutMs);
+  bool setHwt901B485Bandwidth(uint8_t address,uint8_t code,uint32_t timeoutMs);
   bool readFst1002001(uint8_t address, TemperatureHumidityReading& out,
                       uint32_t timeoutMs);
   bool readFst1002113A(uint8_t address, WaterLeakReading& out,

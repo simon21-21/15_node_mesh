@@ -186,14 +186,16 @@ size_t ModbusRtuMaster::receiveFixedFrame(uint8_t slave, uint8_t function,
           discardFirst(stream, streamLength);
         }
         if (streamLength < 2) break;
-        if (stream[1] != function) {
+        const bool exception = stream[1] == static_cast<uint8_t>(function | 0x80);
+        if (stream[1] != function && !exception) {
           discardFirst(stream, streamLength);
           continue;
         }
-        if (streamLength < expectedLength) break;
-        if (frameCrcOk(stream, expectedLength, &ModbusRtuMaster::crc16)) {
-          memcpy(response, stream, expectedLength);
-          return expectedLength;
+        const size_t frameLength = exception ? 5 : expectedLength;
+        if (streamLength < frameLength) break;
+        if (frameCrcOk(stream, frameLength, &ModbusRtuMaster::crc16)) {
+          memcpy(response, stream, frameLength);
+          return frameLength;
         }
         discardFirst(stream, streamLength);
       }
@@ -277,6 +279,38 @@ bool ModbusRtuMaster::writeSingleRegister(uint8_t slave, uint16_t reg,
       sizeof(response), timeoutMs);
   if (length != 8 || memcmp(request, response, 6) != 0) {
     setError("write echo mismatch");
+    return false;
+  }
+  setError("OK");
+  return true;
+}
+
+bool ModbusRtuMaster::writeMultipleRegisters(uint8_t slave, uint16_t start,
+    uint16_t count, const uint16_t* values, uint32_t timeoutMs) {
+  if (!values || count == 0 || count > 32) {
+    setError("invalid write arguments");
+    return false;
+  }
+  uint8_t request[73] = {slave,0x10,static_cast<uint8_t>(start >> 8),
+      static_cast<uint8_t>(start),static_cast<uint8_t>(count >> 8),
+      static_cast<uint8_t>(count),static_cast<uint8_t>(count*2)};
+  for (uint16_t i=0;i<count;++i) {
+    request[7+2*i] = static_cast<uint8_t>(values[i] >> 8);
+    request[8+2*i] = static_cast<uint8_t>(values[i]);
+  }
+  const size_t length = 9+2*count;
+  const uint16_t crc = crc16(request,length-2);
+  request[length-2] = static_cast<uint8_t>(crc);
+  request[length-1] = static_cast<uint8_t>(crc >> 8);
+  sendRequest(request,length);
+  uint8_t response[16]{};
+  const size_t received = receiveFixedFrame(slave,0x10,8,response,sizeof(response),timeoutMs);
+  if (received == 5 && response[1] == 0x90) {
+    setError("Modbus write exception");
+    return false;
+  }
+  if (received != 8 || memcmp(request,response,6) != 0) {
+    setError("write response mismatch");
     return false;
   }
   setError("OK");

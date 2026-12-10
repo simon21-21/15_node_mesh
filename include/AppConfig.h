@@ -21,10 +21,26 @@
 #define RF_TX_POWER_DBM 13
 #endif
 
-// All deployed vibration devices are WTVB02 V260406: 0.01 mm/s and 0.1 Hz.
+// WTVB01 V260508 / WTVB02 V260406: velocity 0.01 mm/s, frequency 0.1 Hz.
 // Override ONLY for an individually verified old sensor with integer units.
 #ifndef WTVB_LEGACY_UNITS
 #define WTVB_LEGACY_UNITS 0
+#endif
+
+// Set the frequency band for the experiment when known. Both zero uses a
+// continuously confirmed band plus periodic high-band exploration.
+#ifndef WTVB_TARGET_BAND_LOW_HZ
+#define WTVB_TARGET_BAND_LOW_HZ 0.0f
+#endif
+#ifndef WTVB_TARGET_BAND_HIGH_HZ
+#define WTVB_TARGET_BAND_HIGH_HZ 0.0f
+#endif
+#ifndef WTVB_REFERENCE_SR
+#define WTVB_REFERENCE_SR 5
+#endif
+
+#ifndef HWT_BANDWIDTH_AUTOCONTROL
+#define HWT_BANDWIDTH_AUTOCONTROL 1
 #endif
 
 // These may be overridden per PlatformIO environment with -D... build flags.
@@ -48,8 +64,58 @@
 #endif
 
 namespace Config {
+constexpr const char* ACQUISITION_VERSION = "monitor_v7_deep_tcn_attention";
 constexpr bool WTVB_LEGACY_FORMAT = WTVB_LEGACY_UNITS != 0;
 constexpr uint32_t WTVB_RANGE_REFRESH_MS = 30000;
+constexpr uint32_t SAMPLING_STATUS_INTERVAL_MS = 15000;
+constexpr uint32_t WTVB_RATE_HOLD_MS = 15000;
+constexpr float WTVB_SAMPLES_PER_CYCLE = 8.0f;
+constexpr uint32_t WTVB_BAND_SCAN_INTERVAL_MS = 30000;
+constexpr uint32_t WTVB_BAND_SCAN_DURATION_MS = 3000;
+constexpr uint32_t WTVB_PROBE_MAX_MS = 8000;
+constexpr uint32_t WTVB_BASELINE_TRUST_MS = 60000;
+constexpr uint8_t WTVB_FALLBACK_SR = 5;
+constexpr uint8_t WTVB_REFERENCE_CODE = WTVB_REFERENCE_SR;
+constexpr uint32_t WTVB_RATE_SETTLE_MS = 1000;
+constexpr uint8_t WTVB_BAND_SCAN_SR = 2; // 8000 Hz, nominal passband 32..4000 Hz
+constexpr uint8_t WTVB_LOW_BAND_SCAN_SR = WTVB_FALLBACK_SR;
+static_assert(WTVB_SAMPLES_PER_CYCLE > 2 && WTVB_BAND_SCAN_SR < 10 && WTVB_LOW_BAND_SCAN_SR < 10 &&
+    WTVB_BAND_SCAN_DURATION_MS >= WTVB_RATE_SETTLE_MS + 1500 &&
+    WTVB_BAND_SCAN_INTERVAL_MS > WTVB_BAND_SCAN_DURATION_MS &&
+    WTVB_PROBE_MAX_MS >= WTVB_BAND_SCAN_DURATION_MS && WTVB_FALLBACK_SR < 10 && WTVB_REFERENCE_CODE < 10,
+    "invalid WTVB frequency tracking/probe settings");
+constexpr uint32_t SGF_MODE_HOLD_MS = 30000;
+constexpr uint16_t TEMP_HUM_READ_INTERVAL_MS = 1000;
+constexpr uint16_t LEAK_READ_INTERVAL_MS = 1000;
+constexpr bool HWT_ADAPTIVE_BANDWIDTH = HWT_BANDWIDTH_AUTOCONTROL != 0;
+constexpr uint32_t HWT_BANDWIDTH_UP_HOLD_MS = 3000;
+constexpr uint32_t HWT_BANDWIDTH_DOWN_HOLD_MS = 60000;
+constexpr uint32_t HWT_BANDWIDTH_SETTLE_MS = 1000;
+constexpr uint32_t HWT_REFERENCE_INTERVAL_MS = 30000;
+constexpr uint32_t HWT_BASELINE_TRUST_MS = 60000;
+constexpr uint32_t HWT_CONFIG_RETRY_MS = 5000;
+static_assert(HWT_BANDWIDTH_DOWN_HOLD_MS >= HWT_BANDWIDTH_UP_HOLD_MS &&
+    HWT_REFERENCE_INTERVAL_MS > HWT_BANDWIDTH_SETTLE_MS,
+    "invalid HWT bandwidth timing");
+static_assert(TEMP_HUM_READ_INTERVAL_MS >= 200,
+              "FST100-2001 polling must allow at least 200 ms");
+// Requested per-device polling limits: vibration, distance, tilt, T/H, leak.
+// Internal sensor clocks are separate; shared-bus latency is additional.
+constexpr uint16_t ACQUISITION_POLL_MIN_MS[5] = {
+    250,100,50,TEMP_HUM_READ_INTERVAL_MS,LEAK_READ_INTERVAL_MS};
+constexpr uint16_t ACQUISITION_POLL_MAX_MS[5] = {
+    1000,3000,3000,TEMP_HUM_READ_INTERVAL_MS,LEAK_READ_INTERVAL_MS};
+static_assert(ACQUISITION_POLL_MIN_MS[0] > 0 && ACQUISITION_POLL_MIN_MS[0] <= ACQUISITION_POLL_MAX_MS[0] && ACQUISITION_POLL_MAX_MS[0] <= 3000 &&
+    ACQUISITION_POLL_MIN_MS[1] > 0 && ACQUISITION_POLL_MIN_MS[1] <= ACQUISITION_POLL_MAX_MS[1] && ACQUISITION_POLL_MAX_MS[1] <= 3000 &&
+    ACQUISITION_POLL_MIN_MS[2] > 0 && ACQUISITION_POLL_MIN_MS[2] <= ACQUISITION_POLL_MAX_MS[2] && ACQUISITION_POLL_MAX_MS[2] <= 3000 &&
+    ACQUISITION_POLL_MIN_MS[3] > 0 && ACQUISITION_POLL_MIN_MS[3] <= ACQUISITION_POLL_MAX_MS[3] && ACQUISITION_POLL_MAX_MS[3] <= 3000 &&
+    ACQUISITION_POLL_MIN_MS[4] > 0 && ACQUISITION_POLL_MIN_MS[4] <= ACQUISITION_POLL_MAX_MS[4] && ACQUISITION_POLL_MAX_MS[4] <= 3000,
+    "per-device requested polling intervals must be positive, ordered and <= 3 seconds");
+constexpr float WTVB_BAND_LOW_HZ = WTVB_TARGET_BAND_LOW_HZ;
+constexpr float WTVB_BAND_HIGH_HZ = WTVB_TARGET_BAND_HIGH_HZ;
+static_assert((WTVB_BAND_LOW_HZ == 0 && WTVB_BAND_HIGH_HZ == 0) ||
+    (WTVB_BAND_LOW_HZ > 0 && WTVB_BAND_HIGH_HZ >= WTVB_BAND_LOW_HZ &&
+     WTVB_BAND_HIGH_HZ <= 16000), "set both WTVB target-band limits correctly");
 constexpr uint16_t MESH_NETWORK_ID = 0x62A1;
 constexpr uint8_t GATEWAY_ID = 240;
 constexpr uint8_t BROADCAST_ID = 0xFF;
@@ -75,9 +141,9 @@ constexpr uint8_t MAX_ROUTE_HOPS = 4;
 constexpr uint16_t RELAY_JITTER_MIN_MS = 8;
 constexpr uint16_t RELAY_JITTER_MAX_MS = 35;
 
-// Acquisition adapts independently among 0.5/1/3 s. Reporting always stays at
-// the dashboard-selected fixed period. Sensor I/O, radio, and E-Ink run in
-// separate tasks so slow Modbus/display operations do not shift radio deadlines.
+// Legacy aggregate sample constants are retained for old build definitions;
+// active per-device polling uses ACQUISITION_POLL_* above. These three gears
+// apply ONLY to reporting; WTVB02 SR has ten distinct hardware rates.
 constexpr uint32_t SAMPLE_INTERVAL_MIN_MS = SENSOR_SAMPLE_MIN_MS;
 constexpr uint32_t SAMPLE_INTERVAL_DEFAULT_MS = SENSOR_SAMPLE_DEFAULT_MS;
 constexpr uint32_t SAMPLE_INTERVAL_MAX_MS = SENSOR_SAMPLE_MAX_MS;
@@ -90,7 +156,7 @@ constexpr uint8_t REPORT_INTERVAL_GEAR_COUNT =
     sizeof(REPORT_INTERVAL_GEARS_MS) / sizeof(REPORT_INTERVAL_GEARS_MS[0]);
 constexpr uint8_t REPORT_INTERVAL_DEFAULT_GEAR = 1;
 
-// Significant-change thresholds used to select the fast rate.
+// Legacy physical thresholds, unused by the online learning controller.
 constexpr float CHANGE_ACCELERATION_G = 0.02f;
 constexpr float CHANGE_VELOCITY_MM_S = 0.5f;
 constexpr float CHANGE_DISPLACEMENT_UM = 5.0f;
@@ -130,8 +196,7 @@ constexpr bool RS485_AUTO_DIRECTION = true;
 // Each sensor node has its own local RS485 bus, so these addresses may be reused
 // on different nodes. They only need to be unique within one node.
 constexpr uint8_t WTVB_ADDRESS = 0x50;
-// All 15 sensor nodes use WTVB02. Its Modbus address is 0x50,
-// but the separate name makes the hardware mapping explicit.
+// All 15 nodes use WTVB02. Keep the alias for old build environment names.
 constexpr uint8_t WTVB02_ADDRESS = 0x50;
 constexpr uint8_t SGF_ADDRESS = 0x01;
 // On vibration + HWT901B-485 nodes, change HWT901B from 0x50 to 0x51 because

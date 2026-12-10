@@ -2,6 +2,34 @@
 #include "AppConfig.h"
 #include <cstdio>
 
+bool SensorDrivers::readWtvb02Sampling(uint8_t address, uint8_t& sr,
+                                      uint8_t& mode, uint32_t timeoutMs) {
+  uint16_t rawRate = 0, rawMode = 0;
+  sr = mode = 255;
+  if (!bus_.readHoldingRegisters(address, 0x29, 1, &rawRate, timeoutMs)) return false;
+  delay(5);
+  if (!bus_.readHoldingRegisters(address, 0x07, 1, &rawMode, timeoutMs)) return false;
+  delay(5);
+  if (rawRate > 9 || rawMode > 2) return false;
+  sr = static_cast<uint8_t>(rawRate);
+  mode = static_cast<uint8_t>(rawMode);
+  return true;
+}
+
+bool SensorDrivers::setWtvb02Sampling(uint8_t address, uint8_t sr,
+                                     uint32_t timeoutMs) {
+  if (Config::WTVB_LEGACY_FORMAT || sr > 9) return false;
+  if (!bus_.writeSingleRegister(address, 0x69, 0xB588, timeoutMs)) return false;
+  delay(5);
+  if (!bus_.writeSingleRegister(address, 0x29, sr, timeoutMs)) return false;
+  delay(5);
+  uint16_t actual = 255;
+  if (!bus_.readHoldingRegisters(address, 0x29, 1, &actual, timeoutMs)) return false;
+  delay(5);
+  // Intentionally no SAVE (0x00) on adaptive changes: avoid Flash wear.
+  return actual == sr;
+}
+
 bool SensorDrivers::readWtvb01(uint8_t address, VibrationReading& out,
                                uint32_t timeoutMs) {
   return readWtvbRegisters(address, out, timeoutMs, false);
@@ -62,15 +90,34 @@ bool SensorDrivers::readWtvbRegisters(uint8_t address, VibrationReading& out,
   return true;
 }
 
+bool SensorDrivers::readSgfMode(uint8_t address, uint8_t& mode, uint32_t timeoutMs) {
+  mode = 255;
+  uint16_t raw = 255;
+  if (!bus_.readInputRegisters(address,0x0001,1,&raw,timeoutMs) || raw > 2) return false;
+  mode = static_cast<uint8_t>(raw);
+  return true;
+}
+
+bool SensorDrivers::setSgfMode(uint8_t address, uint8_t mode, uint32_t timeoutMs) {
+  if (mode > 2) return false;
+  const uint16_t raw = mode; // 0 high precision, 1 standard, 2 high speed
+  // The SGF manual requires function 0x10 even for this single register.
+  if (!bus_.writeMultipleRegisters(address,0x0001,1,&raw,timeoutMs)) return false;
+  delay(200); // allow a full stated measurement-response interval before readback
+  uint8_t actual = 255;
+  return readSgfMode(address,actual,timeoutMs) && actual == mode;
+}
+
 bool SensorDrivers::readSgfDistance(uint8_t address, float& distanceMm,
                                     uint32_t timeoutMs) {
-  // SGF: function 0x04, input register 0x0000, 2 registers; value is micrometres.
+  // SGF: function 0x04, input register 0x0000, 2 registers. The supplied manual
+  // example uses um, but the installed device was verified: 1.5 m -> raw 1500.
   uint16_t r[2]{};
   if (!bus_.readInputRegisters(address, 0x0000, 2, r, timeoutMs)) return false;
-  const uint32_t micrometres = (static_cast<uint32_t>(r[0]) << 16) | r[1];
+  const uint32_t rawDistance = (static_cast<uint32_t>(r[0]) << 16) | r[1];
   // Field calibration used by the current installation: keep the raw 32-bit
   // SGF value in the payload's distanceMm field; E-Ink divides by 1000 to m.
-  distanceMm = static_cast<float>(micrometres);
+  distanceMm = static_cast<float>(rawDistance);
   return true;
 }
 
@@ -84,6 +131,30 @@ bool SensorDrivers::readHwt901B485(uint8_t address, InclinationReading& out,
   out.pitchDeg = signedReg(r[10]) / 32768.0f * 180.0f;
   out.yawDeg = signedReg(r[11]) / 32768.0f * 180.0f;
   return true;
+}
+
+bool SensorDrivers::readHwt901B485Bandwidth(uint8_t address,uint8_t& code,
+                                           uint32_t timeoutMs) {
+  code=255;
+  uint16_t actual=255;
+  if (!bus_.readHoldingRegisters(address,0x1F,1,&actual,timeoutMs) || actual > 6)
+    return false;
+  code=static_cast<uint8_t>(actual);
+  return true;
+}
+
+bool SensorDrivers::setHwt901B485Bandwidth(uint8_t address,uint8_t code,
+                                          uint32_t timeoutMs) {
+  if (code > 6) return false;
+  if (!bus_.writeSingleRegister(address,0x69,0xB588,timeoutMs)) return false;
+  delay(5);
+  if (!bus_.writeSingleRegister(address,0x1F,code,timeoutMs)) return false;
+  delay(5);
+  uint8_t actual=255;
+  const bool ok=readHwt901B485Bandwidth(address,actual,timeoutMs) && actual == code;
+  delay(5);
+  // Runtime change only: never SAVE, reset angle, recalibrate, or change address.
+  return ok;
 }
 
 

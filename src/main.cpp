@@ -9,6 +9,8 @@
 #include "ModbusRtuMaster.h"
 #include "Protocol.h"
 #include "SensorDrivers.h"
+#include "AdaptiveAcquisition.h"
+#include "LearningStateStore.h"
 
 #if !defined(APP_NODE_DISTANCE) && !defined(APP_NODE_INCLINOMETER) && \
     !defined(APP_NODE_ENVIRONMENT) && !defined(APP_NODE_TEMPHUM) && \
@@ -35,15 +37,6 @@ static bool validReportInterval(uint16_t intervalMs) {
 
 static bool sequenceNewer(uint16_t candidate, uint16_t current) {
   return static_cast<int16_t>(candidate - current) > 0;
-}
-
-static void copyVibration(const VibrationReading& v, Protocol::SensorPayload& p) {
-  p.reserved = v.displacementCentiUm ? Protocol::PAYLOAD_DISPLACEMENT_CENTI_UM : 0;
-  memcpy(p.accelerationG, v.accelerationG, sizeof(p.accelerationG));
-  memcpy(p.velocityMmS, v.velocityMmS, sizeof(p.velocityMmS));
-  memcpy(p.displacementUm, v.displacementUm, sizeof(p.displacementUm));
-  memcpy(p.frequencyHz, v.frequencyHz, sizeof(p.frequencyHz));
-  p.sensorTemperatureC = v.temperatureC;
 }
 
 #if defined(APP_NODE_DISTANCE) || defined(APP_NODE_INCLINOMETER) || \
@@ -78,23 +71,28 @@ struct NodeRuntimeState {
   Protocol::SensorPayload latest{};
   bool haveSample = false;
   uint16_t reportIntervalMs = 1000;
-  uint16_t sampleIntervalMs = 1000;
-  uint8_t adaptiveSampleGear = Config::REPORT_INTERVAL_DEFAULT_GEAR;
-  bool remoteRiskGearActive = false;
-  bool immediateReportRequested = false;
-  uint32_t scheduleRevision = 0;
+  Protocol::SamplingStatusPayload sampling{};
   uint32_t sampleRevision = 0;
+  bool inspectionPending=false,inspectionAckReady=false;
+  Protocol::InspectionSetPayload inspectionRequest{};
+  Protocol::InspectionAckPayload inspectionAck{};
+  Protocol::InspectionStatusPayload inspection{};
   char vibrationError[32] = "--";
   char auxiliaryError[32] = "--";
   char thirdError[32] = "--";
 };
 static NodeRuntimeState gNodeState;
+// Keep measurement sequence gaps meaningful when adding periodic status packets.
+static uint16_t gDataSequence = 0;
+static AdaptiveAcquisition gAcquisition(gSensors);
+static LearningStateStore gLearningStore;
 static portMUX_TYPE gNodeStateMux = portMUX_INITIALIZER_UNLOCKED;
 static Preferences gPreferences;
 
 static uint16_t activeReportInterval() {
   portENTER_CRITICAL(&gNodeStateMux);
-  const uint16_t interval = gNodeState.reportIntervalMs;
+  const uint16_t interval = gNodeState.inspection.remainingSeconds ?
+      std::min<uint16_t>(500,gNodeState.reportIntervalMs) : gNodeState.reportIntervalMs;
   portEXIT_CRITICAL(&gNodeStateMux);
   return interval;
 }
@@ -159,12 +157,10 @@ static void applyConfig(const Protocol::ConfigSetPayload& config) {
   }
 
   portENTER_CRITICAL(&gNodeStateMux);
-  gNodeState.remoteRiskGearActive = false;
   gNodeState.reportIntervalMs = config.intervalMs;
-  ++gNodeState.scheduleRevision;
   portEXIT_CRITICAL(&gNodeStateMux);
   gPreferences.putUShort("period", config.intervalMs);
-  Serial.printf("CONFIG,APPLIED,sampling=adaptive,report=fixed,interval_ms=%u,request=%u\n",
+  Serial.printf("CONFIG,APPLIED,sampling=node_learning,report=fixed,interval_ms=%u,request=%u\n",
                 config.intervalMs, config.requestId);
   sendConfigAck(config.requestId, mode, config.intervalMs,
                 Protocol::ConfigStatus::Applied);
@@ -185,26 +181,30 @@ static void sendRiskGearAck(uint16_t requestId, uint16_t intervalMs,
 }
 
 static void applyRiskGear(const Protocol::RiskGearSetPayload& gear) {
-  if (!validReportInterval(gear.intervalMs)) {
-    sendRiskGearAck(gear.requestId, gear.intervalMs, Protocol::ConfigStatus::Invalid);
-    return;
-  }
-  uint8_t sampleGear = 0;
-  while (sampleGear + 1 < Config::REPORT_INTERVAL_GEAR_COUNT &&
-         Config::REPORT_INTERVAL_GEARS_MS[sampleGear] != gear.intervalMs) {
-    ++sampleGear;
+  // Sampling belongs exclusively to the node's independent learned controllers.
+  sendRiskGearAck(gear.requestId, gear.intervalMs, Protocol::ConfigStatus::Invalid);
+}
+
+static void sendInspectionAck(const Protocol::InspectionAckPayload& ack) {
+  uint8_t bytes[Config::MAX_PACKET_BYTES]{};
+  const uint8_t hop=routeIsValid(millis()) ? gRoute.parent : Config::GATEWAY_ID;
+  const size_t n=Protocol::makePacket(bytes,sizeof(bytes),Protocol::PacketType::InspectionAck,
+      NODE_ID,hop,++gSequence,Config::MESH_INITIAL_TTL,&ack,sizeof(ack));
+  if(n) gRadioOk=gMesh.send(bytes,n);
+}
+
+static void queueInspection(const Protocol::InspectionSetPayload& request) {
+  Protocol::InspectionAckPayload ack{};ack.requestId=request.requestId;
+  ack.sensorMask=request.sensorMask;ack.demandPercent=request.demandPercent;
+  ack.status=1;
+  if(!Learning::InspectionLease::valid(request.sensorMask,request.demandPercent,request.durationSeconds)) {
+    sendInspectionAck(ack);return;
   }
   portENTER_CRITICAL(&gNodeStateMux);
-  gNodeState.remoteRiskGearActive = true;
-  gNodeState.adaptiveSampleGear = sampleGear;
-  gNodeState.sampleIntervalMs = gear.intervalMs;
-  gNodeState.reportIntervalMs = gear.intervalMs;
-  gNodeState.immediateReportRequested = true;
-  ++gNodeState.scheduleRevision;
+  const bool busy=gNodeState.inspectionPending || gNodeState.inspectionAckReady;
+  if(!busy) { gNodeState.inspectionRequest=request;gNodeState.inspectionPending=true; }
   portEXIT_CRITICAL(&gNodeStateMux);
-  Serial.printf("RISKGEAR,APPLIED,sample_ms=%u,report_ms=%u,request=%u\n",
-                gear.intervalMs, gear.intervalMs, gear.requestId);
-  sendRiskGearAck(gear.requestId, gear.intervalMs, Protocol::ConfigStatus::Applied);
+  if(busy) { ack.status=2;sendInspectionAck(ack); }
 }
 
 static void processNodeTraffic() {
@@ -214,6 +214,14 @@ static void processNodeTraffic() {
     memcpy(&h, packet.bytes, sizeof(h));
     if (h.type == static_cast<uint8_t>(Protocol::PacketType::Beacon)) {
       handleBeacon(packet, h);
+      continue;
+    }
+    if(h.type==static_cast<uint8_t>(Protocol::PacketType::InspectionSet) &&
+       h.origin==Config::GATEWAY_ID && h.nextHop==Config::BROADCAST_ID &&
+       h.payloadLength==sizeof(Protocol::InspectionSetPayload) && markDataNew(h.origin,h.type,h.sequence)) {
+      Protocol::InspectionSetPayload request{};memcpy(&request,packet.bytes+sizeof(h),sizeof(request));
+      if(h.ttl>0) gMesh.relay(packet,NODE_ID,Config::BROADCAST_ID);
+      if(request.targetNode==NODE_ID) queueInspection(request);
       continue;
     }
     if (h.type == static_cast<uint8_t>(Protocol::PacketType::ConfigSet) &&
@@ -238,7 +246,10 @@ static void processNodeTraffic() {
     }
     if ((h.type != static_cast<uint8_t>(Protocol::PacketType::Data) &&
          h.type != static_cast<uint8_t>(Protocol::PacketType::ConfigAck) &&
-         h.type != static_cast<uint8_t>(Protocol::PacketType::RiskGearAck)) ||
+         h.type != static_cast<uint8_t>(Protocol::PacketType::RiskGearAck) &&
+         h.type != static_cast<uint8_t>(Protocol::PacketType::InspectionAck) &&
+         h.type != static_cast<uint8_t>(Protocol::PacketType::InspectionStatus) &&
+         h.type != static_cast<uint8_t>(Protocol::PacketType::SamplingStatus)) ||
         h.origin == NODE_ID || h.nextHop != NODE_ID ||
         !markDataNew(h.origin, h.type, h.sequence)) {
       continue;
@@ -264,7 +275,7 @@ static void sendPayload(const Protocol::SensorPayload& payload) {
       (compact.validMask & Protocol::SENSOR_VALID_MASK) |
       ((gear & 0x03) << Protocol::REPORT_GEAR_SHIFT));
   const size_t length = Protocol::makePacket(packet, sizeof(packet),
-      Protocol::PacketType::Data, NODE_ID, nextHop, ++gSequence,
+      Protocol::PacketType::Data, NODE_ID, nextHop, ++gDataSequence,
       Config::MESH_INITIAL_TTL, &compact, sizeof(compact));
   for (uint8_t i = 0; i < Config::TX_REPEAT_COUNT; ++i) {
     if (length) gRadioOk = gMesh.send(packet, length);
@@ -274,343 +285,59 @@ static void sendPayload(const Protocol::SensorPayload& payload) {
   }
 }
 
-static uint8_t expectedValidMask(uint8_t nodeKind) {
-  using namespace Protocol;
-  switch (static_cast<NodeKind>(nodeKind)) {
-    case NodeKind::Distance:
-      return VALID_VIBRATION | VALID_DISTANCE;
-    case NodeKind::Inclinometer:
-      return VALID_VIBRATION | VALID_INCLINATION;
-    case NodeKind::Environment:
-      return VALID_VIBRATION | VALID_ENV_TEMPERATURE |
-             VALID_ENV_HUMIDITY | VALID_WATER_LEAK;
-    case NodeKind::TempHum:
-      return VALID_VIBRATION | VALID_ENV_TEMPERATURE | VALID_ENV_HUMIDITY;
-    case NodeKind::Water:
-      return VALID_VIBRATION | VALID_DISTANCE | VALID_WATER_LEAK;
-    default:
-      return 0;
-  }
-}
-
-static bool changedBy(float current, float previous, float threshold) {
-  if (isnan(current) != isnan(previous)) return true;
-  return !isnan(current) && fabsf(current - previous) >= threshold;
-}
-
-static bool payloadChanged(const Protocol::SensorPayload& current,
-                           const Protocol::SensorPayload& previous) {
-  if (current.nodeKind != previous.nodeKind || current.validMask != previous.validMask) {
-    return true;
-  }
-  if (current.validMask & Protocol::VALID_VIBRATION) {
-    for (uint8_t i = 0; i < 3; ++i) {
-      if (changedBy(current.accelerationG[i], previous.accelerationG[i],
-                    Config::CHANGE_ACCELERATION_G) ||
-          changedBy(current.velocityMmS[i], previous.velocityMmS[i],
-                    Config::CHANGE_VELOCITY_MM_S) ||
-          changedBy(current.displacementUm[i], previous.displacementUm[i],
-                    Config::CHANGE_DISPLACEMENT_UM) ||
-          changedBy(current.frequencyHz[i], previous.frequencyHz[i],
-                    Config::CHANGE_FREQUENCY_HZ)) return true;
-    }
-    if (changedBy(current.sensorTemperatureC, previous.sensorTemperatureC,
-                  Config::CHANGE_SENSOR_TEMP_C)) return true;
-  }
-  if ((current.validMask & Protocol::VALID_DISTANCE) &&
-      changedBy(current.distanceMm, previous.distanceMm,
-                Config::CHANGE_DISTANCE_MM)) return true;
-  if (current.nodeKind == static_cast<uint8_t>(Protocol::NodeKind::Inclinometer) &&
-      (current.validMask & Protocol::VALID_INCLINATION)) {
-    if (changedBy(current.rollDeg, previous.rollDeg, Config::CHANGE_ANGLE_DEG) ||
-        changedBy(current.pitchDeg, previous.pitchDeg, Config::CHANGE_ANGLE_DEG) ||
-        changedBy(current.yawDeg, previous.yawDeg, Config::CHANGE_ANGLE_DEG)) return true;
-  }
-  if ((current.validMask & Protocol::VALID_ENV_TEMPERATURE) &&
-      changedBy(current.rollDeg, previous.rollDeg,
-                Config::CHANGE_AMBIENT_TEMP_C)) return true;
-  if ((current.validMask & Protocol::VALID_ENV_HUMIDITY) &&
-      changedBy(current.pitchDeg, previous.pitchDeg,
-                Config::CHANGE_HUMIDITY_PCT)) return true;
-  if ((current.validMask & Protocol::VALID_WATER_LEAK) &&
-      current.yawDeg != previous.yawDeg) return true;
-  return false;
-}
-
 static void runNode() {
-  static bool scheduleInitialized = false;
-  static uint32_t nextSample = 0;
-  static Protocol::SensorPayload lastPayload{};
-  static bool haveSample = false;
-  static uint8_t stableSamples = 0;
-  static uint32_t seenScheduleRevision = 0;
-  static char lastVibrationError[32] = "--";
-  static char lastAuxiliaryError[32] = "--";
-  static char lastThirdError[32] = "--";
-
-  const uint32_t now = millis();
+  // Sensor task is the only serial command consumer on sensor-node builds.
+  static char modelCommand[32]{};static unsigned modelCommandSize=0;
+  static bool discardModelCommand=false;
+  while(Serial.available()) {
+    const char c=static_cast<char>(Serial.read());
+    if(c=='\r') continue;
+    if(c=='\n') {
+      if(!discardModelCommand && !strcmp(modelCommand,"MODEL SAVE"))
+        gLearningStore.save(gAcquisition,NODE_ID,millis(),true);
+      modelCommandSize=0;modelCommand[0]=0;discardModelCommand=false;
+    } else if(!discardModelCommand && modelCommandSize+1<sizeof(modelCommand)) {
+      modelCommand[modelCommandSize++]=c;modelCommand[modelCommandSize]=0;
+    } else discardModelCommand=true;
+  }
+  Protocol::InspectionSetPayload request{};
   portENTER_CRITICAL(&gNodeStateMux);
-  const uint32_t scheduleRevision = gNodeState.scheduleRevision;
+  const bool pending=gNodeState.inspectionPending;
+  if(pending) request=gNodeState.inspectionRequest;
   portEXIT_CRITICAL(&gNodeStateMux);
-  if (scheduleInitialized && scheduleRevision != seenScheduleRevision) {
-    nextSample = now;
-    seenScheduleRevision = scheduleRevision;
+  if(pending) {
+    const bool accepted=gAcquisition.requestInspection(request,millis());
+    const auto state=gAcquisition.inspectionStatus(millis());
+    Protocol::InspectionAckPayload ack{};ack.requestId=request.requestId;ack.status=accepted ? 0 : 1;
+    ack.remainingSeconds=state.remainingSeconds;ack.sensorMask=request.sensorMask;ack.demandPercent=request.demandPercent;
+    portENTER_CRITICAL(&gNodeStateMux);
+    gNodeState.inspectionAck=ack;gNodeState.inspectionAckReady=true;gNodeState.inspectionPending=false;
+    portEXIT_CRITICAL(&gNodeStateMux);
   }
-  if (!scheduleInitialized) {
-    nextSample = now + Config::NODE_STARTUP_DELAY_MS +
-                 static_cast<uint32_t>(NODE_SLOT_INDEX) * Config::NODE_SLOT_SPACING_MS;
-    scheduleInitialized = true;
+  const auto external=gAcquisition.inspectionStatus(millis());
+  portENTER_CRITICAL(&gNodeStateMux);gNodeState.inspection=external;portEXIT_CRITICAL(&gNodeStateMux);
+  gLearningStore.save(gAcquisition,NODE_ID,millis());
+  if (gAcquisition.tick(millis())) {
+    const auto payload = gAcquisition.latest();
+    const auto sampling = gAcquisition.status(millis());
+    char vibration[32], auxiliary[32], third[32];
+    strlcpy(vibration,gAcquisition.error(0),sizeof(vibration));
+    const auto kind = static_cast<Protocol::NodeKind>(payload.nodeKind);
+    const unsigned aux = kind == Protocol::NodeKind::Inclinometer ? 2 :
+        (kind == Protocol::NodeKind::Environment || kind == Protocol::NodeKind::TempHum) ? 3 : 1;
+    strlcpy(auxiliary,gAcquisition.error(aux),sizeof(auxiliary));
+    strlcpy(third,gAcquisition.error(4),sizeof(third));
+    portENTER_CRITICAL(&gNodeStateMux);
+    gNodeState.latest = payload;
+    gNodeState.sampling = sampling;
+    gNodeState.haveSample = true;
+    ++gNodeState.sampleRevision;
+    strlcpy(gNodeState.vibrationError,vibration,sizeof(gNodeState.vibrationError));
+    strlcpy(gNodeState.auxiliaryError,auxiliary,sizeof(gNodeState.auxiliaryError));
+    strlcpy(gNodeState.thirdError,third,sizeof(gNodeState.thirdError));
+    portEXIT_CRITICAL(&gNodeStateMux);
   }
-  if (static_cast<int32_t>(now - nextSample) < 0) {
-    delay(2);
-    return;
-  }
-  Protocol::SensorPayload payload{};
-  payload.uptimeMs = now;
-
-#if defined(APP_NODE_DISTANCE)
-  // Read SGF first. The standalone program that is known to work also starts
-  // with SGF on an idle bus. Previously WTVB was queried first and the SGF
-  // request followed immediately; some automatic-direction converters/slaves
-  // need a longer silent interval when switching to another address.
-  payload.nodeKind = static_cast<uint8_t>(Protocol::NodeKind::Distance);
-  float distanceMm = NAN;
-  bool distanceOk = false;
-  for (uint8_t attempt = 0; attempt < Config::SGF_READ_ATTEMPTS; ++attempt) {
-    distanceOk = gSensors.readSgfDistance(Config::SGF_ADDRESS, distanceMm,
-                                           Config::MODBUS_TIMEOUT_MS);
-    if (distanceOk) break;
-    if (attempt + 1 < Config::SGF_READ_ATTEMPTS) {
-      delay(Config::SGF_RETRY_DELAY_MS);
-    }
-  }
-  if (distanceOk) {
-    payload.distanceMm = distanceMm;
-    payload.validMask |= Protocol::VALID_DISTANCE;
-    strlcpy(lastAuxiliaryError, "OK", sizeof(lastAuxiliaryError));
-    Serial.printf("RS485,SGF,OK,%.3f m\n", distanceMm / 1000.0f);
-  } else {
-    strlcpy(lastAuxiliaryError, gModbus.lastError(), sizeof(lastAuxiliaryError));
-    Serial.printf("RS485,SGF,FAIL,%s\n", lastAuxiliaryError);
-  }
-
-  delay(Config::MODBUS_INTER_SENSOR_GAP_MS);
-
-  VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
-                                         Config::MODBUS_TIMEOUT_MS);
-  if (vibOk) {
-    copyVibration(vibration, payload);
-    payload.validMask |= Protocol::VALID_VIBRATION;
-    strlcpy(lastVibrationError, "OK", sizeof(lastVibrationError));
-    Serial.println("RS485,WTVB,OK");
-  } else {
-    strlcpy(lastVibrationError, gSensors.lastVibrationError(), sizeof(lastVibrationError));
-    Serial.printf("RS485,WTVB,FAIL,%s\n", lastVibrationError);
-  }
-#elif defined(APP_NODE_INCLINOMETER)
-  // The inclination nodes keep WTVB first, but still leave a proper quiet gap
-  // before addressing HWT901B-485 on the same RS485 pair.
-  VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
-                                         Config::MODBUS_TIMEOUT_MS);
-  if (vibOk) {
-    copyVibration(vibration, payload);
-    payload.validMask |= Protocol::VALID_VIBRATION;
-    strlcpy(lastVibrationError, "OK", sizeof(lastVibrationError));
-  } else {
-    strlcpy(lastVibrationError, gSensors.lastVibrationError(), sizeof(lastVibrationError));
-  }
-
-  delay(Config::MODBUS_INTER_SENSOR_GAP_MS);
-
-  payload.nodeKind = static_cast<uint8_t>(Protocol::NodeKind::Inclinometer);
-  InclinationReading tilt;
-  const bool secondOk = gSensors.readHwt901B485(
-      Config::HWT901B_ADDRESS, tilt, Config::MODBUS_TIMEOUT_MS);
-  if (secondOk) {
-    payload.rollDeg = tilt.rollDeg;
-    payload.pitchDeg = tilt.pitchDeg;
-    payload.yawDeg = tilt.yawDeg;
-    payload.validMask |= Protocol::VALID_INCLINATION;
-    strlcpy(lastAuxiliaryError, "OK", sizeof(lastAuxiliaryError));
-  } else {
-    strlcpy(lastAuxiliaryError, gModbus.lastError(), sizeof(lastAuxiliaryError));
-  }
-#elif defined(APP_NODE_ENVIRONMENT)
-  // Environment nodes: FST100-2001 temperature/humidity + FST100-2113A leak
-  // + WTVB vibration on one automatic-direction RS485 bus. The supplied
-  // FST100-2001 manual recommends polling/response timing of at least 200 ms,
-  // so this branch uses the longer ENV_MODBUS_INTER_SENSOR_GAP_MS.
-  payload.nodeKind = static_cast<uint8_t>(Protocol::NodeKind::Environment);
-
-  TemperatureHumidityReading th;
-  bool thOk = false;
-  for (uint8_t attempt = 0; attempt < Config::ENV_SENSOR_READ_ATTEMPTS; ++attempt) {
-    thOk = gSensors.readFst1002001(Config::FST100_2001_ADDRESS, th,
-                                  Config::MODBUS_TIMEOUT_MS);
-    if (thOk) break;
-    if (attempt + 1 < Config::ENV_SENSOR_READ_ATTEMPTS) delay(Config::ENV_RETRY_DELAY_MS);
-  }
-  if (thOk) {
-    // Reuse the existing Roll/Pitch bytes to keep the v2 payload wire layout unchanged.
-    payload.rollDeg = th.temperatureC;
-    payload.pitchDeg = th.humidityPct;
-    payload.validMask |= Protocol::VALID_ENV_TEMPERATURE | Protocol::VALID_ENV_HUMIDITY;
-    strlcpy(lastAuxiliaryError, "OK", sizeof(lastAuxiliaryError));
-    Serial.printf("RS485,FST100-2001,OK,T=%.1fC,H=%.1f%%\n", th.temperatureC, th.humidityPct);
-  } else {
-    strlcpy(lastAuxiliaryError, gModbus.lastError(), sizeof(lastAuxiliaryError));
-    Serial.printf("RS485,FST100-2001,FAIL,%s\n", lastAuxiliaryError);
-  }
-
-  delay(Config::ENV_MODBUS_INTER_SENSOR_GAP_MS);
-
-  WaterLeakReading leak;
-  bool leakOk = false;
-  for (uint8_t attempt = 0; attempt < Config::ENV_SENSOR_READ_ATTEMPTS; ++attempt) {
-    leakOk = gSensors.readFst1002113A(Config::FST100_2113A_ADDRESS, leak,
-                                     Config::MODBUS_TIMEOUT_MS);
-    if (leakOk) break;
-    if (attempt + 1 < Config::ENV_SENSOR_READ_ATTEMPTS) delay(Config::ENV_RETRY_DELAY_MS);
-  }
-  if (leakOk) {
-    payload.yawDeg = static_cast<float>(leak.rawState);
-    payload.validMask |= Protocol::VALID_WATER_LEAK;
-    strlcpy(lastThirdError, "OK", sizeof(lastThirdError));
-    Serial.printf("RS485,FST100-2113A,OK,RAW=%u\n", leak.rawState);
-  } else {
-    strlcpy(lastThirdError, gModbus.lastError(), sizeof(lastThirdError));
-    Serial.printf("RS485,FST100-2113A,FAIL,%s\n", lastThirdError);
-  }
-
-  delay(Config::ENV_MODBUS_INTER_SENSOR_GAP_MS);
-
-  VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
-                                         Config::MODBUS_TIMEOUT_MS);
-  if (vibOk) {
-    copyVibration(vibration, payload);
-    payload.validMask |= Protocol::VALID_VIBRATION;
-    strlcpy(lastVibrationError, "OK", sizeof(lastVibrationError));
-    Serial.println("RS485,WTVB,OK");
-  } else {
-    strlcpy(lastVibrationError, gSensors.lastVibrationError(), sizeof(lastVibrationError));
-    Serial.printf("RS485,WTVB,FAIL,%s\n", lastVibrationError);
-  }
-#elif defined(APP_NODE_TEMPHUM)
-  // Imported WJT nodes: WTVB02 + FST100-2001 temperature/humidity.
-  payload.nodeKind = static_cast<uint8_t>(Protocol::NodeKind::TempHum);
-  TemperatureHumidityReading th;
-  const bool thOk = gSensors.readFst1002001(
-      Config::FST100_2001_ADDRESS, th, Config::MODBUS_TIMEOUT_MS);
-  if (thOk) {
-    payload.rollDeg = th.temperatureC;
-    payload.pitchDeg = th.humidityPct;
-    payload.validMask |= Protocol::VALID_ENV_TEMPERATURE | Protocol::VALID_ENV_HUMIDITY;
-    strlcpy(lastAuxiliaryError, "OK", sizeof(lastAuxiliaryError));
-  } else {
-    strlcpy(lastAuxiliaryError, gModbus.lastError(), sizeof(lastAuxiliaryError));
-  }
-
-  delay(Config::ENV_MODBUS_INTER_SENSOR_GAP_MS);
-  VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb02(Config::WTVB_ADDRESS, vibration,
-                                         Config::MODBUS_TIMEOUT_MS);
-  if (vibOk) {
-    copyVibration(vibration, payload);
-    payload.validMask |= Protocol::VALID_VIBRATION;
-    strlcpy(lastVibrationError, "OK", sizeof(lastVibrationError));
-  } else {
-    strlcpy(lastVibrationError, gSensors.lastVibrationError(), sizeof(lastVibrationError));
-  }
-#else
-  // Imported WXF nodes: WTVB02 + SGF distance + FST100-2113A water leak.
-  payload.nodeKind = static_cast<uint8_t>(Protocol::NodeKind::Water);
-  float distanceMm = NAN;
-  const bool distanceOk = gSensors.readSgfDistance(
-      Config::SGF_ADDRESS, distanceMm, Config::MODBUS_TIMEOUT_MS);
-  if (distanceOk) {
-    payload.distanceMm = distanceMm;
-    payload.validMask |= Protocol::VALID_DISTANCE;
-    strlcpy(lastAuxiliaryError, "OK", sizeof(lastAuxiliaryError));
-  } else {
-    strlcpy(lastAuxiliaryError, gModbus.lastError(), sizeof(lastAuxiliaryError));
-  }
-
-  delay(Config::MODBUS_INTER_SENSOR_GAP_MS);
-  WaterLeakReading leak;
-  const bool leakOk = gSensors.readFst1002113A(
-      Config::FST100_2113A_ADDRESS, leak, Config::MODBUS_TIMEOUT_MS);
-  if (leakOk) {
-    payload.yawDeg = static_cast<float>(leak.rawState);
-    payload.validMask |= Protocol::VALID_WATER_LEAK;
-    strlcpy(lastThirdError, "OK", sizeof(lastThirdError));
-  } else {
-    strlcpy(lastThirdError, gModbus.lastError(), sizeof(lastThirdError));
-  }
-
-  delay(Config::MODBUS_INTER_SENSOR_GAP_MS);
-  VibrationReading vibration;
-  const bool vibOk = gSensors.readWtvb02(Config::WTVB02_ADDRESS, vibration,
-                                         Config::MODBUS_TIMEOUT_MS);
-  if (vibOk) {
-    copyVibration(vibration, payload);
-    payload.validMask |= Protocol::VALID_VIBRATION;
-    strlcpy(lastVibrationError, "OK", sizeof(lastVibrationError));
-  } else {
-    strlcpy(lastVibrationError, gSensors.lastVibrationError(), sizeof(lastVibrationError));
-  }
-#endif
-
-  const bool sampleChanged = haveSample && payloadChanged(payload, lastPayload);
-  const bool allSensorsValid =
-      (payload.validMask & expectedValidMask(payload.nodeKind)) ==
-      expectedValidMask(payload.nodeKind);
-  portENTER_CRITICAL(&gNodeStateMux);
-  uint8_t sampleGear = gNodeState.adaptiveSampleGear;
-  const uint16_t reportIntervalMs = gNodeState.reportIntervalMs;
-  const bool remoteRiskGearActive = gNodeState.remoteRiskGearActive;
-  portEXIT_CRITICAL(&gNodeStateMux);
-
-  // In fixed-report mode acquisition adapts locally. A gateway risk gear
-  // overrides both timers until a normal ConfigSet returns control locally.
-  if (remoteRiskGearActive) {
-    stableSamples = 0;
-  } else if (!allSensorsValid || sampleChanged) {
-    stableSamples = 0;
-    sampleGear = 0;
-  } else if (++stableSamples >= Config::ADAPTIVE_STABLE_SAMPLES) {
-    stableSamples = 0;
-    if (sampleGear + 1 < Config::REPORT_INTERVAL_GEAR_COUNT) ++sampleGear;
-  }
-  const uint16_t sampleIntervalMs =
-      Config::REPORT_INTERVAL_GEARS_MS[sampleGear];
-
-  lastPayload = payload;
-  haveSample = true;
-  portENTER_CRITICAL(&gNodeStateMux);
-  gNodeState.latest = payload;
-  gNodeState.haveSample = true;
-  gNodeState.adaptiveSampleGear = sampleGear;
-  gNodeState.sampleIntervalMs = sampleIntervalMs;
-  ++gNodeState.sampleRevision;
-  strlcpy(gNodeState.vibrationError, lastVibrationError,
-          sizeof(gNodeState.vibrationError));
-  strlcpy(gNodeState.auxiliaryError, lastAuxiliaryError,
-          sizeof(gNodeState.auxiliaryError));
-  strlcpy(gNodeState.thirdError, lastThirdError,
-          sizeof(gNodeState.thirdError));
-  portEXIT_CRITICAL(&gNodeStateMux);
-
-  // Only the latest completed sample is retained. If sampling is faster than
-  // reporting, intermediate samples are overwritten and never queued on air.
-  nextSample = now + sampleIntervalMs;
-  Serial.printf("TIMING,sample_ms=%u,report_ms=%u,sample_mode=%s,report_mode=%s,changed=%u,valid=%u\n",
-                 sampleIntervalMs, reportIntervalMs,
-                 remoteRiskGearActive ? "RISK" : "AUTO",
-                 remoteRiskGearActive ? "RISK" : "FIXED",
-                 sampleChanged, allSensorsValid);
+  delay(2);
 }
 
 static void sensorTask(void*) {
@@ -637,7 +364,7 @@ static void nodeDisplayTask(void*) {
     portENTER_CRITICAL(&gNodeStateMux);
     snapshot = gNodeState;
     portEXIT_CRITICAL(&gNodeStateMux);
-    gUi.showNode(NODE_ID, configuredNodeKind(), snapshot.latest, gSequence,
+    gUi.showNode(NODE_ID, configuredNodeKind(), snapshot.latest, gDataSequence,
                  gRadioOk, routeIsValid(millis()), gRoute.parent, gRoute.hops,
                  snapshot.vibrationError, snapshot.auxiliaryError,
                  snapshot.thirdError);
@@ -651,11 +378,25 @@ static void runNodeRadio() {
   static uint16_t scheduledPeriod = 0;
   processNodeTraffic();
   const uint32_t now = millis();
-  const uint16_t period = activeReportInterval();
+  Protocol::InspectionAckPayload ack{};Protocol::InspectionStatusPayload external{};
   portENTER_CRITICAL(&gNodeStateMux);
-  const bool immediateReport = gNodeState.immediateReportRequested;
-  gNodeState.immediateReportRequested = false;
+  const bool ackReady=gNodeState.inspectionAckReady;
+  ack=gNodeState.inspectionAck;gNodeState.inspectionAckReady=false;external=gNodeState.inspection;
   portEXIT_CRITICAL(&gNodeStateMux);
+  if(ackReady) sendInspectionAck(ack);
+  static uint32_t nextInspectionStatus=0;
+  static bool wasExternal=false;
+  if(ackReady || (external.remainingSeconds && static_cast<int32_t>(now-nextInspectionStatus)>=0) ||
+      (wasExternal && !external.remainingSeconds)) {
+    uint8_t bytes[Config::MAX_PACKET_BYTES]{};
+    const uint8_t hop=routeIsValid(now) ? gRoute.parent : Config::GATEWAY_ID;
+    const size_t n=Protocol::makePacket(bytes,sizeof(bytes),Protocol::PacketType::InspectionStatus,
+        NODE_ID,hop,++gSequence,Config::MESH_INITIAL_TTL,&external,sizeof(external));
+    if(n) gRadioOk=gMesh.send(bytes,n);
+    nextInspectionStatus=now+5000;
+  }
+  wasExternal=external.remainingSeconds>0;
+  const uint16_t period = activeReportInterval();
   if (!initialized) {
     nextReport = now + Config::NODE_STARTUP_DELAY_MS +
                  static_cast<uint32_t>(NODE_SLOT_INDEX) * Config::NODE_SLOT_SPACING_MS;
@@ -665,7 +406,28 @@ static void runNodeRadio() {
     scheduledPeriod = period;
     nextReport = now + period;
   }
-  if (immediateReport) nextReport = now;
+  static uint32_t nextStatus = 0;
+  if (nextStatus == 0) nextStatus = now + Config::SAMPLING_STATUS_INTERVAL_MS +
+      NODE_SLOT_INDEX * Config::NODE_SLOT_SPACING_MS;
+  if (static_cast<int32_t>(now-nextStatus) >= 0) {
+    Protocol::SamplingStatusPayload status{};
+    portENTER_CRITICAL(&gNodeStateMux);
+    status = gNodeState.sampling;
+    portEXIT_CRITICAL(&gNodeStateMux);
+    const uint32_t elapsed = now-status.uptimeMs;
+    status.uptimeMs = now;
+    for (auto& sensor : status.sensors) {
+      sensor.ageMs = static_cast<uint16_t>(std::min<uint32_t>(65535,
+          static_cast<uint32_t>(sensor.ageMs)+elapsed));
+    }
+    uint8_t bytes[Config::MAX_PACKET_BYTES]{};
+    const uint8_t parent = routeIsValid(now) ? gRoute.parent : Config::GATEWAY_ID;
+    const size_t length = Protocol::makePacket(bytes,sizeof(bytes),
+        Protocol::PacketType::SamplingStatus,NODE_ID,parent,++gSequence,
+        Config::MESH_INITIAL_TTL,&status,sizeof(status));
+    if (length) gRadioOk = gMesh.send(bytes,length);
+    nextStatus = now+Config::SAMPLING_STATUS_INTERVAL_MS;
+  }
   if (static_cast<int32_t>(now - nextReport) < 0) return;
 
   Protocol::SensorPayload payload{};
@@ -679,6 +441,23 @@ static void runNodeRadio() {
     nextReport += scheduledPeriod;
   } while (static_cast<int32_t>(now - nextReport) >= 0);
 }
+#endif
+
+#if defined(APP_GATEWAY) || defined(APP_SNIFFER)
+static void printSamplingStatus(const Protocol::MeshHeader& h,
+                                const ReceivedMeshPacket& packet) {
+  Protocol::SamplingStatusPayload status{};
+  if (!Protocol::decodeSamplingStatus(packet.bytes+sizeof(h),h.payloadLength,status)) return;
+  for (uint8_t i=0;i<Protocol::SAMPLING_SENSOR_COUNT;++i) {
+    const auto& s = status.sensors[i];
+    if (!(s.flags & Protocol::SAMPLE_PRESENT)) continue;
+    Serial.printf("SCTRL,%u,%lu,%u,%lu,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        h.origin,static_cast<unsigned long>(status.uptimeMs),i,
+        static_cast<unsigned long>(s.requestedMilliHz),s.appliedHz,s.pollMs,
+        s.ageMs,s.learnedSamples,s.riskPercent,s.flags,status.vibrationMode,status.appliedSettings[i]);
+  }
+}
+
 #endif
 
 #if defined(APP_GATEWAY)
@@ -769,19 +548,13 @@ static void sendNodeConfig(uint8_t target, Protocol::ReportMode mode,
                 static_cast<unsigned>(mode), intervalMs, requestId);
 }
 
-static void sendRiskGear(uint8_t target, uint16_t intervalMs,
-                         uint16_t requestId) {
-  Protocol::RiskGearSetPayload gear{};
-  gear.targetNode = target;
-  gear.intervalMs = intervalMs;
-  gear.requestId = requestId;
+static void sendInspection(uint8_t target,uint16_t seconds,uint8_t mask,uint8_t demand,uint16_t id) {
+  Protocol::InspectionSetPayload request{target,mask,demand,seconds,id};
   uint8_t packet[Config::MAX_PACKET_BYTES]{};
-  const size_t length = Protocol::makePacket(
-      packet, sizeof(packet), Protocol::PacketType::RiskGearSet,
-      Config::GATEWAY_ID, Config::BROADCAST_ID, ++gSequence,
-      Config::MESH_INITIAL_TTL, &gear, sizeof(gear));
-  if (length) gRadioOk = gMesh.send(packet, length);
-  Serial.printf("GEARSENT,%u,%u,%u\n", target, intervalMs, requestId);
+  const size_t n=Protocol::makePacket(packet,sizeof(packet),Protocol::PacketType::InspectionSet,
+      Config::GATEWAY_ID,Config::BROADCAST_ID,++gSequence,Config::MESH_INITIAL_TTL,&request,sizeof(request));
+  if(n) gRadioOk=gMesh.send(packet,n);
+  Serial.printf("ISENT,%u,%u,%u,%u,%u\n",target,id,seconds,mask,demand);
 }
 
 static void processGatewayCommands() {
@@ -795,8 +568,13 @@ static void processGatewayCommands() {
       continue;
     }
     line[used] = '\0';
-    unsigned node = 0, mode = 0, interval = 0, request = 0;
-    if (sscanf(line, "CFG,%u,%u,%u,%u", &node, &mode, &interval, &request) == 4 &&
+    unsigned node = 0, mode = 0, interval = 0, request = 0, mask=0, demand=0;
+    int consumed=0;
+    if(sscanf(line,"INSPECT,%u,%u,%u,%u,%u%n",&node,&interval,&mask,&demand,&request,&consumed)==5 &&
+       line[consumed]=='\0' && node>=1 && node<=Config::EXPECTED_SENSOR_NODE_COUNT &&
+       interval<=120 && mask>=1 && mask<=7 && demand>=1 && demand<=100 && request<=65535) {
+      sendInspection(node,interval,mask,demand,request);
+    } else if (sscanf(line, "CFG,%u,%u,%u,%u", &node, &mode, &interval, &request) == 4 &&
         node >= 1 && node <= Config::EXPECTED_SENSOR_NODE_COUNT &&
         mode <= static_cast<unsigned>(Protocol::ReportMode::Fixed) &&
         validReportInterval(static_cast<uint16_t>(interval))) {
@@ -804,11 +582,8 @@ static void processGatewayCommands() {
                      static_cast<Protocol::ReportMode>(mode),
                      static_cast<uint16_t>(interval),
                      static_cast<uint16_t>(request));
-    } else if (sscanf(line, "GEAR,%u,%u,%u", &node, &interval, &request) == 3 &&
-        node >= 1 && node <= Config::EXPECTED_SENSOR_NODE_COUNT &&
-        validReportInterval(static_cast<uint16_t>(interval))) {
-      sendRiskGear(static_cast<uint8_t>(node), static_cast<uint16_t>(interval),
-                   static_cast<uint16_t>(request));
+    } else if (strncmp(line, "GEAR,", 5) == 0) {
+      Serial.println("GEARERROR,node_sampling_is_autonomous");
     } else if (used > 0) {
       Serial.printf("CFGERROR,%s\n", line);
     }
@@ -829,6 +604,27 @@ static void runGateway() {
   while (gMesh.poll(packet)) {
     Protocol::MeshHeader h{};
     memcpy(&h, packet.bytes, sizeof(h));
+    if(h.type==static_cast<uint8_t>(Protocol::PacketType::InspectionAck) &&
+       h.origin>=1 && h.origin<=15 && h.payloadLength==sizeof(Protocol::InspectionAckPayload) &&
+       markGatewayDataNew(h.origin,h.type,h.sequence)) {
+      Protocol::InspectionAckPayload a{};memcpy(&a,packet.bytes+sizeof(h),sizeof(a));
+      Serial.printf("IACK,%u,%u,%u,%u,%u,%u\n",h.origin,a.requestId,a.status,a.remainingSeconds,a.sensorMask,a.demandPercent);
+      continue;
+    }
+    if(h.type==static_cast<uint8_t>(Protocol::PacketType::InspectionStatus) &&
+       h.origin>=1 && h.origin<=15 && h.payloadLength==sizeof(Protocol::InspectionStatusPayload) &&
+       markGatewayDataNew(h.origin,h.type,h.sequence)) {
+      Protocol::InspectionStatusPayload a{};memcpy(&a,packet.bytes+sizeof(h),sizeof(a));
+      Serial.printf("ISTATE,%u,%lu,%u,%u,%u,%u\n",h.origin,static_cast<unsigned long>(a.uptimeMs),a.requestId,a.remainingSeconds,a.sensorMask,a.demandPercent);
+      continue;
+    }
+    if (h.type == static_cast<uint8_t>(Protocol::PacketType::SamplingStatus) &&
+        (h.payloadLength == sizeof(Protocol::SamplingStatusPayload) ||
+         h.payloadLength == Protocol::SAMPLING_STATUS_V1_SIZE) &&
+        markGatewayDataNew(h.origin,h.type,h.sequence)) {
+      printSamplingStatus(h,packet);
+      continue;
+    }
     if (h.type == static_cast<uint8_t>(Protocol::PacketType::ConfigAck) &&
         h.payloadLength == sizeof(Protocol::ConfigAckPayload) &&
         markGatewayDataNew(h.origin, h.type, h.sequence)) {
@@ -996,6 +792,13 @@ static void runSniffer() {
   while (gMesh.poll(packet)) {
     Protocol::MeshHeader h{};
     memcpy(&h, packet.bytes, sizeof(h));
+    if (h.type == static_cast<uint8_t>(Protocol::PacketType::SamplingStatus) &&
+        (h.payloadLength == sizeof(Protocol::SamplingStatusPayload) ||
+         h.payloadLength == Protocol::SAMPLING_STATUS_V1_SIZE)) {
+      printSamplingStatus(h,packet);
+      continue;
+    }
+
     if (h.type == static_cast<uint8_t>(Protocol::PacketType::RiskGearSet) &&
         h.origin == Config::GATEWAY_ID &&
         h.payloadLength == sizeof(Protocol::RiskGearSetPayload)) {
@@ -1069,13 +872,16 @@ void setup() {
 #if defined(APP_NODE_DISTANCE) || defined(APP_NODE_INCLINOMETER) || \
     defined(APP_NODE_ENVIRONMENT) || defined(APP_NODE_TEMPHUM) || defined(APP_NODE_WATER)
   gModbus.begin(Config::RS485_BAUD);
+  gAcquisition.begin(configuredNodeKind(),millis()+Config::NODE_STARTUP_DELAY_MS+
+      NODE_SLOT_INDEX*Config::NODE_SLOT_SPACING_MS);
+  gLearningStore.load(gAcquisition,NODE_ID);
   gPreferences.begin("meshcfg", false);
   const uint16_t savedPeriod = gPreferences.getUShort(
       "period", Config::REPORT_INTERVAL_GEARS_MS[Config::REPORT_INTERVAL_DEFAULT_GEAR]);
   if (validReportInterval(savedPeriod)) {
     gNodeState.reportIntervalMs = savedPeriod;
   }
-  xTaskCreatePinnedToCore(sensorTask, "sensor", 8192, nullptr, 2, nullptr, 0);
+  xTaskCreatePinnedToCore(sensorTask, "sensor", 12288, nullptr, 2, nullptr, 0);
   xTaskCreatePinnedToCore(nodeDisplayTask, "eink", 8192, nullptr, 1, nullptr, 0);
 #elif defined(APP_GATEWAY)
   printCsvHeader();

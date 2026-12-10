@@ -60,10 +60,21 @@ class Handler(SimpleHTTPRequestHandler):
         raw = q.get('uav', [getattr(self.server, 'uav', 'http://100.78.101.166:8090')])[0]
         return _validate_private_http(raw, 'UAV bridge')
 
+    def _inspection_proxy(self,body=None,telemetry=False):
+        gateway=_validate_private_http(self.server.gateway,'Gateway')
+        target=gateway+('/api/inspection/telemetry' if telemetry else '/api/inspection/source' if body is not None else '/api/inspection')
+        request=Request(target,data=json.dumps(body).encode('utf-8') if body is not None else None,
+                        headers={'Content-Type':'application/json'})
+        with urlopen(request,timeout=2.) as response:return json.loads(response.read(200000))
+
     def do_GET(self):
         p = urlparse(self.path)
         q = parse_qs(p.query)
 
+        if p.path=='/api/inspection':
+            try:self.json(self._inspection_proxy())
+            except Exception as exc:self.json({'error':str(exc)},503)
+            return
         if p.path == '/api/dataset0/download':
             name = q.get('file', [''])[0]
             allowed = {
@@ -279,6 +290,15 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
+        if urlparse(self.path).path=='/api/inspection/source':
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=4096:raise ValueError('Invalid body length')
+                body=json.loads(self.rfile.read(length))
+                if not isinstance(body,dict):raise ValueError('Expected object')
+                self.json(self._inspection_proxy(body))
+            except Exception as exc:self.json({'error':str(exc)},400)
+            return
         p = urlparse(self.path)
         q = parse_qs(p.query)
         length = int(self.headers.get('Content-Length', '0') or '0')
@@ -339,6 +359,10 @@ class Handler(SimpleHTTPRequestHandler):
                         jpg = base64.b64decode(body['image_base64'], validate=True)
                         if jpg.startswith(b'\xff\xd8\xff'):
                             UAV_PUSH_STATE['latest_jpeg'] = jpg
+                try:
+                    self._inspection_proxy({k:body[k] for k in ('connected','pose','segmentation','simulated') if k in body},telemetry=True)
+                except Exception:
+                    pass  # Node leases expire independently if the dashboard is unavailable.
                 self.json({'ok': True}, 200)
             except Exception as e:
                 self.json({'error': str(e)}, 400)

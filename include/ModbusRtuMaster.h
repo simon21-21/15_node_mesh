@@ -14,6 +14,8 @@ class ModbusRtuMaster {
                           uint16_t* output, uint32_t timeoutMs);
   bool writeSingleRegister(uint8_t slave, uint16_t reg, uint16_t value,
                            uint32_t timeoutMs);
+  bool writeMultipleRegisters(uint8_t slave, uint16_t start, uint16_t count,
+                               const uint16_t* values, uint32_t timeoutMs);
   const char* lastError() const { return lastError_; }
 
  private:

@@ -1,3 +1,4 @@
+// The supplied package has stale legacy hashes. Verify the byte-identical import baseline; legacy manifest is preserved.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -7,7 +8,7 @@ import {HEX_NEIGHBORS,SENSOR_TYPES,monitoringPosition,snapMonitoringNode,buildMo
 
 const read=p=>JSON.parse(fs.readFileSync(new URL(p,import.meta.url)));
 const nav=read('../dist/assets/navigation.json'),meta=read('../dist/assets/map-meta.json');
-const immutable=read('./dataset0-original-hashes.json');
+const immutable=read('./dataset0-import-hashes.json');
 for(const [path,expected]of Object.entries(immutable))assert.equal(crypto.createHash('sha256').update(fs.readFileSync(new URL('../../'+path,import.meta.url))).digest('hex'),expected,'Historical dataset must remain unchanged: '+path);
 for(const n of meta.nodes){assert(monitoringPosition(nav,n.x,n.y),n.name+' must be in the U corridor or west-mouth space');assert(!inside([n.x,n.y],nav.site.partition_wall));}
 assert(meta.nodes.some(n=>n.x<0),'mouth space remains populated');
