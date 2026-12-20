@@ -17,6 +17,11 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable
 
+try:
+    from .sensor_fusion import fuse_modalities
+except ImportError:
+    from sensor_fusion import fuse_modalities
+
 
 LEVELS = ("normal", "warning", "high")
 EXPECTED_VALID_MASK = {1: 0x03, 2: 0x05, 4: 0x39, 5: 0x19, 6: 0x23}
@@ -64,6 +69,9 @@ class NodeRiskRuntime:
     baseline_candidates: list[tuple[float, float, float]] = field(default_factory=list)
     leak_baseline: int | None = None
     contributions: list[tuple[float, str]] = field(default_factory=list)
+    modality_scores: dict[str, float] = field(default_factory=dict)
+    fusion: dict[str, object] = field(default_factory=dict)
+    max_baseline_score: float = 0.0
 
 
 @dataclass
@@ -214,11 +222,13 @@ class RiskAnalyzer:
     ) -> tuple[float, list[str]]:
         cfg = self._node_config(node_id)
         scores: list[tuple[float, str]] = []
+        modality_scores: dict[str, float] = {}
         node_kind = int(record.get("node_kind") or 0)
         valid_mask = int(record.get("valid_mask") or 0)
         expected = EXPECTED_VALID_MASK.get(node_kind, 0)
         if expected and valid_mask & expected != expected:
             scores.append((0.85, "传感器读取不完整"))
+            modality_scores["fault"] = 0.85
 
         if valid_mask & 0x01:
             vib = cfg["vibration"]
@@ -228,25 +238,28 @@ class RiskAnalyzer:
                                for axis in "xyz")
             displacement = max(abs(_finite(record, f"disp_{axis}_um") or 0.0)
                                for axis in "xyz")
+            v_sc = _upper_score(velocity, vib["velocity_normal_mm_s"], vib["velocity_danger_mm_s"])
+            a_sc = _upper_score(acceleration, vib["acceleration_normal_g"], vib["acceleration_danger_g"])
+            d_sc = _upper_score(displacement, vib["displacement_normal_um"], vib["displacement_danger_um"])
+            modality_scores["vibration"] = max(v_sc, a_sc, d_sc)
             scores.extend([
-                (_upper_score(velocity, vib["velocity_normal_mm_s"],
-                              vib["velocity_danger_mm_s"]), "振动速度偏高"),
-                (_upper_score(acceleration, vib["acceleration_normal_g"],
-                              vib["acceleration_danger_g"]), "振动加速度偏高"),
-                (_upper_score(displacement, vib["displacement_normal_um"],
-                              vib["displacement_danger_um"]), "振动位移偏高"),
+                (v_sc, "振动速度偏高"),
+                (a_sc, "振动加速度偏高"),
+                (d_sc, "振动位移偏高"),
             ])
 
         if valid_mask & 0x02:
             distance = _finite(record, "distance_mm")
             dist = cfg["distance_mm"]
             if distance is None or not 0.0 < distance < 100000.0:
+                modality_scores["distance"] = 1.0
                 scores.append((1.0, "距离数据越界"))
             else:
                 deviation = max(dist["normal_min"] - distance,
                                 distance - dist["normal_max"], 0.0)
-                scores.append((min(1.0, deviation / dist["danger_deviation"]),
-                               "距离偏离1.5–1.6 m基准"))
+                dist_sc = min(1.0, deviation / dist["danger_deviation"])
+                modality_scores["distance"] = dist_sc
+                scores.append((dist_sc, "距离偏离1.5–1.6 m基准"))
 
         if node_kind == 2 and valid_mask & 0x04:
             angles = tuple(_finite(record, field) for field in
@@ -254,6 +267,7 @@ class RiskAnalyzer:
             if all(value is not None for value in angles):
                 current = tuple(float(value) for value in angles)  # type: ignore[arg-type]
                 inc = cfg["inclination"]
+                inc_sc = 0.0
                 if runtime.angle_baseline is None:
                     runtime.baseline_candidates.append(current)
                     if len(runtime.baseline_candidates) >= int(inc["baseline_samples"]):
@@ -264,9 +278,11 @@ class RiskAnalyzer:
                 if runtime.angle_baseline is not None:
                     deviation = max(abs(a - b) for a, b in
                                     zip(current, runtime.angle_baseline))
-                    scores.append((_upper_score(
+                    dev_sc = _upper_score(
                         deviation, inc["deviation_normal_deg"],
-                        inc["deviation_danger_deg"]), "倾角偏离安装基准"))
+                        inc["deviation_danger_deg"])
+                    inc_sc = max(inc_sc, dev_sc)
+                    scores.append((dev_sc, "倾角偏离安装基准"))
                 recent_angles = []
                 for sample in list(runtime.samples)[-5:]:
                     values = tuple(_finite(sample, field) for field in
@@ -276,49 +292,77 @@ class RiskAnalyzer:
                 if len(recent_angles) >= 3:
                     angle_range = max(max(axis) - min(axis)
                                       for axis in zip(*recent_angles))
-                    scores.append((_upper_score(
+                    rng_sc = _upper_score(
                         angle_range, inc["short_range_normal_deg"],
-                        inc["short_range_danger_deg"]), "短时倾角变化"))
+                        inc["short_range_danger_deg"])
+                    inc_sc = max(inc_sc, rng_sc)
+                    scores.append((rng_sc, "短时倾角变化"))
+                modality_scores["inclination"] = inc_sc
 
+        env_sc = 0.0
+        has_env = False
         if valid_mask & 0x08:
             temperature = _finite(record, "ambient_temp_c")
             env = cfg["environment"]
             if temperature is not None:
-                scores.append((_range_score(
+                has_env = True
+                t_sc = _range_score(
                     temperature, env["temperature_normal_min_c"],
                     env["temperature_normal_max_c"],
                     env["temperature_danger_min_c"],
-                    env["temperature_danger_max_c"]), "环境温度异常"))
+                    env["temperature_danger_max_c"])
+                env_sc = max(env_sc, t_sc)
+                scores.append((t_sc, "环境温度异常"))
         if valid_mask & 0x10:
             humidity = _finite(record, "relative_humidity_pct")
             env = cfg["environment"]
             if humidity is not None:
-                scores.append((_range_score(
+                has_env = True
+                h_sc = _range_score(
                     humidity, env["humidity_normal_min_pct"],
                     env["humidity_normal_max_pct"],
                     env["humidity_danger_min_pct"],
-                    env["humidity_danger_max_pct"]), "环境湿度异常"))
+                    env["humidity_danger_max_pct"])
+                env_sc = max(env_sc, h_sc)
+                scores.append((h_sc, "环境湿度异常"))
+        if has_env:
+            modality_scores["environment"] = env_sc
         if valid_mask & 0x20:
             leak = _finite(record, "leak_raw")
             leak_cfg = cfg["water_leak"]
             if leak is not None:
                 leak_value = int(leak)
                 configured_alarm = leak_cfg.get("alarm_value")
+                w_sc = 0.0
                 if configured_alarm is not None and leak_value == int(configured_alarm):
+                    w_sc = 1.0
                     scores.append((1.0, "检测到水浸报警状态"))
                 elif runtime.leak_baseline is None:
                     runtime.leak_baseline = leak_value
                 elif (leak_cfg.get("treat_change_from_startup_as_high", True) and
                       leak_value != runtime.leak_baseline):
+                    w_sc = 1.0
                     scores.append((1.0, "水浸状态偏离启动基准"))
+                modality_scores["water"] = w_sc
 
+        fusion = fuse_modalities(modality_scores)
+        runtime.modality_scores = {k: round(v, 4) for k, v in modality_scores.items()}
+        runtime.fusion = fusion
         scores = [(max(0.0, min(1.0, score)), reason)
                   for score, reason in scores if score > 0.0]
         runtime.contributions = scores
         if not scores:
+            runtime.max_baseline_score = 0.0
             return 0.0, []
         scores.sort(reverse=True)
-        return scores[0][0], [reason for score, reason in scores if score >= 0.35][:3]
+        runtime.max_baseline_score = scores[0][0]
+        # Corroborated multi-sensor DST belief can super-additively elevate moderate
+        # multi-modal anomalies while single-modal alarms retain safety alerting.
+        effective = max(runtime.max_baseline_score, float(fusion["dst_belief"])) if fusion["synergy_state"] in ("corroborated", "visual_confirmed") else runtime.max_baseline_score
+        reasons = [reason for score, reason in scores if score >= 0.35][:3]
+        if fusion["synergy_state"] == "corroborated" and len(reasons) < 3:
+            reasons.append("多传感器DST协同互证")
+        return effective, reasons
 
     def _candidate_level(self, runtime: NodeRiskRuntime) -> str:
         risk = self.config["risk_levels"]
@@ -354,9 +398,19 @@ class RiskAnalyzer:
     def _publish(self, node_id: int, runtime: NodeRiskRuntime,
                  *, command_status: str | None = None) -> None:
         pending = self.pending.get(node_id)
+        fusion = runtime.fusion or {}
         self.state_callback(node_id, {
             "enabled": self.enabled[node_id],
             "score": round(runtime.score * 100.0, 1),
+            "max_baseline_score": round(runtime.max_baseline_score * 100.0, 1),
+            "dst_belief": round(float(fusion.get("dst_belief", runtime.score)), 4),
+            "dst_plausibility": round(float(fusion.get("dst_plausibility", 1.0)), 4),
+            "dst_uncertainty": round(float(fusion.get("dst_uncertainty", 1.0)), 4),
+            "dst_conflict": round(float(fusion.get("dst_conflict", 0.0)), 4),
+            "synergy_gain": round(float(fusion.get("synergy_gain", 0.0)), 4),
+            "synergy_state": str(fusion.get("synergy_state", "baseline")),
+            "modality_scores": dict(runtime.modality_scores),
+            "shapley": dict(fusion.get("shapley", {})),
             "level": runtime.level,
             "reasons": runtime.reasons,
             "window_count": len(runtime.samples),

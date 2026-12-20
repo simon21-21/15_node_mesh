@@ -100,18 +100,26 @@ function samplingView(rows = [], now) {
 function ruleRiskView(risk) {
   if (!risk?.updated_at) return '';
   const names = { normal: '正常', warning: '关注', high: '高风险' };
+  const synNames = { parallel:'同升无增益', discordant:'多源分歧', visual_confirmed: '空地视觉互证', corroborated: '多源DST协同互证', single_modal: '单源孤立告警(待核验)', baseline: '基线平稳' };
+  const synState = risk.synergy_state || 'baseline';
+  const dstLine = risk.dst_belief != null
+    ? `<br>DST融合 Bel=${number(risk.dst_belief * 100, 1)}% · Max=${number(risk.max_baseline_score ?? risk.score, 0)}% · 增益 ${(Number(risk.synergy_gain || 0) >= 0 ? '+' : '')}${number(Number(risk.synergy_gain || 0) * 100, 1)}% · 不确定度 m(Θ)=${number(Number(risk.dst_uncertainty || 0) * 100, 0)}% · 冲突 K=${number(risk.dst_conflict || 0, 2)}`
+    : '';
   return `<div class="risk-strip ${escapeHtml(risk.level || 'normal')}">
-    <strong>地面端规则参考 · ${names[risk.level] || '待判定'} · ${number(risk.score || 0, 0)}分</strong>
-    <span>${escapeHtml((risk.reasons || []).join('、') || '暂无异常')}</span>
-    <small>用于数据集规则标签；采集仍由节点独立学习控制</small></div>`;
+    <strong>地面端DST协同评估 · ${names[risk.level] || '待判定'} · ${number(risk.score || 0, 0)}分 [${escapeHtml(synNames[synState] || synState)}]</strong>
+    <span>${escapeHtml((risk.reasons || []).join('、') || '暂无异常')}${dstLine}</span>
+    <small>Shapley 贡献（分） ${escapeHtml(Object.entries(risk.shapley || {}).map(([k,v])=>k+" "+number(100*v,1)).join(" · ") || "暂无有效模态")}</small></div>`;
 }
 
 function inspectionView(state) {
   if (!state) return '';
-  const labels={waiting_ack:'等待节点确认',applied:'节点已接受加强监测',rejected:'节点拒绝',timeout:'确认超时',expired:'临时请求已结束',unconfirmed:'节点状态未刷新'};
-  return `<div class="sampling-panel inspection-node"><strong>无人机联动 · ${escapeHtml(labels[state.status] || state.status)}</strong><br>
-    ${escapeHtml(state.reason)} · 剩余约 ${integer(state.remaining_seconds)} s
-    <small>实际执行档位见下方采集状态；正常基准保持不变</small></div>`;
+  const isRelax = state.action_mode === 'relax' || ((Number(state.sensor_mask || 0) & 0x80) !== 0);
+  const modeTag = isRelax ? '无病害降频 (Relax)' : '病害加密 (Boost)';
+  const labels={waiting_ack:'等待节点确认',applied:isRelax?'节点已接受适度降频':'节点已接受加强监测',rejected:'节点拒绝',timeout:'确认超时',expired:'临时请求已结束',unconfirmed:'节点状态未刷新'};
+  const pol = state.policy ? ` · VDSI=${number(state.policy.visual_severity,2)} · P=${number(state.policy.posterior_risk,2)} · 连续参考 ${integer(state.policy.optimal_period_ms)} ms · 轮询边界 ${escapeHtml(Object.entries(state.policy.poll_bounds_ms || {}).map(([k,v])=>k+" "+v+" ms").join(" / "))}` : '';
+  return `<div class="sampling-panel inspection-node"><strong>${escapeHtml(state.source_vehicle || 'UAV')} 视觉闭环 [${modeTag}] · ${escapeHtml(labels[state.status] || state.status)}</strong><br>
+    ${escapeHtml(state.reason)} · 需求 ${integer(state.demand_percent)}% · 剩余约 ${integer(state.remaining_seconds)} s${pol}
+    <small>区间风险与设备约束优化。实际轮询见下方采集状态</small></div>`;
 }
 
 function renderInspection(info) {

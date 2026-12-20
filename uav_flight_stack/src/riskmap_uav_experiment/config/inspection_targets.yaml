@@ -1,0 +1,124 @@
+# Pure-LiDAR Autonomous Defect Inspection Mission Configuration
+# Calibrated from real handheld pure-LiDAR + MAVROS survey: survey_20261209_185259
+#   - Frame          : PX4 map (ENU) fused with Faster-LIO (origin = start tape mark)
+#   - Loop closure   : dXY = 2.87 cm, dZ = 1.21 cm, dYaw = 2.22 deg
+#   - LIO vs MAVROS  : mean = 3.61 cm, max = 12.84 cm, max_yaw = 3.39 deg
+#   - Walk health    : 100.0% healthy (t=1.2..137.3s), D435i 9.83 Hz, cloud median 11,253 pts
+calibrated: true
+frame_id: map
+
+# Home hover pose directly above the start tape mark (takeoff, return & AUTO.LAND point)
+home_pose: [0.0, 0.0, 1.15, 0.0]
+
+# Select any subset of 1..3 targets to inspect (e.g. [1], [1, 3], [1, 2, 3]).
+# Can also be overridden on CLI via: --targets 1  or  --targets 1,3
+# Future LoRa integration: set target_source: lora_risk to rank targets by fixed-node risk.
+target_source: config
+active_targets: [1, 2, 3]
+lora_risk_threshold: 0.45
+lora_max_targets: 3
+
+# Calibrated safe centerline transit waypoints from survey_20261209_185259 (~1.0 m spacing, z=1.15 m).
+# Reverse order is automatically used for RETURN_HOME back to home_pose.
+corridor_waypoints:
+  - [0.000,  0.000, 1.15,  0.0000]  # 00: Start / home hover (square open space)
+  - [0.996, -0.217, 1.15, -0.2145]  # 01
+  - [1.971, -0.494, 1.15, -0.2772]  # 02
+  - [2.968, -0.587, 1.15, -0.0924]  # 03
+  - [3.500, -0.750, 1.15, -0.0500]  # 04: Board 1 station
+  - [4.450, -0.450, 1.15,  0.1000]  # 05
+  - [5.450, -0.520, 1.15, -0.1500]  # 06
+  - [6.450, -1.050, 1.15, -0.5000]  # 07
+  - [7.550, -1.620, 1.15, -0.3500]  # 08
+  - [8.650, -1.720, 1.15, -0.0800]  # 09
+  - [9.700, -1.840, 1.15, -0.1000]  # 10
+  - [10.450, -1.620, 1.15, 0.1200]  # 11: Board 2 station (aligned with window frame center)
+  - [11.556, -1.850, 1.15, -0.2500] # 12: Board 3 station
+
+# Calibrated 3 defect board hover inspection targets (MAVROS map frame relative to start).
+# Yaw aligns the forward D435i directly onto each board; TPSegFormer triggers only after hover settle.
+targets:
+  1:
+    id: 1
+    node_id: 14
+    name: "1号板-裂缝"
+    corridor_index: 4
+    # Handheld stop #1: (3.499, -0.896, z_meas=1.589), yaw=-97.5 deg (right wall).
+    # Flight #1 at z=1.38m cut off top 70% of Board 1; restored to z=1.58m so full board is centered!
+    pose: [3.499, -0.896, 1.58, -1.7009]
+    hover_settle_s: 2.0
+    burst_frames: 3
+  2:
+    id: 2
+    node_id: 12
+    name: "2号板-裂缝剥落"
+    corridor_index: 11
+    # Flight #2 at (10.753, -1.514, z=1.36, yaw=+89.8deg) aimed too low (window sill at top 30%)
+    # and too far +X (window frame on left 38%, U-turn pillar on right).
+    # Raised z 1.36 -> 1.60m, shifted back along centerline to (10.40, -1.60), yaw +96deg to center Board 2!
+    pose: [10.400, -1.600, 1.60, 1.6755]
+    hover_settle_s: 2.0
+    burst_frames: 3
+  3:
+    id: 3
+    node_id: 11
+    name: "3号板-剥落"
+    corridor_index: 12
+    # Flight #2 at z=1.37m horizontally centered Board 3 perfectly, but bottom edge sat at top 26% of frame.
+    # Raised z 1.37 -> 1.62m (+0.25m) to center full Board 3 & both peeling spots cleanly in frame!
+    pose: [11.556, -1.954, 1.62, -1.5768]
+    hover_settle_s: 2.0
+    burst_frames: 3
+
+execution:
+  # Match proven 28com_uav Takeoff: stream complete home_pose (z=1.15m) before OFFBOARD
+  # so ground arm -> switch OFFBOARD lifts off cleanly without PX4 ground-detect stall.
+  takeoff_profile: legacy_position_step
+  takeoff_timeout_s: 25.0
+  takeoff_max_drift_m: 0.50
+  setpoint_rate_hz: 50.0
+  # Precise narrow-space inspection tolerances (unchanged — slow & steady!)
+  position_tolerance_m: 0.16
+  yaw_tolerance_rad: 0.14
+  # Smooth continuous transit pass-through radius (no full stop-and-go at intermediate corridor pts)
+  transit_pass_radius_m: 0.42
+  transit_settle_s: 0.0
+  hover_motion_tolerance_m: 0.06
+  takeoff_settle_s: 2.0
+  home_return_settle_s: 1.5
+  segment_timeout_s: 12.0
+  waypoint_timeout_s: 30.0
+  ego_goal_timeout_s: 10.0
+  ego_command_timeout_s: 0.50
+  use_ego_planner: true
+  # Transit EGO-Planner speed (faster corridor cruise; inspection hover remains slow & gentle!)
+  ego_transit_max_vel: 0.65
+  ego_transit_max_acc: 0.85
+  return_to_home: true
+  home_land_ignore_yaw: true
+  auto_land_at_home: true
+  auto_land_timeout_s: 45.0
+  touchdown_settle_s: 1.0
+  post_land_wifi_flush_wait_s: 20.0
+  auto_shutdown_after_land: true
+
+safety:
+  # Tightened to verified right-hand tunnel envelope (z_max raised to 1.90m for Board 1 at z=1.58m)
+  geofence:
+    x_min: -1.0
+    x_max: 13.5
+    y_min: -3.2
+    y_max: 1.5
+    z_min: 0.35
+    z_max: 1.90
+  max_setpoint_speed_mps: 0.35
+  transit_max_speed_mps: 0.65
+  max_yaw_rate_rps: 0.20
+  transit_yaw_rate_rps: 0.45
+  max_setpoint_lead_m: 0.55
+  max_command_step_m: 0.22
+  odom_timeout_s: 0.30
+  localization_timeout_s: 0.40
+  fcu_state_timeout_s: 2.50
+  startup_xy_tolerance_m: 0.20
+  require_lidar_healthy: true

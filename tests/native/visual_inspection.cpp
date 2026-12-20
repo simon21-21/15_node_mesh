@@ -13,6 +13,14 @@ static void leaseTests() {
   assert(!lease.apply(1,7,100,60,21000)); // old request cannot undo cancellation
   assert(lease.apply(3,7,100,60,0xfffffff0));assert(lease.remaining(0xfffffff0)==60);
   assert(lease.remaining(static_cast<uint32_t>(0xfffffff0u+60000))==0);
+  // Bidirectional relax mode (bit 7 = 0x80): lowers demand when local risk < 0.85,
+  // but automatically yields to local demand when acute local risk >= 0.85.
+  assert(!lease.apply(4,0x80,30,60,100)); // sensor bits cannot be zero
+  assert(lease.apply(5,static_cast<uint8_t>(0x80 | 7),30,60,100));
+  assert(lease.isRelax(100) && !lease.isBoost(100));
+  assert(std::fabs(lease.demand(0,0.70f,100,0.40f)-0.30f)<1e-5f);
+  assert(std::fabs(lease.demand(0,0.20f,100,0.10f)-0.20f)<1e-5f);
+  assert(std::fabs(lease.demand(0,0.92f,100,0.90f)-0.92f)<1e-5f); // acute safety override
   static_assert(sizeof(Protocol::InspectionSetPayload)==7,"wire");
   static_assert(sizeof(Protocol::InspectionStatusPayload)==10,"wire");
 }

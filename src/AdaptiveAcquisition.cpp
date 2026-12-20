@@ -190,7 +190,7 @@ bool AdaptiveAcquisition::tick(uint32_t now) {
       } else if (vibrationStartupDone_ && !bandScan_ &&
                  (Config::WTVB_LEGACY_FORMAT || rateVerified_)) {
         const float scoreDt=lastVibrationScoreMs_ ? (completed-lastVibrationScoreMs_)/1000.0f : dt;
-        ok=models_[0].observe(features,scoreDt,!inspectionAffects(0,completed));scored=ok;lastVibrationScoreMs_=completed;
+        ok=models_[0].observe(features,scoreDt,!inspectionBoostAffects(0,completed));scored=ok;lastVibrationScoreMs_=completed;
       }
       if (ok && settled) {
         if (bandScan_) ++probeValidSamples_;
@@ -201,10 +201,10 @@ bool AdaptiveAcquisition::tick(uint32_t now) {
         if (tiltSettling_ > 0) --tiltSettling_;
       } else if (tiltBandwidthVerified_) {
         const float scoreDt=lastTiltScoreMs_ ? (completed-lastTiltScoreMs_)/1000.0f : dt;
-        ok=models_[2].observe(features,scoreDt,!inspectionAffects(2,completed));scored=ok;lastTiltScoreMs_=completed;
+        ok=models_[2].observe(features,scoreDt,!inspectionBoostAffects(2,completed));scored=ok;lastTiltScoreMs_=completed;
       }
     } else if (ok && i == 1 && sgfSettling_ > 0) --sgfSettling_;
-    else if (ok) { ok=models_[i].observe(features,dt,!inspectionAffects(i,completed));scored=ok; }
+    else if (ok) { ok=models_[i].observe(features,dt,!inspectionBoostAffects(i,completed));scored=ok; }
     if (!ok) models_[i].fail();
     if (!wasReady && models_[i].ready()) {
       const unsigned dimensions = i == 0 ? 7 : i == 1 ? 1 : 2;
@@ -314,7 +314,7 @@ void AdaptiveAcquisition::updateDistanceMode(uint32_t now) {
   const uint8_t requested = std::min<unsigned>(2,static_cast<unsigned>(effectiveDemand(1,now)*3));
   if (requested == sgfMode_) return;
   const uint32_t hold = requested > sgfMode_ ? Config::SGF_MODE_HOLD_MS : 2*Config::SGF_MODE_HOLD_MS;
-  if (now-lastSgfChangeMs_ < hold && !(inspectionAffects(1,now) && requested>sgfMode_)) return;
+  if (now-lastSgfChangeMs_ < hold && !(inspectionBoostAffects(1,now) && requested>sgfMode_)) return;
   sgfModeVerified_ = sensors_.setSgfMode(Config::SGF_ADDRESS,requested,Config::MODBUS_TIMEOUT_MS);
   // Slow backoff also covers firmware variants that reject high-speed mode.
   nextSgfAttemptMs_ = millis() + 60000;

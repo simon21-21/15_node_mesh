@@ -15,13 +15,13 @@ echo Install Python, or run server.py with your Python interpreter.
 pause
 exit /b 1
 :python_path
-python -u "%~dp0server.py" --open-browser
+python -u "%~dp0server.py" --bind 0.0.0.0 --uav http://100.118.209.118:8090 --open-browser
 goto finished
 :python_conda
-"%USERPROFILE%\miniconda3\python.exe" -u "%~dp0server.py" --open-browser
+"%USERPROFILE%\miniconda3\python.exe" -u "%~dp0server.py" --bind 0.0.0.0 --uav http://100.118.209.118:8090 --open-browser
 goto finished
 :python_launcher
-py -3 -u "%~dp0server.py" --open-browser
+py -3 -u "%~dp0server.py" --bind 0.0.0.0 --uav http://100.118.209.118:8090 --open-browser
 :finished
 if errorlevel 1 echo Server failed to start. See the error above.
 pause

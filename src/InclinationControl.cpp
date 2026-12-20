@@ -22,7 +22,7 @@ void AdaptiveAcquisition::updateTiltBandwidth(uint32_t now) {
   const bool up=Learning::hwtBandwidthHz(requested) > Learning::hwtBandwidthHz(tiltBandwidth_);
   if (now-lastTiltNormalChangeMs_ <
       (up ? Config::HWT_BANDWIDTH_UP_HOLD_MS : Config::HWT_BANDWIDTH_DOWN_HOLD_MS) &&
-      !(inspectionAffects(2,now) && up)) return;
+      !(inspectionBoostAffects(2,now) && up)) return;
   tiltBandwidthVerified_=sensors_.setHwt901B485Bandwidth(
       Config::HWT901B_ADDRESS,requested,Config::MODBUS_TIMEOUT_MS);
   const uint32_t changed=millis();

@@ -133,9 +133,14 @@ struct RiskGearAckPayload {
 };
 
 // Temporary visual-inspection lease. No calibration or model state on wire.
+// sensorMask bits 0..2: vibration(1), distance(2), tilt(4) (only present devices).
+// sensorMask bit 7 (0x80): 0 = Boost (defect confirmed, lower bound on demand),
+//                          1 = Relax (visually clear, safety-bounded upper cap on demand).
+constexpr uint8_t INSPECTION_SENSOR_BITS = 0x07;
+constexpr uint8_t INSPECTION_MODE_RELAX = 0x80;
 struct InspectionSetPayload {
   uint8_t targetNode;
-  uint8_t sensorMask; // bits 0..2: vibration, distance, tilt (only present devices)
+  uint8_t sensorMask; // bits 0..2: sensor mask; bit 7: 0=Boost, 1=Relax
   uint8_t demandPercent;
   uint16_t durationSeconds; // 0=release, 1..120=volatile lease
   uint16_t requestId;

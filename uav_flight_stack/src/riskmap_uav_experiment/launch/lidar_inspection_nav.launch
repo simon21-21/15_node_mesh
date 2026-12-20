@@ -1,0 +1,47 @@
+<launch>
+  <arg name="start_mapping" default="true"/>
+  <arg name="guard_config" default="$(find riskmap_uav_experiment)/config/lidar_navigation.yaml"/>
+  <arg name="ego_config" default="$(find riskmap_uav_experiment)/config/ego_inspection.yaml"/>
+  <group if="$(arg start_mapping)">
+    <rosparam command="load" file="$(find faster_lio)/config/mid360.yaml"/>
+    <param name="feature_extract_enable" value="false"/>
+    <param name="point_filter_num" value="3"/>
+    <param name="max_iteration" value="3"/>
+    <param name="filter_size_surf" value="0.30"/>
+    <param name="filter_size_map" value="0.30"/>
+    <param name="cube_side_length" value="1000.0"/>
+    <param name="path_save_en" value="false"/>
+    <param name="pcd_save/pcd_save_en" value="false"/>
+    <param name="publish/scan_publish_en" value="true"/>
+    <param name="publish/dense_publish_en" value="true"/>
+    <param name="publish/scan_bodyframe_pub_en" value="true"/>
+    <param name="publish/tf_world_frame" value="riskmap_lio_world"/>
+    <param name="publish/tf_imu_frame" value="riskmap_lio_body"/>
+    <node pkg="faster_lio" type="run_mapping_online" name="riskmap_lio_mapping" output="screen">
+      <remap from="/Odometry" to="/riskmap_lio/odometry"/>
+      <remap from="/cloud_registered" to="/riskmap_lio/cloud_registered"/>
+      <remap from="/cloud_registered_body" to="/riskmap_lio/cloud_body"/>
+    </node>
+  </group>
+  <node pkg="riskmap_uav_experiment" type="lidar_navigation.py" name="riskmap_lidar" output="screen">
+    <rosparam command="load" file="$(arg guard_config)"/>
+  </node>
+  <node pkg="ego_planner" type="ego_planner_node" name="riskmap_ego" output="screen">
+    <rosparam command="load" file="$(arg ego_config)"/>
+    <remap from="/odom_world" to="/mavros/local_position/odom"/>
+    <remap from="/grid_map/odom" to="/mavros/local_position/odom"/>
+    <remap from="/grid_map/cloud" to="/riskmap_lidar/cloud_map"/>
+    <remap from="/grid_map/depth" to="/riskmap_navigation/unused_depth"/>
+    <remap from="/grid_map/pose" to="/riskmap_navigation/unused_pose"/>
+    <remap from="/waypoint_generator/waypoints" to="/riskmap_navigation/waypoints"/>
+    <remap from="/planning/bspline" to="/riskmap_navigation/bspline"/>
+    <remap from="/planning/data_display" to="/riskmap_navigation/data_display"/>
+    <remap from="/grid_map/occupancy" to="/riskmap_navigation/occupancy"/>
+    <remap from="/grid_map/occupancy_inflate" to="/riskmap_navigation/occupancy_inflate"/>
+  </node>
+  <node pkg="ego_planner" type="traj_server" name="riskmap_traj_server" output="screen">
+    <remap from="/planning/bspline" to="/riskmap_navigation/bspline"/>
+    <remap from="/position_cmd" to="/riskmap_navigation/pos_cmd"/>
+    <param name="traj_server/time_forward" value="1.0"/>
+  </node>
+</launch>

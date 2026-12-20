@@ -152,9 +152,11 @@ def parse_inspection_status(line):
     else:
         node,uptime,request,remaining,mask,demand=values;status=0
         if not 0<=uptime<=0xFFFFFFFF:return None
-    if not (1<=node<=15 and 0<=request<=65535 and 0<=remaining<=120 and 1<=mask<=7 and 1<=demand<=100):return None
+    valid_mask = (mask & 0x07) != 0 and (mask & ~0x87) == 0
+    if not (1<=node<=15 and 0<=request<=65535 and 0<=remaining<=120 and valid_mask and 1<=demand<=100):return None
     return dict(kind='ack' if parts[0]=='IACK' else 'status',node_id=node,request_id=request,status=status,
-                remaining_seconds=remaining,sensor_mask=mask,demand_percent=demand,node_uptime_ms=uptime)
+                remaining_seconds=remaining,sensor_mask=mask,demand_percent=demand,
+                action_mode='relax' if (mask & 0x80) else 'boost',node_uptime_ms=uptime)
 
 
 SAMPLING_FIELDS = (
@@ -353,6 +355,8 @@ class DashboardState:
                 self.risk_states[node_id]["command_status"] = "monitor_only"
 
     def snapshot(self, limit: int) -> dict[str, object]:
+        # Do not acquire the inspection lock while holding the prior provider's lock.
+        inspection = self.inspection.snapshot() if self.inspection else None
         with self.lock:
             nodes = [self.latest[node_id].copy() for node_id in sorted(self.latest)]
             readings = list(self.readings)[-limit:]
@@ -379,7 +383,7 @@ class DashboardState:
                 "readings": readings,
                 "configs": configs,
                 "risks": [r.copy() for r in self.risk_states.values()],
-                "inspection": self.inspection.snapshot() if self.inspection else None,
+                "inspection": inspection,
                 "sampling": [record.copy() for sensors in self.sampling_states.values()
                              for record in sensors.values()],
                 "channel": {
@@ -862,10 +866,19 @@ def main() -> int:
     collector = DemoCollector(state, risk_analyzer) if args.demo else SerialCollector(
         state, args.serial_port, args.baud, risk_analyzer
     )
-    # Rule labels still have no gear sender. Visual evidence uses a separate bounded lease.
+    # Rule labels still have no gear sender. Visual evidence uses a separate bounded
+    # bidirectional lease (bounded likelihood + discrete polling policy for Boost/Relax).
+    def _prior_risk_for_node(nid: int) -> float | None:
+        with state.lock:
+            entry = state.risk_states.get(nid) or {}
+            if not entry.get("updated_at") or time.time() - entry["updated_at"] > 15 or not entry.get("enabled"):
+                return None
+            return max(float(entry.get("dst_belief", 0)), float(entry.get("score", 0)) / 100)
+
     state.inspection=InspectionCoordinator(collector.send_inspection,
         lambda:state.connected and state.serial_port!='DEMO',uav_url=args.uav_url,
-        node_map=args.node_map,enabled=not (args.demo or args.no_visual_control))
+        node_map=args.node_map,enabled=not (args.demo or args.no_visual_control),
+        risk_provider=_prior_risk_for_node,adaptive_policy=True)
     static_dir = pathlib.Path(__file__).with_name("gateway_dashboard")
     if not (static_dir / "index.html").is_file():
         raise SystemExit(f"前端文件不存在：{static_dir}")

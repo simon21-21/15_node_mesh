@@ -25,8 +25,11 @@ class AdaptiveAcquisition {
  private:
   Learning::InspectionLease inspection_;
   bool inspectionAffects(unsigned sensor,uint32_t now) const { return inspection_.affects(sensor,now); }
+  bool inspectionBoostAffects(unsigned sensor,uint32_t now) const {
+    return inspection_.affects(sensor,now) && inspection_.isBoost(now);
+  }
   float effectiveDemand(unsigned sensor,uint32_t now) const {
-    return inspection_.demand(sensor,models_[sensor].demand(),now);
+    return inspection_.demand(sensor,models_[sensor].demand(),now,models_[sensor].risk());
   }
   SensorDrivers& sensors_;
   Protocol::SensorPayload latest_{};

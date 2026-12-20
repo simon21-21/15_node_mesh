@@ -91,8 +91,17 @@ static Preferences gPreferences;
 
 static uint16_t activeReportInterval() {
   portENTER_CRITICAL(&gNodeStateMux);
-  const uint16_t interval = gNodeState.inspection.remainingSeconds ?
-      std::min<uint16_t>(500,gNodeState.reportIntervalMs) : gNodeState.reportIntervalMs;
+  uint16_t interval = gNodeState.reportIntervalMs;
+  if (gNodeState.inspection.remainingSeconds) {
+    if (gNodeState.inspection.sensorMask & Protocol::INSPECTION_MODE_RELAX) {
+      // Visual clearance: allow relaxed low-power LoRa reporting (up to 3000 ms).
+      interval = std::max<uint16_t>(3000, interval);
+    } else if (gNodeState.inspection.demandPercent >= 70) {
+      interval = std::min<uint16_t>(500, interval);
+    } else {
+      interval = std::min<uint16_t>(1000, interval);
+    }
+  }
   portEXIT_CRITICAL(&gNodeStateMux);
   return interval;
 }
@@ -232,6 +241,17 @@ static void processNodeTraffic() {
       memcpy(&config, packet.bytes + sizeof(h), sizeof(config));
       if (h.ttl > 0) gMesh.relay(packet, NODE_ID, Config::BROADCAST_ID);
       if (config.targetNode == NODE_ID) applyConfig(config);
+      continue;
+    }
+    if (h.type == static_cast<uint8_t>(Protocol::PacketType::InspectionSet) &&
+        h.origin == Config::GATEWAY_ID &&
+        h.payloadLength == sizeof(Protocol::InspectionSetPayload)) {
+      Protocol::InspectionSetPayload insp{};
+      memcpy(&insp, packet.bytes + sizeof(h), sizeof(insp));
+      Serial.printf("INSPECT_RX,%lu,%u,%u,%u,%u,%u,%.1f,%.1f,%u\n",
+                    static_cast<unsigned long>(millis()), insp.targetNode,
+                    insp.durationSeconds, insp.sensorMask, insp.demandPercent,
+                    insp.requestId, packet.rssi, packet.snr, h.hops);
       continue;
     }
     if (h.type == static_cast<uint8_t>(Protocol::PacketType::RiskGearSet) &&
@@ -572,7 +592,9 @@ static void processGatewayCommands() {
     int consumed=0;
     if(sscanf(line,"INSPECT,%u,%u,%u,%u,%u%n",&node,&interval,&mask,&demand,&request,&consumed)==5 &&
        line[consumed]=='\0' && node>=1 && node<=Config::EXPECTED_SENSOR_NODE_COUNT &&
-       interval<=120 && mask>=1 && mask<=7 && demand>=1 && demand<=100 && request<=65535) {
+       interval<=120 && (mask & Protocol::INSPECTION_SENSOR_BITS) &&
+       !(mask & ~(Protocol::INSPECTION_SENSOR_BITS | Protocol::INSPECTION_MODE_RELAX)) &&
+       demand>=1 && demand<=100 && request<=65535) {
       sendInspection(node,interval,mask,demand,request);
     } else if (sscanf(line, "CFG,%u,%u,%u,%u", &node, &mode, &interval, &request) == 4 &&
         node >= 1 && node <= Config::EXPECTED_SENSOR_NODE_COUNT &&
@@ -799,6 +821,17 @@ static void runSniffer() {
       continue;
     }
 
+    if (h.type == static_cast<uint8_t>(Protocol::PacketType::InspectionSet) &&
+        h.origin == Config::GATEWAY_ID &&
+        h.payloadLength == sizeof(Protocol::InspectionSetPayload)) {
+      Protocol::InspectionSetPayload insp{};
+      memcpy(&insp, packet.bytes + sizeof(h), sizeof(insp));
+      Serial.printf("INSPECT_RX,%lu,%u,%u,%u,%u,%u,%.1f,%.1f,%u\n",
+                    static_cast<unsigned long>(millis()), insp.targetNode,
+                    insp.durationSeconds, insp.sensorMask, insp.demandPercent,
+                    insp.requestId, packet.rssi, packet.snr, h.hops);
+      continue;
+    }
     if (h.type == static_cast<uint8_t>(Protocol::PacketType::RiskGearSet) &&
         h.origin == Config::GATEWAY_ID &&
         h.payloadLength == sizeof(Protocol::RiskGearSetPayload)) {

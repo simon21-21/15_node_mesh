@@ -88,6 +88,27 @@ def parse_sniffer_line(line: str) -> Tuple[str, Optional[Dict[str, Any]]]:
     if line.startswith("STATUS,"):
         return "status", _parse_kv_fields(line.split(",")[1:])
 
+    if line.startswith("INSPECT_RX,"):
+        parts = line.split(",")
+        if len(parts) != 10:
+            return "malformed", None
+        try:
+            return "inspection_rx", {
+                "rx_time_iso": local_time_iso(),
+                "mcu_rx_ms": int(parts[1]),
+                "node_id": int(parts[2]),
+                "duration_s": int(parts[3]),
+                "sensor_mask": int(parts[4]),
+                "demand_percent": int(parts[5]),
+                "request_id": int(parts[6]),
+                "rssi_dbm": float(parts[7]),
+                "snr_db": float(parts[8]),
+                "hops": int(parts[9]),
+                "action_mode": "relax" if (int(parts[4]) & 0x80) else "boost",
+            }
+        except ValueError:
+            return "malformed", None
+
     if line.startswith("RISKGEAR_RX,"):
         parts = line.split(",")
         if len(parts) != 9:
@@ -261,6 +282,105 @@ class NodeRiskRuntime:
     packet_count: int = 0
     gateway_gear_ms: Optional[int] = None
     gateway_gear_monotonic: Optional[float] = None
+    modality_scores: Dict[str, float] = field(default_factory=dict)
+    dst_belief: float = 0.0
+    dst_uncertainty: float = 1.0
+    dst_conflict: float = 0.0
+    synergy_gain: float = 0.0
+    synergy_state: str = "baseline"
+
+
+_MODALITY_RELIABILITY = {
+    "vibration": 0.82, "distance": 0.88, "inclination": 0.88,
+    "water": 0.85, "environment": 0.68, "vision": 0.92, "fault": 0.86,
+}
+_MODALITY_BETA_NEG = {
+    "vibration": 0.45, "distance": 0.48, "inclination": 0.48,
+    "water": 0.35, "environment": 0.30, "vision": 0.65, "fault": 0.25,
+}
+_PHYSICAL_COUPLING = {
+    ("vibration", "distance"): 0.90, ("vibration", "inclination"): 0.85,
+    ("distance", "inclination"): 0.92, ("water", "distance"): 0.82,
+    ("water", "inclination"): 0.82, ("water", "vibration"): 0.72,
+    ("environment", "water"): 0.74, ("environment", "vibration"): 0.38,
+    ("environment", "distance"): 0.40, ("environment", "inclination"): 0.40,
+}
+
+
+def _dst_fuse_modalities(modality_scores: Dict[str, float]) -> Dict[str, Any]:
+    """Self-contained Deng-Modified DST fusion matching tools/sensor_fusion.py."""
+    items = []
+    for mod, raw in modality_scores.items():
+        if mod == "fault" or raw is None or not math.isfinite(float(raw)):
+            continue
+        r = max(0.0, min(1.0, float(raw)))
+        alpha = _MODALITY_RELIABILITY.get(mod, 0.78)
+        beta = _MODALITY_BETA_NEG.get(mod, 0.45)
+        ma = alpha * r
+        mn = alpha * beta * (1.0 - r)
+        mt = max(0.0, 1.0 - ma - mn)
+        items.append((mod, r, (ma, mn, mt)))
+    if not items:
+        return {"dst_belief": 0.0, "dst_uncertainty": 1.0, "dst_conflict": 0.0, "synergy_gain": 0.0, "synergy_state": "baseline"}
+    max_b = max(r for _, r, _ in items)
+    active = [m for m, r, _ in items if r >= 0.35]
+    if len(items) == 1:
+        b = items[0][2]
+        return {
+            "dst_belief": round(b[0], 4), "dst_uncertainty": round(b[2], 4),
+            "dst_conflict": 0.0, "synergy_gain": round(b[0] - max_b, 4),
+            "synergy_state": "single_modal" if active else "baseline",
+        }
+
+    def _jdist(b1, b2):
+        da, dn, dt = b1[0] - b2[0], b1[1] - b2[1], b1[2] - b2[2]
+        return math.sqrt(max(0.0, 0.5 * (da * da + dn * dn + dt * dt + da * dt + dn * dt)))
+
+    def _pair(b1, b2):
+        k = b1[0] * b2[1] + b1[1] * b2[0]
+        den = max(1e-6, 1.0 - k)
+        ma = (b1[0] * b2[0] + b1[0] * b2[2] + b1[2] * b2[0]) / den
+        mn = (b1[1] * b2[1] + b1[1] * b2[2] + b1[2] * b2[1]) / den
+        mt = (b1[2] * b2[2]) / den
+        s = ma + mn + mt
+        return (ma / s, mn / s, mt / s), k
+
+    n = len(items)
+    supports = [0.0] * n
+    conflicts = []
+    active_conflict = 0.0
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                continue
+            mi, mj = items[i][0], items[j][0]
+            c = _PHYSICAL_COUPLING.get((mi, mj), _PHYSICAL_COUPLING.get((mj, mi), 0.50))
+            supports[i] += c * (1.0 - _jdist(items[i][2], items[j][2]))
+            if j > i:
+                _, k_ij = _pair(items[i][2], items[j][2])
+                conflicts.append(k_ij)
+                if mi in active and mj in active:
+                    active_conflict = max(active_conflict, k_ij)
+    tot = sum(s + 0.05 for s in supports)
+    creds = [(s + 0.05) / tot for s in supports]
+    mcred = max(creds)
+    disc = []
+    for (_, _, b), w in zip(items, creds):
+        f = 0.65 + 0.35 * (w / max(1e-6, mcred))
+        ma, mn = b[0] * f, b[1] * f
+        disc.append((ma, mn, max(0.0, 1.0 - ma - mn)))
+    fused = disc[0]
+    for nxt in disc[1:]:
+        fused, _ = _pair(fused, nxt)
+    bel = max(0.0, min(1.0, fused[0]))
+    state = "corroborated" if len(active) >= 2 else ("single_modal" if len(active) == 1 else "baseline")
+    return {
+        "dst_belief": round(bel, 4),
+        "dst_uncertainty": round(max(0.0, min(1.0, fused[2])), 4),
+        "dst_conflict": round(max(conflicts) if conflicts else 0.0, 4),
+        "synergy_gain": round(bel - max_b, 4),
+        "synergy_state": state,
+    }
 
 
 class UavRiskEngine:
@@ -272,11 +392,15 @@ class UavRiskEngine:
         point_map: Optional[Dict[str, Any]] = None,
         alert_repeat_sec: float = 2.0,
         node_timeout_sec: float = 30.0,
+        platform: str = "uav",
+        assigned_nodes: Optional[List[int]] = None,
     ) -> None:
         self.config = risk_config
         self.point_map = (point_map or {}).get("points", {})
         self.alert_repeat_sec = max(0.2, float(alert_repeat_sec))
         self.node_timeout_sec = max(5.0, float(node_timeout_sec))
+        self.platform = str(platform or "uav").lower()
+        self.assigned_nodes = set(int(x) for x in assigned_nodes) if assigned_nodes else None
         window_size = max(5, int(self.config.get("window_samples", 20)))
         self.nodes: Dict[int, NodeRiskRuntime] = {
             nid: NodeRiskRuntime(samples=deque(maxlen=window_size))
@@ -290,6 +414,8 @@ class UavRiskEngine:
         point_map_path: Optional[pathlib.Path] = None,
         alert_repeat_sec: float = 2.0,
         node_timeout_sec: float = 30.0,
+        platform: str = "uav",
+        assigned_nodes: Optional[List[int]] = None,
     ) -> "UavRiskEngine":
         risk_cfg = json.loads(risk_config_path.read_text(encoding="utf-8"))
         pt_map = None
@@ -300,6 +426,8 @@ class UavRiskEngine:
             pt_map,
             alert_repeat_sec=alert_repeat_sec,
             node_timeout_sec=node_timeout_sec,
+            platform=platform,
+            assigned_nodes=assigned_nodes,
         )
 
     def point_info(self, node_id: int) -> Dict[str, str]:
@@ -573,10 +701,35 @@ class UavRiskEngine:
         scores = [
             (max(0.0, min(1.0, s)), r) for s, r in scores if s > 0.0
         ]
+        # Compute per-modality DST synergy summary alongside peak risk
+        mod_map: Dict[str, float] = {}
+        if valid_mask & 0x01:
+            mod_map["vibration"] = max([s for s, r in scores if "振动" in r] + [0.0])
+        if valid_mask & 0x02:
+            mod_map["distance"] = max([s for s, r in scores if "距离" in r] + [0.0])
+        if node_kind == 2 and (valid_mask & 0x04):
+            mod_map["inclination"] = max([s for s, r in scores if "倾角" in r] + [0.0])
+        if valid_mask & 0x18:
+            mod_map["environment"] = max([s for s, r in scores if "环境" in r] + [0.0])
+        if valid_mask & 0x20:
+            mod_map["water"] = max([s for s, r in scores if "水浸" in r] + [0.0])
+        if expected and (valid_mask & expected) != expected:
+            mod_map["fault"] = 0.85
+        dst = _dst_fuse_modalities(mod_map)
+        runtime.modality_scores = mod_map
+        runtime.dst_belief = float(dst["dst_belief"])
+        runtime.dst_uncertainty = float(dst["dst_uncertainty"])
+        runtime.dst_conflict = float(dst["dst_conflict"])
+        runtime.synergy_gain = float(dst["synergy_gain"])
+        runtime.synergy_state = str(dst["synergy_state"])
         if not scores:
             return 0.0, []
         scores.sort(key=lambda item: item[0], reverse=True)
-        return scores[0][0], [r for s, r in scores if s >= 0.35][:3]
+        effective = max(scores[0][0], runtime.dst_belief) if runtime.synergy_state == "corroborated" else scores[0][0]
+        reasons = [r for s, r in scores if s >= 0.35][:3]
+        if runtime.synergy_state == "corroborated" and len(reasons) < 3:
+            reasons.append("多传感器DST协同互证")
+        return effective, reasons
 
     def _candidate_level(self, runtime: NodeRiskRuntime) -> str:
         risk = self.config["risk_levels"]
@@ -667,6 +820,11 @@ class UavRiskEngine:
             "risk_level": runtime.level,
             "risk_level_code": LEVEL_CODES[runtime.level],
             "risk_score": round(runtime.score * 100.0, 1),
+            "dst_belief": runtime.dst_belief,
+            "dst_uncertainty": runtime.dst_uncertainty,
+            "dst_conflict": runtime.dst_conflict,
+            "synergy_gain": runtime.synergy_gain,
+            "synergy_state": runtime.synergy_state,
             "reasons": list(runtime.reasons),
             "sequence": int(meta.get("sequence", rec.get("sequence") or 0)),
             "hops": int(meta.get("hops", rec.get("hops") or 0)),
@@ -676,11 +834,13 @@ class UavRiskEngine:
             "sensors": sensor_snapshot,
         }
 
-    def active_risk_points(self, now_monotonic: Optional[float] = None) -> List[int]:
+    def active_risk_points(self, now_monotonic: Optional[float] = None, *, filter_assigned: bool = True) -> List[int]:
         """Return currently anomalous point IDs sorted by severity & score."""
         now = time.monotonic() if now_monotonic is None else now_monotonic
         ranked: List[Tuple[int, float, int]] = []
         for nid, rt in self.nodes.items():
+            if filter_assigned and self.assigned_nodes is not None and nid not in self.assigned_nodes:
+                continue
             if rt.level not in ("warning", "high"):
                 continue
             # Keep gateway-escalated or recently heard risk nodes active
@@ -693,6 +853,15 @@ class UavRiskEngine:
             ranked.append((LEVEL_CODES[rt.level], rt.score, -nid))
         ranked.sort(reverse=True)
         return [-item[2] for item in ranked]
+
+    def risk_map(self, now_monotonic: Optional[float] = None) -> Dict[int, float]:
+        """Return {node_id: risk_0_to_1} for all recently heard nodes."""
+        now = time.monotonic() if now_monotonic is None else now_monotonic
+        out: Dict[int, float] = {}
+        for nid, rt in self.nodes.items():
+            if rt.last_seen_monotonic is not None and (now - rt.last_seen_monotonic) <= self.node_timeout_sec * 3:
+                out[nid] = round(rt.score, 4)
+        return out
 
     def target_point_id(self, now_monotonic: Optional[float] = None) -> int:
         pts = self.active_risk_points(now_monotonic)
@@ -713,6 +882,11 @@ class UavRiskEngine:
             "risk_level": rt.level,
             "risk_level_code": LEVEL_CODES[rt.level],
             "risk_score": round(rt.score * 100.0, 1),
+            "dst_belief": rt.dst_belief,
+            "dst_uncertainty": rt.dst_uncertainty,
+            "dst_conflict": rt.dst_conflict,
+            "synergy_gain": rt.synergy_gain,
+            "synergy_state": rt.synergy_state,
             "reasons": list(rt.reasons),
             "source": rt.source,
         }
@@ -723,7 +897,8 @@ class UavRiskEngine:
         now_monotonic: Optional[float] = None,
     ) -> Dict[str, Any]:
         now = time.monotonic() if now_monotonic is None else now_monotonic
-        active_pts = self.active_risk_points(now)
+        active_pts = self.active_risk_points(now, filter_assigned=True)
+        all_active_pts = self.active_risk_points(now, filter_assigned=False)
         heard_nodes = [
             nid for nid, rt in self.nodes.items() if rt.last_seen_monotonic is not None
         ]
@@ -735,11 +910,15 @@ class UavRiskEngine:
         ]
         return {
             "timestamp": local_time_iso(),
+            "platform": self.platform,
+            "assigned_nodes": sorted(self.assigned_nodes) if self.assigned_nodes is not None else None,
             "serial": serial_state,
             "heard_count": len(heard_nodes),
             "online_count": len(online_nodes),
             "target_point_id": active_pts[0] if active_pts else 0,
             "active_risk_points": active_pts,
+            "all_active_risk_points": all_active_pts,
+            "risk_map": {str(k): v for k, v in self.risk_map(now).items()},
             "nodes": {
                 str(nid): self.node_summary(nid, now)
                 for nid in SENSOR_NODE_IDS

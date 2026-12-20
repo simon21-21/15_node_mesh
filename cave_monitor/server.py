@@ -6,6 +6,9 @@ from pathlib import Path
 import argparse, re, base64, ipaddress, json, mimetypes, os, threading, time, uuid, sys, webbrowser
 
 ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from joint_dispatch import JointDispatchCoordinator
 EVENTS = []
 LOCK = threading.Lock()
 CACHE = {}
@@ -14,6 +17,16 @@ UAV_CACHE = {}
 UAV_CACHE_LOCK = threading.Lock()
 UAV_PUSH_LOCK = threading.Lock()
 UAV_PUSH_STATE = {
+    'connected': False,
+    'timestamp': 0.0,
+    'monotonic': 0.0,
+    'pose': {'valid': False, 'x': 0.0, 'y': 0.0, 'z': 0.0, 'yaw': 0.0},
+    'trajectory': [],
+    'segmentation': {'online': False},
+    'captures': [],
+    'latest_jpeg': None,
+}
+UGV_PUSH_STATE = {
     'connected': False,
     'timestamp': 0.0,
     'monotonic': 0.0,
@@ -67,9 +80,26 @@ class Handler(SimpleHTTPRequestHandler):
                         headers={'Content-Type':'application/json'})
         with urlopen(request,timeout=2.) as response:return json.loads(response.read(200000))
 
+    def _joint(self):
+        coord = getattr(self.server, 'joint', None)
+        if coord is None:
+            coord = JointDispatchCoordinator(
+                gateway_url=getattr(self.server, 'gateway', 'http://127.0.0.1:8765'),
+                uav_cmd_url=getattr(self.server, 'uav_cmd', 'http://100.118.209.118:8095'),
+                ugv_cmd_url=getattr(self.server, 'ugv_cmd', ''),
+                validate_url=_validate_private_http,
+            )
+            self.server.joint = coord
+        return coord
+
     def do_GET(self):
         p = urlparse(self.path)
         q = parse_qs(p.query)
+
+        if p.path == '/api/joint/status':
+            poll_v = q.get('poll_vehicles', ['0'])[0] in ('1', 'true', 'yes')
+            self.json(self._joint().snapshot(refresh=True, poll_vehicles=poll_v))
+            return
 
         if p.path=='/api/inspection':
             try:self.json(self._inspection_proxy())
@@ -124,6 +154,16 @@ class Handler(SimpleHTTPRequestHandler):
                 self.json({'error': str(e), 'connected': False}, 503)
             return
 
+        if p.path == '/api/ugv/telemetry':
+            with UAV_PUSH_LOCK:
+                fresh = UGV_PUSH_STATE['connected'] and (time.monotonic() - UGV_PUSH_STATE['monotonic']) < 15.0
+                payload = {k: v for k, v in UGV_PUSH_STATE.items() if k not in ('latest_jpeg', 'monotonic')}
+                payload['connected'] = bool(fresh)
+                payload['vehicle_id'] = 'UGV-01'
+                payload['source'] = 'push'
+            self.json(payload)
+            return
+
         if p.path == '/api/uav/telemetry':
             # If a recent pushed telemetry frame exists and no explicit remote URL is requested, serve it
             explicit_uav = q.get('uav', [''])[0].strip()
@@ -132,9 +172,16 @@ class Handler(SimpleHTTPRequestHandler):
                     UAV_PUSH_STATE['connected']
                     and (time.monotonic() - UAV_PUSH_STATE['monotonic']) < 5.0
                 )
+                ugv_fresh = (
+                    UGV_PUSH_STATE['connected']
+                    and (time.monotonic() - UGV_PUSH_STATE['monotonic']) < 15.0
+                )
+                ugv_payload = {k: v for k, v in UGV_PUSH_STATE.items() if k not in ('latest_jpeg', 'monotonic')} if ugv_fresh else None
                 if push_fresh and not explicit_uav:
                     payload = {k: v for k, v in UAV_PUSH_STATE.items() if k not in ('latest_jpeg', 'monotonic')}
                     payload['source'] = 'push'
+                    if ugv_payload is not None:
+                        payload['ugv'] = ugv_payload
                     self.json(payload)
                     return
             try:
@@ -307,6 +354,51 @@ class Handler(SimpleHTTPRequestHandler):
             self.json({'error': 'Only local origins may write'}, 403)
             return
 
+        if p.path == '/api/joint/config':
+            try:
+                body = json.loads(self.rfile.read(min(length, 16384)) or b'{}') if length > 0 else {}
+                self.json(self._joint().configure(body))
+            except Exception as exc:
+                self.json({'error': str(exc)}, 400)
+            return
+
+        if p.path == '/api/joint/standby':
+            try:
+                body = json.loads(self.rfile.read(min(length, 16384)) or b'{}') if length > 0 else {}
+                self.json(self._joint().enter_standby(anomaly_nodes=body.get('anomaly_nodes')))
+            except Exception as exc:
+                self.json({'error': str(exc)}, 400)
+            return
+
+        if p.path == '/api/joint/launch':
+            try:
+                body = json.loads(self.rfile.read(min(length, 16384)) or b'{}') if length > 0 else {}
+                self.json(self._joint().launch(
+                    platforms=body.get('platforms'),
+                    auto_arm=bool(body.get('auto_arm', False)),
+                    force=bool(body.get('force', False)),
+                ))
+            except Exception as exc:
+                self.json({'error': str(exc)}, 400)
+            return
+
+        if p.path == '/api/joint/abort':
+            self.json(self._joint().abort())
+            return
+
+        if p.path == '/api/joint/reset':
+            self.json(self._joint().reset())
+            return
+
+        if p.path == '/api/joint/simulate':
+            try:
+                body = json.loads(self.rfile.read(min(length, 16384)) or b'{}') if length > 0 else {}
+                nodes = body.get('nodes') or []
+                self.json(self._joint().simulate_anomalies(nodes))
+            except Exception as exc:
+                self.json({'error': str(exc)}, 400)
+            return
+
         if p.path == '/api/uav/reset_trajectory':
             with UAV_PUSH_LOCK:
                 UAV_PUSH_STATE['trajectory'] = []
@@ -331,39 +423,44 @@ class Handler(SimpleHTTPRequestHandler):
                 self.json({'error': str(e)}, 503)
             return
 
-        if p.path == '/api/uav/telemetry':
+        if p.path in ('/api/uav/telemetry', '/api/ugv/telemetry'):
             if not 0 < length < 12_000_000:
                 self.json({'error': 'Invalid telemetry payload size'}, 413)
                 return
             try:
                 body = json.loads(self.rfile.read(length))
+                vehicle_id = str(body.get('vehicle_id') or ('UGV-01' if p.path == '/api/ugv/telemetry' else body.get('uav_id') or 'UAV-01'))
+                is_ugv = p.path == '/api/ugv/telemetry' or vehicle_id.upper().startswith('UGV')
+                target_state = UGV_PUSH_STATE if is_ugv else UAV_PUSH_STATE
                 with UAV_PUSH_LOCK:
-                    UAV_PUSH_STATE['connected'] = True
-                    UAV_PUSH_STATE['timestamp'] = time.time()
-                    UAV_PUSH_STATE['monotonic'] = time.monotonic()
+                    target_state['connected'] = True
+                    target_state['timestamp'] = time.time()
+                    target_state['monotonic'] = time.monotonic()
                     if isinstance(body.get('pose'), dict):
                         pose = body['pose']
-                        UAV_PUSH_STATE['pose'] = pose
+                        target_state['pose'] = pose
                         if pose.get('valid') and 'trajectory' not in body:
-                            traj = UAV_PUSH_STATE['trajectory']
-                            pt = [float(pose['x']), float(pose['y']), float(pose.get('z', 1.1)), time.time()]
+                            traj = target_state['trajectory']
+                            pt = [float(pose['x']), float(pose['y']), float(pose.get('z', 0.35 if is_ugv else 1.1)), time.time()]
                             traj.append(pt)
                             del traj[:-2000]
                     if isinstance(body.get('trajectory'), list):
-                        UAV_PUSH_STATE['trajectory'] = body['trajectory'][-2000:]
+                        target_state['trajectory'] = body['trajectory'][-2000:]
                     if isinstance(body.get('segmentation'), dict):
-                        UAV_PUSH_STATE['segmentation'] = body['segmentation']
+                        target_state['segmentation'] = body['segmentation']
                     if isinstance(body.get('captures'), list):
-                        UAV_PUSH_STATE['captures'] = body['captures'][-40:]
+                        target_state['captures'] = body['captures'][-40:]
                     if isinstance(body.get('image_base64'), str):
                         jpg = base64.b64decode(body['image_base64'], validate=True)
                         if jpg.startswith(b'\xff\xd8\xff'):
-                            UAV_PUSH_STATE['latest_jpeg'] = jpg
+                            target_state['latest_jpeg'] = jpg
                 try:
-                    self._inspection_proxy({k:body[k] for k in ('connected','pose','segmentation','simulated') if k in body},telemetry=True)
+                    fwd = {k: body[k] for k in ('connected', 'pose', 'segmentation', 'simulated', 'hover_confirmed', 'target_node_id') if k in body}
+                    fwd['vehicle_id'] = vehicle_id
+                    self._inspection_proxy(fwd, telemetry=True)
                 except Exception:
                     pass  # Node leases expire independently if the dashboard is unavailable.
-                self.json({'ok': True}, 200)
+                self.json({'ok': True, 'vehicle_id': vehicle_id}, 200)
             except Exception as e:
                 self.json({'error': str(e)}, 400)
             return
@@ -476,10 +573,14 @@ def main():
     p.add_argument('--bind', default='127.0.0.1')
     p.add_argument('--port', type=int, default=8790)
     p.add_argument('--gateway', default='http://127.0.0.1:8765')
-    p.add_argument('--uav', default='http://100.78.101.166:8090')
+    p.add_argument('--uav', default='http://100.118.209.118:8090')
+    p.add_argument('--uav-cmd', default='http://100.118.209.118:8095')
+    p.add_argument('--ugv-cmd', default='')
+    p.add_argument('--trigger-nodes', type=int, default=3)
     p.add_argument('--open-browser', action='store_true')
+    p.add_argument('--path', default='')
     a = p.parse_args()
-    url = f'http://127.0.0.1:{a.port}'
+    url = f'http://127.0.0.1:{a.port}{a.path}'
     if not (ROOT / 'dist/index.html').is_file():
         print('ERROR: dist/index.html is missing. Keep start.cmd, server.py and dist together.', flush=True)
         return 1
@@ -491,7 +592,16 @@ def main():
         return 1
     server.gateway = a.gateway
     server.uav = a.uav
-    print(f'CAVE observatory READY: {url} (gateway={a.gateway}, uav={a.uav})', flush=True)
+    server.uav_cmd = a.uav_cmd
+    server.ugv_cmd = a.ugv_cmd
+    server.joint = JointDispatchCoordinator(
+        gateway_url=a.gateway,
+        uav_cmd_url=a.uav_cmd,
+        ugv_cmd_url=a.ugv_cmd,
+        trigger_min_nodes=a.trigger_nodes,
+        validate_url=_validate_private_http,
+    )
+    print(f'CAVE observatory READY: {url} (gateway={a.gateway}, uav={a.uav}, uav_cmd={a.uav_cmd}, ugv_cmd={a.ugv_cmd or "unset"})', flush=True)
     print('Keep this window open while using the interface. Press Ctrl+C to stop.', flush=True)
     if a.open_browser:
         def open_page():

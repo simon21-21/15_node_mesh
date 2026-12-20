@@ -134,6 +134,7 @@ class RosBridge:
         self.pub_target = rospy.Publisher("/cave_lora/target_point_id", UInt8, queue_size=10, latch=True)
         self.pub_active = rospy.Publisher("/cave_lora/active_risk_points", UInt8MultiArray, queue_size=10, latch=True)
         self.pub_status = rospy.Publisher("/cave_lora/node_status_json", String, queue_size=10, latch=True)
+        self.pub_risk_map = rospy.Publisher("/cave_lora/risk_map_json", String, queue_size=10, latch=True)
 
     def is_shutdown(self) -> bool:
         return bool(self.rospy.is_shutdown())
@@ -204,6 +205,9 @@ class RosBridge:
         self.pub_status.publish(
             self.String(data=json.dumps(snapshot, ensure_ascii=False))
         )
+        self.pub_risk_map.publish(
+            self.String(data=json.dumps(snapshot.get("risk_map", {}), ensure_ascii=False))
+        )
 
 
 def parse_args(argv: List[str]) -> argparse.Namespace:
@@ -233,6 +237,17 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     parser.add_argument("--no-log", action="store_true", help="Disable file logging")
     parser.add_argument("--alert-repeat-sec", type=float, default=2.0)
     parser.add_argument("--node-timeout-sec", type=float, default=30.0)
+    parser.add_argument(
+        "--platform",
+        choices=("uav", "ugv"),
+        default="uav",
+        help="Vehicle role (uav=E290 N17, ugv=E290 N16)",
+    )
+    parser.add_argument(
+        "--assigned-nodes",
+        default="",
+        help="Optional comma-separated node IDs assigned to this platform (e.g. '11,12,14' for UAV or '6,7,8,9' for UGV)",
+    )
     parser.add_argument(
         "--standalone",
         action="store_true",
@@ -268,6 +283,8 @@ def run() -> int:
             args.node_timeout_sec = float(
                 rospy.get_param("~node_timeout_sec", args.node_timeout_sec)
             )
+            args.platform = str(rospy.get_param("~platform", args.platform))
+            args.assigned_nodes = str(rospy.get_param("~assigned_nodes", args.assigned_nodes))
             enable_log = bool(rospy.get_param("~enable_log", not args.no_log))
             args.no_log = not enable_log
             ros = RosBridge()
@@ -302,11 +319,14 @@ def run() -> int:
         else:
             print(f"[{local_time_iso()}] [WARN] {text}", flush=True)
 
+    assigned_list = [int(x.strip()) for x in str(args.assigned_nodes).split(",") if x.strip()] if args.assigned_nodes else None
     engine = UavRiskEngine.from_files(
         args.risk_config,
         args.point_map,
         alert_repeat_sec=args.alert_repeat_sec,
         node_timeout_sec=args.node_timeout_sec,
+        platform=args.platform,
+        assigned_nodes=assigned_list,
     )
     dedup = PacketDeduplicator()
     logger = SessionLogger(args.log_dir, enabled=not args.no_log)
